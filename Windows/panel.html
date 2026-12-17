@@ -277,6 +277,10 @@ function renderAccess(a) {
   $('restart').hidden=next!=='confirm';
   $('headline').textContent=next==='login'?'钉钉登录':next==='confirm'?'确认登录':'连接服务';
   $('hint').textContent=next==='login'?'使用所属企业的钉钉账号登录。':next==='confirm'?'完成钉钉授权后，输入浏览器显示的 8 位确认码。':a.fixed?a.server:'请输入 HTTPS 中转地址。';
+  if(next==='confirm'&&a.confirmExpiresAt>0){
+    const time=new Date(a.confirmExpiresAt*1000).toLocaleTimeString('zh-CN',{hour12:false});
+    $('hint').textContent+=' 请在 '+time+' 前确认。';
+  }
   $('continue').textContent=next==='login'?'使用钉钉登录':next==='confirm'?'确认登录':a.fixed?'重新连接':'继续';
   if(ready && phase!=='ready'){
     $('address').value=a.server;

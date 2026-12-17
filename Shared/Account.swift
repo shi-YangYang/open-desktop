@@ -8,6 +8,7 @@ final class AccessModel: ObservableObject {
         var authenticated = false
         var retrying = false
         var expiresAt: Int64 = 0
+        var confirmExpiresAt: Int64 = 0
         var url = ""
         var error = ""
     }
@@ -27,6 +28,9 @@ final class AccessModel: ObservableObject {
 
     var ready: Bool { state.phase == "ready" }
     var server: String { state.server }
+    var needsRefresh: Bool {
+        ready || (state.phase == "confirm" && Date().timeIntervalSince1970 >= Double(state.confirmExpiresAt))
+    }
 
     func start() async {
         if !started {
@@ -39,7 +43,7 @@ final class AccessModel: ObservableObject {
         }
         while !Task.isCancelled {
             do { try await Task.sleep(for:.seconds(2)) } catch { return }
-            if ready { await run("status") }
+            if needsRefresh { await run("status") }
         }
     }
 
@@ -106,7 +110,7 @@ struct AccessGate<Content: View>: View {
         }
         .task { await account.start() }
         .onChange(of:scene) { _, phase in
-            if phase == .active && account.ready { Task { await account.run("status") } }
+            if phase == .active && account.needsRefresh { Task { await account.run("status") } }
         }
         .tint(SparkStyle.blue)
         .preferredColorScheme(.light)
@@ -186,6 +190,11 @@ private struct LoginPage: View {
             } else {
                 Label(account.fixed ? account.bundled : account.server,systemImage:"network").font(.callout).foregroundStyle(SparkStyle.muted)
                 if step == "confirm" {
+                    if account.state.confirmExpiresAt > 0 {
+                        let deadline = Date(timeIntervalSince1970: Double(account.state.confirmExpiresAt))
+                        Label("请在 \(deadline.formatted(date: .omitted, time: .standard)) 前确认",systemImage:"clock")
+                            .font(.callout.monospacedDigit()).foregroundStyle(SparkStyle.muted)
+                    }
                     TextField("8 位确认码",text:$code)
                         .textContentType(.oneTimeCode)
                         #if os(iOS)
@@ -222,6 +231,7 @@ private struct LoginPage: View {
             }
             #endif
         }.disabled(account.busy)
+            .onChange(of: step) { _, _ in code = "" }
     }
 
     private func submit() {

@@ -32,7 +32,7 @@ final class ClientAccess {
     private final Button submit,retry,switchServer,scan;
     private String phase="server",invitation="",server="";
     private boolean busy,closed,authenticated,paused,retrying;
-    private long expiresAt;
+    private long expiresAt,confirmExpiresAt;
     private final Runnable poll=()->run("status","");
 
     ClientAccess(Main host,LinearLayout root){
@@ -99,6 +99,9 @@ final class ClientAccess {
         heading.setText(first?"连接服务":code?"确认登录":"钉钉登录");
         detail.setText(first?(fixed?bundled:"请输入中转地址，或扫描电脑端的配对码。"):
             code?"完成钉钉授权后，输入浏览器显示的 8 位确认码。":"使用所属企业的钉钉账号登录。\n"+server);
+        if(code&&confirmExpiresAt>0){
+            detail.append("\n请在 "+android.text.format.DateFormat.format("HH:mm:ss",confirmExpiresAt*1000)+" 前确认。");
+        }
         field.setVisibility((first&&!fixed)||code?View.VISIBLE:View.GONE);
         field.setInputType(code?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(code?8:2048)});
@@ -111,6 +114,7 @@ final class ClientAccess {
     }
 
     private void submit(){
+        if(closed||busy)return;
         String text=field.getText().toString().trim();
         if(phase.equals("server")){
             invitation=text.startsWith("spark-sharkode://")?text:"";
@@ -151,6 +155,7 @@ final class ClientAccess {
                 retrying=pending;
                 host.loginHealth(expiresAt,retrying);
             }
+            confirmExpiresAt=state.optLong("confirmExpiresAt");
             phase=state.getString("phase");
             server=state.getString("server");
             error(state.optString("error"));
@@ -163,7 +168,9 @@ final class ClientAccess {
             if(!ready()){
                 if(wasReady)invitation="";
                 String previous=field.getText().toString();
-                show();
+                // A status refresh while returning from the browser must
+                // not clear digits already typed into a still-valid form.
+                if(!action.equals("status")||!phase.equals("confirm"))show();
                 if(action.equals("connect") && phase.equals("server") && invitation.isEmpty())field.setText(previous);
                 String url=state.optString("url");
                 if(!url.isEmpty()){
@@ -179,7 +186,19 @@ final class ClientAccess {
             host.signedIn(ready(),invitation);
             invitation="";
         }
-        if(ready()&&!paused)ui.postDelayed(poll,2000);
+        scheduleStatus();
+    }
+
+    private void scheduleStatus(){
+        ui.removeCallbacks(poll);
+        if(paused||closed||busy)return;
+        if(ready())ui.postDelayed(poll,2000);
+        else if(phase.equals("confirm")&&confirmExpiresAt>0){
+            // Seconds in the display snapshot are truncated. Refresh on
+            // the following second instead of polling an active text field.
+            long left=(confirmExpiresAt+1)*1000-System.currentTimeMillis();
+            ui.postDelayed(poll,Math.max(500,Math.min(300000,left)));
+        }
     }
 
     void pause(){
@@ -190,6 +209,7 @@ final class ClientAccess {
     void resume(){
         paused=false;
         if(ready()&&!busy)run("status","");
+        else scheduleStatus();
     }
 
     void close(){

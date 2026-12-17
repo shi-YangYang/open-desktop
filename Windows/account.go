@@ -11,14 +11,15 @@ import (
 )
 
 type accountView struct {
-	Fixed         bool   `json:"fixed"`
-	Phase         string `json:"phase"`
-	Server        string `json:"server"`
-	Authenticated bool   `json:"authenticated"`
-	Retrying      bool   `json:"retrying"`
-	ExpiresAt     int64  `json:"expiresAt"`
-	Error         string `json:"error"`
-	URL           string `json:"url,omitempty"`
+	Fixed            bool   `json:"fixed"`
+	Phase            string `json:"phase"`
+	Server           string `json:"server"`
+	Authenticated    bool   `json:"authenticated"`
+	Retrying         bool   `json:"retrying"`
+	ExpiresAt        int64  `json:"expiresAt"`
+	ConfirmExpiresAt int64  `json:"confirmExpiresAt"`
+	Error            string `json:"error"`
+	URL              string `json:"url,omitempty"`
 }
 
 func (p *panel) accountState(op, input string) accountView {
