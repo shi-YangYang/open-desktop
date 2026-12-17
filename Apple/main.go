@@ -98,17 +98,45 @@ func SparkClose(n C.uintptr_t) { lookup(n).Close() }
 //export SparkRelease
 func SparkRelease(n C.uintptr_t) { lookup(n).Close(); cgo.Handle(n).Delete() }
 
-//export SparkUpdate
-func SparkUpdate(server, manifest, dir *C.char) C.SparkUpdateResult {
-	var value string
-	var err error
-	if raw := C.GoString(manifest); raw != "" {
-		value, err = session.DownloadUpdate(C.GoString(server), raw, C.GoString(dir))
-	} else {
-		value, err = session.CheckUpdate(C.GoString(server))
-	}
+func updateResult(value string, err error) C.SparkUpdateResult {
 	if err != nil {
 		return C.SparkUpdateResult{error: C.CString(err.Error())}
 	}
 	return C.SparkUpdateResult{value: C.CString(value)}
+}
+
+//export SparkCheckUpdate
+func SparkCheckUpdate() C.SparkUpdateResult {
+	return updateResult(account.CheckUpdate())
+}
+
+//export SparkCreateDownload
+func SparkCreateDownload() C.SparkResult {
+	task, err := account.NewDownload()
+	if err != nil {
+		return C.SparkResult{error: C.CString(err.Error())}
+	}
+	return C.SparkResult{handle: C.uintptr_t(cgo.NewHandle(task))}
+}
+func downloadTask(n C.uintptr_t) *session.DownloadTask {
+	return cgo.Handle(n).Value().(*session.DownloadTask)
+}
+
+//export SparkDownloadPackage
+func SparkDownloadPackage(n C.uintptr_t, manifest, dir *C.char) C.SparkUpdateResult {
+	return updateResult(downloadTask(n).Start(C.GoString(manifest), C.GoString(dir)))
+}
+
+//export SparkDownloadedBytes
+func SparkDownloadedBytes(n C.uintptr_t) C.int64_t {
+	return C.int64_t(downloadTask(n).Received())
+}
+
+//export SparkCancelDownload
+func SparkCancelDownload(n C.uintptr_t) { downloadTask(n).Cancel() }
+
+//export SparkFreeDownload
+func SparkFreeDownload(n C.uintptr_t) {
+	downloadTask(n).Cancel()
+	cgo.Handle(n).Delete()
 }
