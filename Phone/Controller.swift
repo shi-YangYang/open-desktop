@@ -1,0 +1,302 @@
+import SwiftUI
+import ImageIO
+
+@MainActor
+final class Viewer: ObservableObject {
+    static let main = WindowTarget(id:"$main-display",app:"主显示器",title:"")
+    @Published private(set) var targets = [main]
+    @Published private(set) var selected = main.id
+    @Published private(set) var image: CGImage?
+    @Published private(set) var active = false
+    @Published private(set) var online = false
+    @Published private(set) var status = ""
+    @Published var error = ""
+    private var socket: Transport?
+    private var task: Task<Void,Never>?
+    private var sender: Task<Void,Never>?
+    private var decoder = WindowVideoDecoder()
+    private var current: FrameInfo?
+    private var queue:[DesktopAction] = []
+    private var selection = UUID()
+
+    func connect(_ text:String, onlyRelay:Bool) {
+        guard !active else { return }
+        active = true
+        status = "正在配对…"
+        error = ""
+        task = Task {
+            do {
+                let link = try await Transport.viewer(text,onlyRelay:onlyRelay)
+                guard !Task.isCancelled else {link.close();return}
+                socket = link
+                while !Task.isCancelled, let event = await link.next() {
+                    try Task.checkCancellation()
+                    switch event.kind {
+                    case "connected":
+                        online = true
+                        status = "正在获取画面…"
+                        try await link.send("select",selected)
+                        try await link.send("list")
+                    case "offline":
+                        clearFrame()
+                        online = false
+                        status = event.body
+                    case "ended": disconnect(event.body);return
+                    case "targets": targets = [Self.main] + (try event.decode([WindowTarget].self))
+                    case "receipt":
+                        if let reason = try event.decode(Receipt.self).reason {error = reason}
+                    case "problem": error = event.body
+                    case "frame","directFrame":
+                        await display(event,from:link)
+                    default: break
+                    }
+                }
+                if !Task.isCancelled {disconnect("连接已结束")}
+            } catch {
+                if !Task.isCancelled {disconnect(error.localizedDescription)}
+            }
+        }
+    }
+
+    private func display(_ event:NetworkEvent,from link:Transport) async {
+        do {
+            let info = try event.decode(FrameInfo.self)
+            guard info.source == selected else {
+                try await link.send("seen",info.id.uuidString)
+                return
+            }
+            let epoch = selection
+            let picture:CGImage?
+            if info.codec == "avc" {
+                let sample = DesktopFrame(id:info.id,jpeg:Data(),target:info.source,
+                                          avcParameterSets:info.avcParameterSets,avcPayload:event.data,sampledAt:info.sampledAt)
+                picture = try await decoder.decode(sample,render:true)
+            } else {
+                picture = await Task.detached(priority:.userInitiated) {
+                    guard let image = CGImageSourceCreateWithData(event.data as CFData,nil) else {return nil as CGImage?}
+                    return CGImageSourceCreateThumbnailAtIndex(image,0,[
+                        kCGImageSourceCreateThumbnailFromImageAlways:true,
+                        kCGImageSourceThumbnailMaxPixelSize:4096,
+                        kCGImageSourceShouldCacheImmediately:true
+                    ] as CFDictionary)
+                }.value
+            }
+            guard let picture else {throw LinkError("无法解码当前画面。")}
+            if epoch == selection, socket === link, !Task.isCancelled {
+                image = picture
+                current = info
+                let route = event.kind == "directFrame" ? "直连" : "中转"
+                let label = "\(route) · \(picture.width) × \(picture.height)"
+                if status != label {status = label}
+            }
+            try await link.send("seen",info.id.uuidString)
+        } catch {
+            guard socket === link,!Task.isCancelled else {return}
+            decoder = WindowVideoDecoder()
+            current = nil
+            status = "正在恢复画面…"
+            try? await link.send("refresh")
+        }
+    }
+
+    func refresh() {
+        guard let socket else {return}
+        Task {try? await socket.send("list")}
+    }
+    func select(_ id:String) {
+        guard online,let socket else {return}
+        clearFrame()
+        selected = id
+        status = "正在切换画面…"
+        error = ""
+        Task {try? await socket.send("select",id)}
+    }
+    func send(_ gesture:Gesture) {
+        guard let frame = current, let link = socket, online else {return}
+        let action = DesktopAction(id:UUID(),instance:frame.instance,frame:frame.id,gesture:gesture)
+        if case .pointerMove = gesture, case .pointerMove = queue.last?.gesture { _ = queue.popLast() }
+        guard queue.count < 24 else {error = "网络繁忙，请稍后操作。";return}
+        queue.append(action)
+        guard sender == nil else { return }
+        let epoch = selection
+        sender = Task {
+            defer {if selection == epoch {sender = nil}}
+            while !Task.isCancelled, epoch == selection, !queue.isEmpty {
+                let next = queue.removeFirst()
+                do {try await link.send("action",json:next)}
+                catch {
+                    if !Task.isCancelled {
+                        queue.removeAll()
+                        self.error = "未确认操作结果，请查看画面后再试。"
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    private func clearFrame() {
+        selection = UUID()
+        sender?.cancel()
+        sender = nil
+        queue = []
+        image = nil
+        current = nil
+        decoder = WindowVideoDecoder()
+    }
+    func disconnect(_ reason:String = "") {
+        clearFrame()
+        task?.cancel()
+        task = nil
+        socket?.close()
+        socket = nil
+        active = false
+        online = false
+        status = ""
+        error = reason
+        selected = Self.main.id
+        targets = [Self.main]
+    }
+}
+
+struct Controller: View {
+    @StateObject private var model = Viewer()
+    @State private var link = ""
+    @State private var relayOnly = false
+    @State private var text = ""
+    @State private var scanning = false
+    @State private var mode = Mode.click
+    @Environment(\.scenePhase) private var scene
+
+    private enum Mode: String, CaseIterable {
+        case click = "点按", secondary = "右键", double = "双击", drag = "拖动", scroll = "滚动", move = "指针"
+    }
+    var body: some View {
+        VStack(spacing:10) {
+            if model.active {
+                HStack {
+                    Menu {
+                        ForEach(model.targets) { target in
+                            Button { model.select(target.id) } label: {
+                                Label(target.title.isEmpty ? target.app : "\(target.app) · \(target.title)",
+                                      systemImage:target.isDisplay ? "display" : "macwindow")
+                            }
+                        }
+                        Divider()
+                        Button("刷新列表") {model.refresh()}
+                    } label: {Label("画面",systemImage:"display")}
+                    .disabled(!model.online)
+                    Spacer()
+                    Text(model.status).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("断开", role:.destructive) {text="";model.disconnect()}
+                }
+                ZStack {
+                    Color.black
+                    if let image = model.image { canvas(image) }
+                    else { ProgressView().tint(.white) }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:10))
+                inputBar.disabled(model.image == nil)
+            } else {
+                Spacer()
+                VStack(alignment:.leading,spacing:16) {
+                    Label("连接电脑",systemImage:"rectangle.connected.to.line.below").font(.title.bold())
+                    Text("在被控电脑上开启共享，使用本次生成的配对链接。").foregroundStyle(.secondary)
+                    SecureField("spark-sharkode://…",text:$link).textFieldStyle(.roundedBorder)
+                    Toggle("仅使用中转",isOn:$relayOnly)
+                    HStack {
+                        Button("连接") { connect() }.disabled(link.isEmpty).buttonStyle(.borderedProminent)
+                        #if os(iOS)
+                        if Scanner.supported {
+                            Button("扫描二维码",systemImage:"qrcode.viewfinder"){scanning=true}
+                                .sheet(isPresented:$scanning) {
+                                    Scanner { value in
+                                        scanning = false
+                                        if let value {link = value}
+                                        else {model.error = "未能打开相机，请粘贴配对链接。"}
+                                    }
+                                }
+                        }
+                        #endif
+                    }.controlSize(.large)
+                    UpdateControl()
+                }.frame(maxWidth:460)
+                Spacer()
+            }
+            if !model.error.isEmpty {
+                HStack {
+                    Text(model.error).font(.callout).foregroundStyle(.orange)
+                    Button("关闭") {model.error=""}
+                }
+            }
+        }
+        .padding(14)
+        .onDisappear { if model.active {model.disconnect()} }
+        #if os(iOS)
+        .onChange(of:scene) { _,phase in
+            if phase == .background,model.active {text="";model.disconnect("已在后台断开，请重新配对。")}
+        }
+        #endif
+    }
+
+    private func connect() {
+        model.connect(link,onlyRelay:relayOnly)
+        link = ""
+    }
+
+    private var inputBar: some View {
+        VStack(spacing:8) {
+            Picker("鼠标",selection:$mode) {
+                ForEach(Mode.allCases,id:\.self) {Text($0.rawValue).tag($0)}
+            }.pickerStyle(.segmented).labelsHidden()
+            ScrollView(.horizontal, showsIndicators:false) {
+                HStack {
+                    ForEach(["Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a"],id:\.self) {key in
+                        Button(key == "space" ? "空格" : key.replacingOccurrences(of:"|",with:"+")) {
+                            model.send(.manualKey(key))
+                        }
+                    }
+                }.buttonStyle(.bordered)
+            }.fixedSize(horizontal:false,vertical:true)
+            HStack {
+                TextField("在当前焦点输入文字",text:$text).textFieldStyle(.roundedBorder)
+                    .onSubmit {sendText()}
+                Button("输入") {sendText()}.disabled(text.isEmpty).buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    private func sendText(){
+        guard !text.isEmpty else {return}
+        guard text.utf8.count <= 4096 else {model.error="请将文字分段输入。";return}
+        model.send(.manualText(text))
+        text = ""
+    }
+
+    private func canvas(_ picture:CGImage)->some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let scale = min(size.width/CGFloat(picture.width),size.height/CGFloat(picture.height))
+            let w = CGFloat(picture.width)*scale, h = CGFloat(picture.height)*scale
+            Image(decorative:picture,scale:1).resizable()
+                .frame(width:w,height:h).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance:0).onChanged { drag in
+                    if mode == .move, w>0,h>0 {
+                        model.send(.pointerMove(min(1,max(0,drag.location.x/w)),min(1,max(0,drag.location.y/h))))
+                    }
+                }.onEnded {drag in
+                    guard w>0,h>0 else {return}
+                    let x=min(1,max(0,drag.startLocation.x/w)), y=min(1,max(0,drag.startLocation.y/h))
+                    let endX=min(1,max(0,drag.location.x/w)),endY=min(1,max(0,drag.location.y/h))
+                    switch mode {
+                    case .click: model.send(.click(x,y))
+                    case .secondary: model.send(.secondaryClick(x,y))
+                    case .double: model.send(.padDouble(x,y))
+                    case .drag: model.send(.padDrag(x,y,endX,endY))
+                    case .scroll: model.send(.scrollPixels(x,y,Int((endY-y)*10_000)))
+                    case .move: break
+                    }
+                }).position(x:size.width/2,y:size.height/2)
+        }
+    }
+}

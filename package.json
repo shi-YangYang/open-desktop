@@ -1,0 +1,18 @@
+{
+  "name": "spark-sharkode",
+  "private": true,
+  "scripts": {
+    "dev": "node Tools/dev.mjs",
+    "dev:macos": "node Tools/dev.mjs macos",
+    "dev:mac": "node Tools/dev.mjs macos",
+    "dev:win": "node Tools/dev.mjs windows",
+    "dev:windows": "node Tools/dev.mjs windows",
+    "dev:android": "node Tools/dev.mjs android",
+    "dev:ios": "node Tools/dev.mjs ios",
+    "dev:web": "node Tools/dev.mjs web",
+    "dev:relay": "node Tools/dev.mjs relay"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

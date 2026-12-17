@@ -1,0 +1,396 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"spark-sharkode/Peer"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type Event struct {
+	Kind, Body string
+	Data       []byte
+}
+
+type Link struct {
+	ctx              context.Context
+	cancel           context.CancelFunc
+	once             sync.Once
+	endpoint, invite string
+	grant            grant
+	key              [32]byte
+	host, relayOnly  bool
+	events           chan *Event
+	active           atomic.Pointer[connection]
+}
+
+type connection struct {
+	*wire
+	owner       *Link
+	ctx         context.Context
+	cancel      context.CancelFunc
+	signals     chan *Event
+	direct      atomic.Pointer[peer.Link]
+	flow        window
+	frameMu     sync.Mutex
+	lastSample  float64
+	lastPicture atomic.Pointer[time.Time]
+}
+
+func start(endpoint string, g grant, key [32]byte, invite string, relayOnly bool) *Link {
+	ctx, cancel := context.WithCancel(context.Background())
+	l := &Link{ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, invite: invite, host: invite != "", relayOnly: relayOnly, events: make(chan *Event, 8)}
+	go l.run()
+	return l
+}
+
+func (l *Link) Invite() string { return l.invite }
+func (l *Link) Next() *Event {
+	select {
+	case <-l.ctx.Done():
+		return nil
+	case e := <-l.events:
+		return e
+	}
+}
+
+func (l *Link) Close() {
+	l.once.Do(func() {
+		l.cancel()
+		if c := l.active.Load(); c != nil {
+			c.stop()
+		}
+		// An explicit disconnect ends the grant on either side. A transient
+		// socket failure, in contrast, leaves it available for reconnect.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = post(ctx, l.endpoint, "stop", l.grant.Token, map[string]string{"device": l.grant.Device}, nil)
+		}()
+	})
+}
+func (l *Link) emit(e *Event) {
+	select {
+	case <-l.ctx.Done():
+	case l.events <- e:
+	}
+}
+func (l *Link) run() {
+	// Only this goroutine sends terminal state. No direct reader may outlive
+	// its connection or deliver a stale event into the next session.
+	defer l.emit(nil)
+	wait := l.host
+	backoff := time.Second
+	for l.ctx.Err() == nil {
+		var err error
+		if wait {
+			err = l.waitForViewer()
+			wait = err != nil
+		}
+		if err == nil {
+			var w *wire
+			w, err = l.dial()
+			if err == nil {
+				ctx, cancel := context.WithCancel(l.ctx)
+				c := &connection{wire: w, owner: l, ctx: ctx, cancel: cancel, signals: make(chan *Event, 1)}
+				c.flow.reset()
+				l.active.Store(c)
+				l.emit(&Event{Kind: "connected"})
+				started := time.Now()
+				err = c.serve()
+				c.stop()
+				l.active.CompareAndSwap(c, nil)
+				if time.Since(started) > 10*time.Second {
+					backoff = time.Second
+				}
+			}
+		}
+		if l.ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, expired) || errors.Is(err, badPacket) {
+			l.emit(&Event{Kind: "ended", Body: err.Error()})
+			return
+		}
+		l.emit(&Event{Kind: "offline", Body: "连接中断，正在重连…"})
+		select {
+		case <-l.ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(8*time.Second, backoff*2)
+	}
+}
+func (c *connection) stop() {
+	c.cancel()
+	c.conn.Close()
+	if p := c.direct.Swap(nil); p != nil {
+		p.Close()
+	}
+}
+func (c *connection) deliver(e *Event) error {
+	select {
+	case <-c.ctx.Done():
+		return c.ctx.Err()
+	case c.owner.events <- e:
+		return nil
+	case <-time.After(3 * time.Second):
+		return errors.New("端侧处理超时")
+	}
+}
+func (c *connection) serve() error {
+	var wg sync.WaitGroup
+	defer func() { c.stop(); wg.Wait() }()
+	wg.Go(c.watch)
+	if !c.owner.relayOnly {
+		wg.Go(c.negotiate)
+	}
+	for {
+		e, err := c.receive()
+		if err != nil {
+			return err
+		}
+		switch e.Kind {
+		case "ping":
+			continue
+		case "offer", "answer":
+			if (e.Kind == "offer") != c.owner.host {
+				return badPacket
+			}
+			select {
+			case c.signals <- e:
+			default:
+				return badPacket
+			}
+		default:
+			if err = c.handle(e, false); err != nil {
+				return err
+			}
+		}
+	}
+}
+func (c *connection) watch() {
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	ping := time.Now()
+	var lastRefresh time.Time
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case now := <-tick.C:
+			// A healthy socket or a stream of input receipts is not proof that
+			// video is still arriving. Recover only after a target was selected.
+			if last := c.lastPicture.Load(); last != nil && now.Sub(*last) > 4*time.Second {
+				if now.Sub(*last) > 9*time.Second {
+					c.stop()
+					return
+				}
+				if now.Sub(lastRefresh) >= 2*time.Second {
+					lastRefresh = now
+					if c.send("refresh", "", nil) != nil {
+						c.stop()
+						return
+					}
+				}
+			}
+			c.flow.Lock()
+			age, direct := c.flow.age(now), c.flow.direct
+			c.flow.Unlock()
+			if direct && age > 900*time.Millisecond {
+				c.useRelay()
+			}
+			if !direct && age > 5*time.Second {
+				c.stop()
+				return
+			}
+			if now.Sub(ping) >= 4*time.Second {
+				if err := c.send("ping", "", nil); err != nil {
+					c.stop()
+					return
+				}
+				ping = now
+			}
+		}
+	}
+}
+
+func (c *connection) handle(e *Event, direct bool) error {
+	if c.owner.host {
+		switch e.Kind {
+		case "seen":
+			c.flow.seen(e.Body, time.Now())
+			return nil
+		case "refresh", "select":
+			// A decoder reset abandons the entire previous dependency chain.
+			// Waiting for an ACK for that chain would deadlock a full window.
+			c.flow.refresh()
+			if e.Kind == "select" {
+				return c.deliver(e)
+			}
+			return nil
+		case "list", "action":
+			return c.deliver(e)
+		}
+	} else {
+		switch e.Kind {
+		case "problem":
+			c.lastPicture.Store(nil)
+			return c.deliver(e)
+		case "targets", "receipt":
+			return c.deliver(e)
+		case "frame":
+			return c.receiveFrame(e, direct)
+		}
+	}
+	return badPacket
+}
+
+func (l *Link) Send(kind, body string, data []byte) error {
+	c := l.active.Load()
+	if c == nil || c.ctx.Err() != nil {
+		return errors.New("连接已断开")
+	}
+	if len(body) > maxBody || len(data) > maxVideo {
+		return badPacket
+	}
+	if l.host && kind == "frame" {
+		return c.publish(body, data)
+	}
+	if len(data) > 0 {
+		return badPacket
+	}
+	input := false
+	if l.host {
+		switch kind {
+		case "targets", "problem":
+		case "receipt":
+			input = true
+		default:
+			return badPacket
+		}
+	} else {
+		switch kind {
+		case "select":
+			now := time.Now()
+			c.lastPicture.Store(&now)
+		case "list", "refresh":
+		case "seen", "action":
+			input = true
+		default:
+			return badPacket
+		}
+	}
+	if input && len(body) < 16000 {
+		if p := c.direct.Load(); p != nil && p.InputReady() {
+			// Never repeat an action after an ambiguous write to another transport.
+			if err := p.SendInput(pack(kind, body, nil)); err != nil {
+				c.useRelay()
+				return err
+			}
+			return nil
+		}
+	}
+	if err := c.send(kind, body, nil); err != nil {
+		c.stop()
+		return err
+	}
+	return nil
+}
+
+func (l *Link) Direct() bool {
+	c := l.active.Load()
+	return c != nil && c.direct.Load() != nil
+}
+func (l *Link) Bitrate() int {
+	c := l.active.Load()
+	if c == nil {
+		return 0
+	}
+	c.flow.Lock()
+	defer c.flow.Unlock()
+	if c.direct.Load() != nil {
+		return 3_500_000
+	}
+	return c.flow.rate
+}
+func (l *Link) WantsFrame() bool {
+	c := l.active.Load()
+	if c == nil {
+		return false
+	}
+	c.flow.Lock()
+	defer c.flow.Unlock()
+	return !c.flow.blocked(time.Now())
+}
+func (l *Link) NeedsKeyframe() bool {
+	c := l.active.Load()
+	if c == nil {
+		return false
+	}
+	p := c.direct.Load()
+	c.flow.Lock()
+	defer c.flow.Unlock()
+	if p != nil && p.TakeVideoRefresh() {
+		c.flow.keyNeeded = true
+	}
+	return c.flow.keyNeeded || c.flow.direct != (p != nil)
+}
+
+type picture struct {
+	ID    string   `json:"id"`
+	Codec string   `json:"codec"`
+	Stamp float64  `json:"sampledAt"`
+	Sets  [][]byte `json:"avcParameterSets"`
+}
+
+func parsePicture(body string, data []byte) (picture, error) {
+	var f picture
+	if len(body) > 16384 || len(data) == 0 || json.Unmarshal([]byte(body), &f) != nil || len(f.ID) != 36 || f.Stamp <= 0 {
+		return f, badPacket
+	}
+	switch f.Codec {
+	case "jpeg":
+		if len(f.Sets) != 0 {
+			return f, badPacket
+		}
+	case "avc":
+		if len(data) > 1500000 || len(f.Sets) != 0 && len(f.Sets) != 2 {
+			return f, badPacket
+		}
+		for _, s := range f.Sets {
+			if len(s) == 0 || len(s) > 4096 {
+				return f, badPacket
+			}
+		}
+	default:
+		return f, badPacket
+	}
+	return f, nil
+}
+func (f picture) key() bool { return f.Codec == "jpeg" || len(f.Sets) == 2 }
+
+func (c *connection) receiveFrame(e *Event, direct bool) error {
+	f, err := parsePicture(e.Body, e.Data)
+	if err != nil {
+		return err
+	}
+	c.frameMu.Lock()
+	defer c.frameMu.Unlock()
+	if f.Stamp <= c.lastSample {
+		return nil
+	}
+	if c.lastSample == 0 && !f.key() {
+		return c.send("refresh", "", nil)
+	}
+	c.lastSample = f.Stamp
+	now := time.Now()
+	c.lastPicture.Store(&now)
+	if direct {
+		e.Kind = "directFrame"
+	}
+	return c.deliver(e)
+}

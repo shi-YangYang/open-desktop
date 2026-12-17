@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>spark-sharkode</title>
+<style>
+:root{font:16px/1.6 system-ui,sans-serif;color:#122139;background:#eef2f8}body{margin:0;min-height:100vh;display:grid;place-items:center}
+main{width:min(430px,85vw);padding:32px;border:1px solid #dce2ed;background:white;box-shadow:0 16px 48px #20396010;border-radius:22px}
+header{font-weight:700;color:#295cba}h1{font-size:26px;margin:16px 0 4px}p{color:#52617c}label{display:block;font-weight:600}
+input,button{font:inherit;padding:11px 14px;border:1px solid #ced7e6;border-radius:10px}input{box-sizing:border-box;width:100%;margin:5px 0 18px}
+button{border:0;color:white;background:#205ccc;font-weight:600;cursor:pointer}button:disabled{opacity:.55}#stop{background:#bd303f}
+img:not([hidden]){display:block;margin:auto;max-width:100%}#error{color:#ba2735}small{display:block;color:#718098;margin-top:24px}
+#updates{border-top:1px solid #dce2ed;margin-top:20px;padding-top:12px;font-size:14px}
+#updates header{display:flex;align-items:center;justify-content:space-between}
+#updates button{font-size:14px;padding:7px 12px}
+#updates .light{background:#edf2fd;color:#2850a3}
+#updates input{width:auto;margin:4px;vertical-align:middle}
+#updates label{font-weight:400;color:#53677f}
+#newnotes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto}
+#update-message{margin:6px 0;color:#415877}
+</style>
+<main>
+<header>spark-sharkode / Windows</header>
+<h1 id="state">尚未共享</h1>
+<form id="pair">
+<p>使用自己的中转服务器连接。配对成功后，控制端可查看画面和操作键鼠。</p>
+<label>中转地址<input id="address" type="url" placeholder="https://desk.example.org" required></label>
+<label>中转密钥<input id="secret" type="password" autocomplete="off" minlength="32" required></label>
+<button id="start">开启共享</button>
+</form>
+<section id="active" hidden>
+<div id="invite" hidden><img id="qr" alt="一次性配对码" width="240"><p>在控制端扫码或粘贴配对链接，请勿转发。</p>
+<button id="copy">复制配对链接</button></div>
+<p><button id="stop">停止共享</button></p>
+</section>
+<p id="error" role="alert"></p>
+<section id="updates" hidden>
+<header><span id="client-version"></span><button class="light" id="check">检查更新</button></header>
+<label><input type="checkbox" id="auto">记住上方地址，启动时检查新版本</label>
+<p id="update-message" role="status"></p>
+<div id="offer" hidden><p id="newnotes"></p>
+<button id="install">下载并更新</button> <button id="save" class="light">另存新版</button>
+</div></section>
+<small>请保留此页面。关闭本页或程序将停止共享。</small>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let invitation = '', revision = 0;
+async function statusNow() {
+  const version = ++revision;
+  try {
+    const response = await fetch('status', {cache:'no-store'});
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (version !== revision) return;
+    $('state').textContent = data.status;
+    $('pair').hidden = data.active || !!data.installed;
+    $('updates').hidden = data.active;
+    if(data.installed) {
+      $('state').textContent='已更新至 v'+data.installed+'，请关闭程序并重新打开。';
+      $('updates').hidden=true;
+    }
+    $('active').hidden = !data.active;
+    $('invite').hidden = !data.link;
+    invitation = data.link;
+    if (data.qr) $('qr').src = data.qr;
+    else $('qr').removeAttribute('src');
+    $('qr').hidden = !data.qr;
+  } catch { $('error').textContent = '本机服务已断开，请重新打开程序。'; }
+}
+$('pair').onsubmit = async event => {
+  event.preventDefault();
+  const body=JSON.stringify({server:$('address').value,key:$('secret').value});
+  $('secret').value=''; $('start').disabled=true; $('error').textContent='';
+  try {await fetch('start',{method:'POST',headers:{'Content-Type':'application/json'},body});}
+  finally {$('start').disabled=false; await statusNow();}
+};
+$('stop').onclick=async()=>{await fetch('stop',{method:'POST'});await statusNow();};
+$('copy').onclick=async()=>{if(invitation) await navigator.clipboard.writeText(invitation);};
+window.addEventListener('pagehide',()=>navigator.sendBeacon('stop',''));
+statusNow();setInterval(statusNow,1500);
+let offered=null;
+function updating(flag){
+  for(const id of ['check','save','install','address','start','auto'])$(id).disabled=flag;
+}
+async function updateRequest(op,values){
+  const res=await fetch('updates/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
+  if(!res.ok)throw Error((await res.json().catch(()=>null))?.error||'操作失败，请重试。');
+  return res;
+}
+async function check(){
+  offered=null;$('offer').hidden=true;
+  if(!$('address').value.trim()){$('update-message').textContent='请先填写中转服务器地址，无需密钥。';$('address').focus();return;}
+  updating(true);$('update-message').textContent='正在检查…';
+  try{
+    const res=await updateRequest('check',{server:$('address').value.trim(),remember:$('auto').checked});
+    const {release}=await res.json();
+    offered=release;
+    $('update-message').textContent=release?'可更新至 v'+release.version+' · '+(release.size/1048576).toFixed(1)+' MiB':'当前已是最新版本。';
+    if(release){$('newnotes').textContent=release.notes;$('offer').hidden=false;}
+  }catch(e){$('update-message').textContent=e.message;}
+  finally{updating(false);}
+}
+async function download(action){
+  if(!offered)return;
+  if(action==='install'&&!confirm('更新至 v'+offered.version+'？将备份并替换当前程序，重新启动后生效。'))return;
+  updating(true);$('update-message').textContent='正在下载并校验签名…';
+  try{
+    const res=await updateRequest('install',{version:offered.version,signature:offered.signature,action});
+    if(action==='save'){
+      const url=URL.createObjectURL(await res.blob()),a=document.createElement('a');
+      a.href=url;a.download='spark-sharkode-'+offered.version+'-windows-amd64.exe';a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),30000);
+      $('update-message').textContent='校验通过，请保存新版并关闭旧程序。';
+    }else{await statusNow();}
+  }catch(e){$('update-message').textContent=e.message;}
+  finally{updating(false);}
+}
+$('address').oninput=()=>{offered=null;$('offer').hidden=true;$('update-message').textContent='';};
+$('check').onclick=check;$('install').onclick=()=>download('install');$('save').onclick=()=>download('save');
+fetch('updates').then(r=>r.json()).then(config=>{
+  $('client-version').textContent='当前版本 v'+config.current;
+  if(config.server&&!$('address').value&&!$('pair').hidden){
+    $('address').value=config.server;$('auto').checked=true;check();
+  }
+}).catch(()=>{$('client-version').textContent='客户端更新';});
+</script>
+</html>

@@ -1,0 +1,73 @@
+:root {
+  color-scheme: light;
+  --canvas: #f4f7fb;
+  --surface: #fff;
+  --ink: #12233d;
+  --body: #334961;
+  --muted: #62748a;
+  --stroke: #dfe7ef;
+  --divider: #eaf0f5;
+  --hover: #f4f8fa;
+  --primary: #007f78;
+  --primary-strong: #00645f;
+  --mint: #e6f7f2;
+  --aqua: #00a995;
+  --blue: #3167dc;
+  --ice: #edf3ff;
+  --danger: #bd3341;
+  --rose: #fff0f1;
+  --amber: #97580a;
+  --sand: #fff4de;
+  --border: 1px solid var(--stroke);
+  --shadow: 0 2px 4px #172f5004, 0 6px 16px #172f5003;
+  --radius: 16px;
+  --small-radius: 10px;
+  --pad: 24px;
+  --gap: 20px;
+  --space: 12px;
+  --tight: 8px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --xs: 12px;
+  --sm: 13px;
+  --md: 14px;
+  --lg: 16px;
+  --line: 1.55;
+  --title-line: 1.3;
+  font: var(--md)/var(--line) var(--font);
+  font-variant-numeric: tabular-nums;
+  color: var(--body);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+body, h1, h2, p, dl, dd, input, button { margin: 0; }
+button, input { color: inherit; font: inherit; }
+button { cursor: pointer; border: 0; }
+button:disabled { cursor: not-allowed; }
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 3px solid #4184df; outline-offset: 3px; }
+svg { display: block; flex-shrink: 0; }
+.lucide { stroke-width: 1.85; }
+h1, h2, strong { color: var(--ink); }
+h1, h2 { line-height: var(--title-line); letter-spacing: -.025em; }
+h1 { font-size: 27px; }
+h2 { font-size: 17px; font-weight: 650; }
+strong { font-weight: 600; }
+small { font-size: var(--xs); color: var(--muted); }
+code { font: var(--sm) var(--mono); color: var(--body); }
+label { display: block; font-weight: 600; color: var(--ink); margin-bottom: var(--tight); }
+label small { font-weight: 500; margin-left: 4px; }
+::selection { background: #bdebe6; color: var(--ink); }
+@media (max-width: 720px) {
+  :root { --pad: 16px; --gap: 14px; --radius: 14px; }
+  h1 { font-size: 23px; }
+  h2 { font-size: var(--lg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

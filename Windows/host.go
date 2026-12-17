@@ -1,0 +1,240 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/google/uuid"
+	"spark-sharkode/Session"
+	"strings"
+	"sync"
+	"time"
+)
+
+type object = map[string]any
+type screenContext struct {
+	displayID     string
+	monitor       monitor
+	width, height int
+	window        uintptr
+	at            time.Time
+	pinned        string
+	left, top     int
+	title         string
+}
+type windowTarget struct {
+	Minimized           bool   `json:"minimized,omitempty"`
+	OutsideCurrentSpace *bool  `json:"outsideCurrentSpace,omitempty"`
+	ID                  string `json:"id"`
+	App                 string `json:"app"`
+	Title               string `json:"title"`
+}
+type desktop interface {
+	windows() []windowTarget
+	captureWindow(string, stillProfile) ([]byte, screenContext, string, error)
+	control(map[string]json.RawMessage, screenContext) error
+	reveal(string) error
+	releasePeerInput()
+}
+
+// Match coordinates() rounding before translating into virtual desktop space.
+func relativePoint(bounds screenContext, x, y float64) (int, int) {
+	return bounds.left + int(x*float64(bounds.width-1)), bounds.top + int(y*float64(bounds.height-1))
+}
+
+func coordinates(raw json.RawMessage, ctx screenContext, maxDelta int) (int, int, int, error) {
+	var p struct {
+		X     *float64 `json:"_0"`
+		Y     *float64 `json:"_1"`
+		Delta int      `json:"_2"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.X == nil || p.Y == nil || *p.X < 0 || *p.X > 1 || *p.Y < 0 || *p.Y > 1 || p.Delta < -maxDelta || p.Delta > maxDelta {
+		return 0, 0, 0, fmt.Errorf("位置或滚动距离无效。")
+	}
+	return int(*p.X * float64(ctx.width-1)), int(*p.Y * float64(ctx.height-1)), p.Delta, nil
+}
+
+type action struct {
+	ID       string                     `json:"id"`
+	Instance string                     `json:"instance"`
+	Frame    string                     `json:"frame"`
+	Gesture  map[string]json.RawMessage `json:"gesture"`
+}
+type receipt struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type host struct {
+	mu        sync.Mutex
+	desktop   desktop
+	instance  string
+	frames    map[string]screenContext
+	nextSweep time.Time
+	receipts  map[string]receipt
+	order     []string
+	capture   context.CancelFunc
+	done      chan struct{}
+}
+
+func (h *host) reset() {
+	h.mu.Lock()
+	h.instance = ""
+	cancel, done := h.capture, h.done
+	h.capture = nil
+	h.done = nil
+	h.frames = nil
+	h.nextSweep = time.Time{}
+	h.receipts = nil
+	h.order = nil
+	h.desktop.releasePeerInput()
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
+}
+
+func (h *host) control(a action) receipt {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r := receipt{ID: a.ID}
+	id := strings.ToLower(a.ID)
+	if _, err := uuid.Parse(id); err != nil || len(id) != 36 || h.instance == "" || !strings.EqualFold(a.Instance, h.instance) || len(a.Gesture) != 1 {
+		r.Reason = "共享已变更，请重新选择画面。"
+		return r
+	}
+	if prior, ok := h.receipts[id]; ok {
+		return prior
+	}
+	frame, ok := h.frames[strings.ToLower(a.Frame)]
+	if !ok || time.Since(frame.at) >= 5*time.Second {
+		r.Reason = "画面已过期，请在新画面上操作。"
+	} else if err := h.desktop.control(a.Gesture, frame); err != nil {
+		r.Reason = err.Error()
+	}
+	h.receipts[id] = r
+	h.order = append(h.order, id)
+	if len(h.order) > 512 {
+		delete(h.receipts, h.order[0])
+		h.order = h.order[1:]
+	}
+	return r
+}
+
+func (h *host) selectTarget(ctx context.Context, l *session.Link, target string) error {
+	h.reset()
+	if !isDisplay(target) {
+		if err := h.desktop.reveal(target); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	epoch := uuid.NewString()
+	h.mu.Lock()
+	h.instance = epoch
+	h.capture, h.done = cancel, done
+	h.frames = map[string]screenContext{}
+	h.receipts = map[string]receipt{}
+	h.mu.Unlock()
+	go func() {
+		defer close(done)
+		if err := h.stream(ctx, l, epoch, target); err != nil && ctx.Err() == nil {
+			h.mu.Lock()
+			if h.instance == epoch {
+				h.instance = ""
+				h.desktop.releasePeerInput()
+			}
+			h.mu.Unlock()
+			_ = l.Send("problem", err.Error(), nil)
+		}
+	}()
+	return nil
+}
+
+func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
+	defer h.reset()
+	known := map[string]bool{mainDisplay: true}
+	for ctx.Err() == nil {
+		e := l.Next()
+		if e == nil || ctx.Err() != nil {
+			return
+		}
+		switch e.Kind {
+		case "connected":
+			h.reset()
+			status("已配对，等待选择画面")
+		case "offline":
+			h.reset()
+			status(e.Body)
+		case "ended":
+			status(e.Body)
+			return
+		case "list":
+			targets := h.desktop.windows()
+			raw, _ := json.Marshal(targets)
+			for len(raw) > 60000 {
+				targets = targets[:len(targets)*3/4]
+				raw, _ = json.Marshal(targets)
+			}
+			known = map[string]bool{mainDisplay: true}
+			for _, item := range targets {
+				known[item.ID] = true
+			}
+			_ = l.Send("targets", string(raw), nil)
+		case "select":
+			if !known[e.Body] {
+				_ = l.Send("problem", "画面列表已变更，请刷新。", nil)
+				continue
+			}
+			if err := h.selectTarget(ctx, l, e.Body); err != nil {
+				_ = l.Send("problem", err.Error(), nil)
+				continue
+			}
+			status("正在共享桌面和键鼠")
+		case "action":
+			var input action
+			if json.Unmarshal([]byte(e.Body), &input) != nil || l.Bitrate() == 0 || ctx.Err() != nil {
+				continue
+			}
+			response, _ := json.Marshal(h.control(input))
+			_ = l.Send("receipt", string(response), nil)
+		}
+	}
+}
+
+func (h *host) publish(l *session.Link, epoch, target, codec string, sc screenContext, data []byte, sets [][]byte) error {
+	h.mu.Lock()
+	if h.instance != epoch || l.Bitrate() == 0 {
+		h.mu.Unlock()
+		return context.Canceled
+	}
+	id := uuid.NewString()
+	// control checks each input's exact frame age independently. Avoid a
+	// full map walk and a clock read per retained frame on every capture.
+	now := time.Now()
+	if !now.Before(h.nextSweep) {
+		h.nextSweep = now.Add(time.Second)
+		for k, f := range h.frames {
+			if now.Sub(f.at) >= 5*time.Second {
+				delete(h.frames, k)
+			}
+		}
+	}
+	h.frames[id] = sc
+	h.mu.Unlock()
+	frame := object{"id": id, "instance": epoch, "source": target, "codec": codec, "sampledAt": time.Since(sampleClock).Seconds()}
+	if len(sets) > 0 {
+		frame["avcParameterSets"] = sets
+	}
+	meta, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	if len(data) == 0 {
+		return errors.New("画面为空。")
+	}
+	return l.Send("frame", string(meta), data)
+}

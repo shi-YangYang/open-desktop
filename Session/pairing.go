@@ -1,0 +1,158 @@
+// Package session is the shared transport for the two native hosts and viewers.
+package session
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const scheme = "spark-sharkode"
+
+var encoding = base64.RawURLEncoding
+var expired = errors.New("配对已过期或已停止，请在电脑端重新开启共享")
+var httpClient = &http.Client{Timeout: 14 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+type grant struct {
+	Device  string `json:"device"`
+	Session string `json:"session"`
+	Token   string `json:"token"`
+	Claim   string `json:"claim"`
+}
+
+func post(ctx context.Context, endpoint, op, token string, data any, reply any) error {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint+"/v1/enroll/"+op, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case 200:
+		if reply != nil {
+			return json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(reply)
+		}
+	case 204:
+	case 401, 403, 410:
+		if op == "start" {
+			return errors.New("中转密钥不正确")
+		}
+		return expired
+	case 429:
+		return errors.New("中转连接已满，请稍后再试")
+	default:
+		return errors.New("中转服务响应异常：" + strconv.Itoa(resp.StatusCode))
+	}
+	return nil
+}
+
+func address(u *url.URL) bool {
+	if u == nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.Path != "" && u.Path != "/" {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, e := strconv.Atoi(port)
+		if e != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return !strings.ContainsAny(u.Hostname(), "% \t\r\n")
+}
+
+func (g grant) valid() bool {
+	d, err := uuid.Parse(g.Device)
+	s, err2 := uuid.Parse(g.Session)
+	return err == nil && err2 == nil && d.String() == g.Device && s.String() == g.Session && len(g.Token) == 43
+}
+
+func OpenHost(server, ownerKey string) (*Link, error) {
+	u, err := url.Parse(strings.TrimSpace(server))
+	if err != nil || !address(u) || u.Scheme != "https" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("请填写 HTTPS 中转地址，例如 https://desk.example.org")
+	}
+	if len(ownerKey) < 32 {
+		return nil, errors.New("中转密钥不能少于 32 个字符")
+	}
+	var g grant
+	endpoint := "https://" + u.Host
+	if err = post(context.Background(), endpoint, "start", ownerKey, nil, &g); err != nil {
+		return nil, err
+	}
+	if !g.valid() || len(g.Claim) != 43 {
+		return nil, errors.New("中转配对信息无效")
+	}
+	var key [32]byte
+	rand.Read(key[:])
+	invite := url.URL{Scheme: scheme, Host: u.Host, RawQuery: url.Values{"device": {g.Device}, "claim": {g.Claim}}.Encode(), Fragment: encoding.EncodeToString(key[:])}
+	g.Claim = ""
+	return start(endpoint, g, key, invite.String(), false), nil
+}
+
+func OpenViewer(link string, relayOnly bool) (*Link, error) {
+	u, err := url.Parse(strings.TrimSpace(link))
+	invalid := errors.New("请粘贴被控电脑上的完整配对链接")
+	if err != nil || len(link) > 2048 || !address(u) || u.Scheme != scheme {
+		return nil, invalid
+	}
+	key, err := encoding.DecodeString(u.Fragment)
+	device, claim := u.Query().Get("device"), u.Query().Get("claim")
+	if err != nil || len(key) != 32 || len(device) != 36 || len(claim) != 43 {
+		return nil, invalid
+	}
+	var g grant
+	endpoint := "https://" + u.Host
+	if err = post(context.Background(), endpoint, "claim", "", map[string]string{"device": device, "secret": claim}, &g); err != nil {
+		return nil, err
+	}
+	if g.Device != device || !g.valid() {
+		return nil, invalid
+	}
+	return start(endpoint, g, [32]byte(key), "", relayOnly), nil
+}
+
+func (l *Link) waitForViewer() error {
+	for l.ctx.Err() == nil {
+		var result struct{ Ready bool }
+		err := post(l.ctx, l.endpoint, "poll", l.grant.Token, map[string]string{"device": l.grant.Device}, &result)
+		if err != nil {
+			return err
+		}
+		if result.Ready {
+			return nil
+		}
+	}
+	return l.ctx.Err()
+}
+
+func (l *Link) stun() string {
+	u, _ := url.Parse(l.endpoint)
+	// STUN and HTTPS may share a port (UDP and TCP respectively).
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return "stun:" + net.JoinHostPort(u.Hostname(), port)
+}

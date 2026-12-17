@@ -1,0 +1,198 @@
+package session
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Count from the very first send (even if the viewer never acknowledges).
+// A backlog can consist of one very large IDR or many tiny P pictures.
+type flight struct {
+	id   string
+	sent time.Time
+	size int
+}
+type window struct {
+	sync.Mutex
+	pending               []flight
+	bytes                 int
+	keyNeeded, direct     bool
+	rate                  int
+	healthySince, changed time.Time
+	ackTime               time.Duration
+	slowACKs              int
+	wakeup                chan struct{}
+	epoch                 uint64
+}
+
+func (w *window) reset() {
+	w.Lock()
+	defer w.Unlock()
+	w.discardLocked()
+	w.direct = false
+	w.rate = 1_050_000
+	w.changed = time.Time{}
+	w.healthySince = time.Time{}
+}
+
+func (w *window) wakeLocked() {
+	if w.wakeup != nil {
+		close(w.wakeup)
+		w.wakeup = nil
+	}
+}
+
+func (w *window) discardLocked() {
+	w.epoch++
+	clear(w.pending)
+	w.pending = w.pending[:0]
+	w.bytes = 0
+	w.keyNeeded = true
+	w.slowACKs = 0
+	w.ackTime = 0
+	w.wakeLocked()
+}
+
+func (w *window) refresh() {
+	w.Lock()
+	defer w.Unlock()
+	w.discardLocked()
+}
+
+func (w *window) age(now time.Time) time.Duration {
+	if len(w.pending) == 0 {
+		return 0
+	}
+	return now.Sub(w.pending[0].sent)
+}
+func (w *window) blocked(now time.Time) bool {
+	if w.direct {
+		return len(w.pending) >= 12 || w.bytes >= 384<<10 || w.age(now) >= 300*time.Millisecond
+	}
+	// The relay encoder tops out at 30 Hz. Four frames cover only 133 ms.
+	// Allow one more than the observed bandwidth-delay product in frames,
+	// but never grow from a missing ACK or bypass the independent byte cap.
+	depth := min(10, max(4, int((w.ackTime*30+time.Second-1)/time.Second)+1))
+	age := min(340*time.Millisecond, max(220*time.Millisecond, w.ackTime+70*time.Millisecond))
+	return len(w.pending) >= depth || w.bytes >= 96<<10 || w.age(now) >= age
+}
+
+// A keyframe is independent. Never resume a dropped prediction chain on a delta.
+func (w *window) reserve(id string, n int, key, direct bool, now time.Time) bool {
+	w.Lock()
+	defer w.Unlock()
+	return w.reserveLocked(id, n, key, direct, now)
+}
+
+// An AVC encoder can produce a reference before the previous IDR is ACKed.
+// Hold just the current access unit on the producer, not a queue of pictures.
+// A true timeout still breaks the chain and requires the next IDR. The
+// network reader, input lane and Stop never wait on the encoder's deadline.
+func (w *window) reserveAVC(ctx context.Context, id string, n int, key bool) bool {
+	w.Lock()
+	defer w.Unlock()
+	now := time.Now()
+	if !w.direct && !w.keyNeeded && w.blocked(now) {
+		epoch := w.epoch
+		limit := now.Add(160 * time.Millisecond)
+		if hard := w.pending[0].sent.Add(350 * time.Millisecond); hard.Before(limit) {
+			limit = hard
+		}
+		for w.blocked(now) && now.Before(limit) {
+			if w.wakeup == nil {
+				w.wakeup = make(chan struct{})
+			}
+			wake := w.wakeup
+			w.Unlock()
+			select {
+			case <-wake:
+			case <-ctx.Done():
+			case <-time.After(limit.Sub(now)):
+			}
+			w.Lock()
+			if w.epoch != epoch || ctx.Err() != nil {
+				return false
+			}
+			now = time.Now()
+		}
+	}
+	return ctx.Err() == nil && w.reserveLocked(id, n, key, false, now)
+}
+
+func (w *window) reserveLocked(id string, n int, key, direct bool, now time.Time) bool {
+	if w.direct != direct {
+		w.discardLocked()
+		w.direct = direct
+	}
+	if w.blocked(now) {
+		w.keyNeeded = true
+		return false
+	}
+	if !key && w.keyNeeded {
+		return false
+	}
+	w.keyNeeded = false
+	w.pending = append(w.pending, flight{id, now, n})
+	w.bytes += n
+	return true
+}
+func (w *window) seen(id string, now time.Time) {
+	w.Lock()
+	defer w.Unlock()
+	for i, p := range w.pending {
+		if !strings.EqualFold(p.id, id) {
+			continue
+		}
+		if !w.direct {
+			rtt := now.Sub(p.sent)
+			w.observe(rtt, p.size, now)
+			// React quickly to a delayed keyframe, then retire the extra
+			// allowance over several healthy acknowledgments.
+			sample := min(300*time.Millisecond, max(0, rtt))
+			w.ackTime = max(sample, (7*w.ackTime+sample)/8)
+		}
+		for _, f := range w.pending[:i+1] {
+			w.bytes -= f.size
+		}
+		n := copy(w.pending, w.pending[i+1:])
+		clear(w.pending[n:])
+		w.pending = w.pending[:n]
+		w.wakeLocked()
+		return
+	}
+}
+
+// Only positive evidence of actual decoding can increase the bitrate.
+// Use the sender's monotonic clock, never a mobile device's wall clock.
+func (w *window) observe(rtt time.Duration, size int, now time.Time) {
+	// A single IDR can take longer to serialize than a delta. Restarting
+	// an encoder for each such spike just generates another large IDR.
+	if rtt <= 240*time.Millisecond {
+		w.slowACKs = 0
+	}
+	switch {
+	case rtt > 240*time.Millisecond:
+		w.healthySince = time.Time{}
+		w.slowACKs++
+		if w.slowACKs < 3 && size < 96<<10 && rtt < 350*time.Millisecond {
+			return
+		}
+		if now.Sub(w.changed) >= time.Second {
+			w.rate = max(550_000, w.rate*2/3)
+			w.changed = now
+		}
+	case rtt < 130*time.Millisecond:
+		if w.healthySince.IsZero() {
+			w.healthySince = now
+		}
+		if now.Sub(w.healthySince) >= 4*time.Second {
+			w.rate = min(1_350_000, w.rate+150_000)
+			w.changed = now
+			w.healthySince = now
+		}
+	default:
+		w.healthySince = time.Time{}
+	}
+}

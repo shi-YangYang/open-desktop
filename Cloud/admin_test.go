@@ -1,0 +1,259 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"spark-sharkode/Update"
+)
+
+type consoleTester struct {
+	t      *testing.T
+	target string
+	client *http.Client
+	key    string
+	cookie *http.Cookie
+}
+
+func (c *consoleTester) do(method, path, ctype string, body io.Reader, code int) []byte {
+	c.t.Helper()
+	req, e := http.NewRequest(method, c.target+path, body)
+	if e != nil {
+		c.t.Fatal(e)
+	}
+	if c.cookie != nil && strings.HasPrefix(path, "/v1/admin/") {
+		req.AddCookie(c.cookie)
+	}
+	req.Header.Set("Origin", c.target)
+	req.Header.Set("X-Spark-Admin", "1")
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	if path == "/v1/admin/login" {
+		req.Header.Set("Authorization", "Bearer "+c.key)
+	}
+	resp, e := c.client.Do(req)
+	if e != nil {
+		c.t.Fatal(e)
+	}
+	defer resp.Body.Close()
+	raw, e := io.ReadAll(resp.Body)
+	if e != nil || resp.StatusCode != code {
+		c.t.Fatalf("%s %s got status=%d wanted=%d err=%v", method, path, resp.StatusCode, code, e)
+	}
+	if path == "/v1/admin/login" && code == 204 {
+		cookies := resp.Cookies()
+		if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode || strings.HasPrefix(c.target, "https:") && !cookies[0].Secure {
+			c.t.Fatal("cookie")
+		}
+		c.cookie = cookies[0]
+	}
+	return raw
+}
+func (c *consoleTester) upload(manifest update.Manifest, pkg []byte, want int) {
+	c.t.Helper()
+	var body bytes.Buffer
+	wr := multipart.NewWriter(&body)
+	part, e := wr.CreateFormFile("manifest", "release.json")
+	if e != nil {
+		c.t.Fatal(e)
+	}
+	if e = json.NewEncoder(part).Encode(manifest); e != nil {
+		c.t.Fatal(e)
+	}
+	if pkg != nil {
+		part, e = wr.CreateFormFile("package", "client"+update.Extension(manifest.Target))
+		if e != nil {
+			c.t.Fatal(e)
+		}
+		if _, e = part.Write(pkg); e != nil {
+			c.t.Fatal(e)
+		}
+	}
+	if e = wr.Close(); e != nil {
+		c.t.Fatal(e)
+	}
+	c.do("POST", "/v1/admin/releases", wr.FormDataContentType(), &body, want)
+}
+
+func TestAdminAssets(t *testing.T) {
+	get := func(h http.Handler, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	g := newGateway(secret())
+	if w := get(g.handler(), "/admin/"); w.Code != 404 {
+		t.Fatalf("admin disabled: got %d", w.Code)
+	}
+	if err := g.configureAdmin(secret(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	h := g.handler()
+	for path, mime := range map[string]string{
+		"/admin/": "text/html", "/admin/app.js": "text/javascript", "/admin/style.css": "text/css",
+	} {
+		w := get(h, path)
+		if w.Code != 200 || w.Body.Len() == 0 || w.Header().Get("Content-Type") != mime+"; charset=utf-8" {
+			t.Fatalf("%s: status=%d bytes=%d type=%q", path, w.Code, w.Body.Len(), w.Header().Get("Content-Type"))
+		}
+		csp := w.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "default-src 'none';") || !strings.Contains(csp, "script-src 'self';") || !strings.Contains(csp, "style-src 'self';") {
+			t.Fatalf("%s: unexpected CSP %q", path, csp)
+		}
+	}
+	for _, path := range []string{"/admin/src/app.tsx", "/admin/package.json", "/admin/dist/app.js"} {
+		if w := get(h, path); w.Code != 404 {
+			t.Fatalf("%s should not be served: got %d", path, w.Code)
+		}
+	}
+}
+
+func TestReleaseLifecycle(t *testing.T) {
+	owner, admin := secret(), secret()
+	dir := t.TempDir()
+	g := newGateway(owner)
+	if g.configureAdmin(owner, dir) == nil {
+		t.Fatal("relay key used as admin")
+	}
+	if err := g.configureAdmin(admin, dir); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	g.admin.releases.key = pub
+	srv := httptest.NewTLSServer(g.handler())
+	defer srv.Close()
+	c := &consoleTester{t, srv.URL, srv.Client(), owner, nil}
+	c.do("POST", "/v1/admin/login", "", nil, 401)
+	c.key = admin
+	c.do("POST", "/v1/admin/login", "", nil, 204)
+	path := "/v1/releases/android-arm64"
+	c.do("GET", path, "", nil, 204)
+	payload := []byte("test-data")
+	sum := sha256.Sum256(payload)
+	m := update.Manifest{Product: update.Product, Target: "android-arm64", Version: "1.2.0", Notes: "test", Size: int64(len(payload)), SHA256: hex.EncodeToString(sum[:])}
+	if m.Sign(priv) != nil {
+		t.Fatal("sign")
+	}
+	bad := m
+	bad.Version = "9.0.0"
+	c.upload(bad, payload, 400)
+	c.upload(m, []byte("mismatch!"), 400)
+	c.upload(m, payload, 204)
+	if m2, e := update.Decode(bytes.NewReader(c.do("GET", path, "", nil, 200)), pub); e != nil || m2 != m {
+		t.Fatal("published metadata")
+	}
+	if b := c.do("GET", path+"/"+m.SHA256, "", nil, 200); !bytes.Equal(b, payload) {
+		t.Fatal("package")
+	}
+	stored, e := newRepository(dir, pub)
+	if e != nil || len(stored.list()) != 1 || !stored.list()[0].Live {
+		t.Fatal("restart", e)
+	}
+	previous := m
+	previous.Version = "1.1.9"
+	previous.Sign(priv)
+	c.upload(previous, payload, 409)
+	c.do("POST", "/v1/admin/releases/android-arm64/1.1.9/withdraw", "", nil, 409)
+	if b := c.do("GET", path+"/"+m.SHA256, "", nil, 200); !bytes.Equal(b, payload) {
+		t.Fatal("stale withdrawal changed the current package")
+	}
+	c.do("POST", "/v1/admin/releases/android-arm64/1.2.0/withdraw", "", nil, 204)
+	c.do("GET", path, "", nil, 204)
+	c.do("GET", path+"/"+m.SHA256, "", nil, 404)
+	c.upload(previous, payload, 409)
+	c.upload(m, payload, 204)
+	ios := update.Manifest{Product: update.Product, Target: "ios", Version: "1.2.0", Store: "https://testflight.apple.com/join/Ab12Cd34"}
+	if ios.Sign(priv) != nil {
+		t.Fatal("sign iOS")
+	}
+	c.upload(ios, nil, 204)
+	c.do("GET", "/v1/releases/ios", "", nil, 200)
+	c.do("POST", "/v1/admin/logout", "", nil, 204)
+	c.do("GET", "/v1/admin/overview", "", nil, 401)
+	t.Log("signed publication, integrity rejection, restart, downgrade prevention, withdrawal, re-list, iOS link and logout passed")
+}
+
+func TestAdminEndsActiveRoom(t *testing.T) {
+	g, _, hostToken, viewerToken := fixture(t)
+	admin := secret()
+	if e := g.configureAdmin(admin, t.TempDir()); e != nil {
+		t.Fatal(e)
+	}
+	srv := httptest.NewServer(g.handler())
+	defer srv.Close()
+	a := &consoleTester{t, srv.URL, srv.Client(), admin, nil}
+	a.do("POST", "/v1/admin/login", "", nil, 204)
+	connect := func(role, token string) *websocket.Conn {
+		path := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/preview/" + fixtureID + "/" + fixtureID + "/" + role
+		d := websocket.Dialer{HandshakeTimeout: 2 * time.Second}
+		s, _, e := d.Dial(path, http.Header{"Authorization": {"Bearer " + token}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	h := connect("host", hostToken)
+	v := connect("viewer", viewerToken)
+	for _, item := range []struct {
+		s, d *websocket.Conn
+		size int
+	}{{h, v, 262144}, {v, h, 43}} {
+		b := bytes.Repeat([]byte("x"), item.size)
+		if e := item.s.WriteMessage(websocket.BinaryMessage, b); e != nil {
+			t.Fatal(e)
+		}
+		item.d.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, rx, e := item.d.ReadMessage()
+		if e != nil || !bytes.Equal(b, rx) {
+			t.Fatal(e)
+		}
+	}
+	var stats struct {
+		Sessions         []sessionSummary
+		ToViewer, ToHost uint64
+	}
+	limit := time.Now().Add(time.Second)
+	for {
+		b := a.do("GET", "/v1/admin/overview", "", nil, 200)
+		if bytes.Contains(b, []byte(hostToken)) || bytes.Contains(b, []byte(viewerToken)) || json.Unmarshal(b, &stats) != nil {
+			t.Fatal("metadata")
+		}
+		if stats.ToViewer == 262144 && stats.ToHost == 43 {
+			break
+		}
+		if time.Now().After(limit) {
+			t.Fatal(stats)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if len(stats.Sessions) != 1 || stats.Sessions[0].State != "connected" || stats.Sessions[0].ToViewer != 262144 {
+		t.Fatal("active session")
+	}
+	a.do("POST", "/v1/admin/sessions/"+fixtureID+"/end", "", nil, 204)
+	a.do("POST", "/v1/admin/sessions/"+fixtureID+"/end", "", nil, 404)
+	for _, s := range []*websocket.Conn{h, v} {
+		s.SetReadDeadline(time.Now().Add(time.Second))
+		if _, _, e := s.ReadMessage(); e == nil || strings.Contains(e.Error(), "timeout") {
+			t.Fatal("socket still open", e)
+		}
+	}
+	b := a.do("GET", "/v1/admin/overview", "", nil, 200)
+	if json.Unmarshal(b, &stats) != nil || len(stats.Sessions) != 0 {
+		t.Fatal("session survived")
+	}
+	t.Log("262144 + 43 relay bytes counted; admin revoked one grant, both sockets closed; remaining sessions 0")
+}

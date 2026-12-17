@@ -1,0 +1,166 @@
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Clock3, CloudOff, LayoutDashboard, LogOut, Monitor, Package, Plus, RefreshCw, Server,
+} from 'lucide-react'
+import type { Command, Removal } from './model'
+import { useAdmin } from './useAdmin'
+import { Button, Message, Spinner, Status } from './ui'
+import { Brand } from './ui/Brand'
+import { Login } from './Login'
+import { Metrics } from './overview/Metrics'
+import { TrafficChart } from './overview/TrafficChart'
+import { Sessions } from './Sessions'
+import { Confirm } from './Confirm'
+import { Releases } from './releases/Releases'
+import { Publish } from './releases/Publish'
+
+const views = {
+  overview: { title: '总览', icon: LayoutDashboard },
+  sessions: { title: '远程会话', icon: Monitor },
+  releases: { title: '客户端更新', icon: Package },
+}
+type View = keyof typeof views
+type Panel = Removal | { kind: 'publish' }
+type Admin = ReturnType<typeof useAdmin>
+
+function subscribe(listener: () => void) {
+  window.addEventListener('hashchange', listener)
+  return () => window.removeEventListener('hashchange', listener)
+}
+
+function currentView(): View {
+  const view = location.hash.slice(1)
+  return Object.hasOwn(views, view) ? view as View : 'overview'
+}
+
+function Sidebar({ view, version, logout, busy }: {
+  view: View
+  version: string
+  logout: () => void
+  busy: boolean
+}) {
+  return (
+    <aside className="sidebar">
+      <Brand />
+      <nav aria-label="管理后台">
+        {(Object.keys(views) as View[]).map(name => {
+          const { icon: Icon, title } = views[name]
+          return (
+            <a key={name} href={'#' + name} aria-current={name === view ? 'page' : undefined}>
+              <Icon size={18} aria-hidden />{title}
+            </a>
+          )
+        })}
+      </nav>
+      <div className="service">
+        <span><Server size={17} aria-hidden />中转服务 v{version}</span>
+        <small>{location.host}</small>
+      </div>
+      <Button id="logout" variant="ghost" onClick={logout} busy={busy}>
+        {!busy && <LogOut size={17} aria-hidden />}退出登录
+      </Button>
+    </aside>
+  )
+}
+
+const notices = { end: '会话已结束', withdraw: '版本已下架', publish: '新版本已发布' }
+const time = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false })
+
+function Workspace({ admin, view }: { admin: Admin; view: View }) {
+  const { screen, submit, refresh, refreshing, busy, error, clearError } = admin
+  const [dialog, setDialog] = useState<Panel>()
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 3200)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  if (screen.kind !== 'ready') return null
+  const { data, samples, stale } = screen
+  const overview = view === 'overview'
+
+  function show(panel?: Panel) {
+    clearError()
+    setNotice('')
+    setDialog(panel)
+  }
+
+  async function apply(action: Exclude<Command, { kind: 'login' | 'logout' }>) {
+    if (await submit(action)) {
+      setDialog(undefined)
+      setNotice(notices[action.kind])
+    }
+  }
+
+  const dialogProps = { busy, error, close: () => show() }
+  return (
+    <div className="console">
+      <Sidebar view={view} version={data.version} busy={busy && !dialog} logout={() => submit({ kind: 'logout' })} />
+      <main className="workspace" inert={busy && !dialog}>
+        <header>
+          <div className="page-title">
+            <h1>{views[view].title}</h1>
+            <Status tone={stale ? 'warning' : 'success'}>{stale ? '同步失败' : '服务在线'}</Status>
+          </div>
+          <div className="toolbar">
+            <small><Clock3 aria-hidden size={14} />{time.format(new Date(data.now))} 更新</small>
+            <Button
+              id="reload" className="icon-button" aria-label={stale ? '重新刷新' : '刷新'} title="刷新"
+              onClick={() => refresh('manual')} busy={refreshing}
+            >
+              {!refreshing && <RefreshCw aria-hidden size={16} />}
+            </Button>
+            {view === 'releases' && (
+              <Button variant="primary" id="add" onClick={() => show({ kind: 'publish' })}>
+                <Plus size={17} aria-hidden />发布版本
+              </Button>
+            )}
+          </div>
+        </header>
+        {stale && <Message type="warning">未能刷新，当前显示的是上次数据。请检查网络后重试。</Message>}
+        {!dialog && <Message type="error">{error}</Message>}
+        {overview && <><Metrics data={data} /><TrafficChart samples={samples} /></>}
+        {view === 'releases'
+          ? <Releases data={data} withdraw={show} />
+          : <Sessions sessions={data.sessions} recent={overview} onEnd={id => show({ kind: 'end', id })} />}
+        {overview && <small className="caption">仅统计本次服务启动后的中转流量，不含直连数据。</small>}
+      </main>
+      {notice && <div className="toast"><Message type="success">{notice}</Message></div>}
+      {dialog && (dialog.kind === 'publish'
+        ? <Publish {...dialogProps} clearError={clearError} publish={files => apply({ kind: 'publish', files })} />
+        : <Confirm {...dialogProps} action={dialog} proceed={() => apply(dialog)} />)}
+    </div>
+  )
+}
+
+function App() {
+  const admin = useAdmin()
+  const { screen, error, clearError, busy, refresh, submit } = admin
+  const view = useSyncExternalStore(subscribe, currentView)
+
+  useEffect(() => {
+    const title = screen.kind === 'ready' ? views[view].title : screen.kind === 'login' ? '管理员登录' : '管理后台'
+    document.title = title + ' · spark-sharkode'
+  }, [view, screen.kind])
+
+  if (screen.kind === 'ready') return <Workspace admin={admin} view={view} />
+  if (screen.kind === 'login') {
+    return <Login busy={busy} error={error} clearError={clearError} login={key => submit({ kind: 'login', key })} />
+  }
+  return (
+    <main className="entry">
+      {screen.kind === 'loading'
+        ? <div className="loading" role="status"><Spinner />正在连接管理服务…</div>
+        : <div className="offline card">
+            <CloudOff size={28} aria-hidden />
+            <Message type="error">无法连接管理服务，请检查网络后重试。</Message>
+            <Button onClick={() => refresh('start')}>重试</Button>
+          </div>}
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)

@@ -1,0 +1,24 @@
+name: spark-sharkode
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  spark-sharkode:
+    type: application
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: Phone
+        excludes: [Info.plist]
+    configFiles:
+      Debug: build/ios/Release.xcconfig
+      Release: build/ios/Release.xcconfig
+    settings:
+      base:
+        INFOPLIST_FILE: Phone/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: app.spark-sharkode.mobile
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/build/ios/libSpark.h"
+        SUPPORTED_PLATFORMS: iphoneos
+        TARGETED_DEVICE_FAMILY: "1,2"
+        OTHER_LDFLAGS: "$(inherited) -framework Security -framework CoreFoundation -framework SystemConfiguration -lresolv $(SRCROOT)/build/ios/libSpark.a"

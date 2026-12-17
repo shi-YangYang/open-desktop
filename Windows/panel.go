@@ -1,0 +1,151 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/skip2/go-qrcode"
+	"spark-sharkode/Session"
+)
+
+//go:embed panel.html
+var page []byte
+
+// Only the local, randomly addressed control panel may start a session. No key
+// is saved. Starting, closing the tab or pressing Stop invalidates old work.
+type panel struct {
+	update     updater
+	mu         sync.Mutex
+	desktop    desktop
+	last       time.Time
+	status     string
+	generation int
+	opening    bool
+	link       *session.Link
+	cancel     context.CancelFunc
+	done       chan struct{}
+	invite, qr string
+}
+
+func (p *panel) stop() {
+	p.mu.Lock()
+	p.generation++
+	p.opening = false
+	if p.cancel != nil {
+		p.cancel()
+	}
+	if p.link != nil {
+		p.link.Close()
+	}
+	done := p.done
+	p.cancel, p.link, p.done = nil, nil, nil
+	p.invite, p.qr, p.status = "", "", "已停止共享"
+	p.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
+func (p *panel) open(w http.ResponseWriter, r *http.Request) {
+	var input struct{ Server, Key string }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
+		w.WriteHeader(400)
+		return
+	}
+	p.mu.Lock()
+	if p.link != nil || p.opening || p.update.busy || p.update.installed != "" {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	p.generation++
+	id := p.generation
+	p.opening = true
+	p.status = "正在连接中转服务器…"
+	p.mu.Unlock()
+	link, err := session.OpenHost(input.Server, input.Key)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.generation != id || r.Context().Err() != nil {
+		if link != nil {
+			link.Close()
+		}
+		if p.generation == id {
+			p.opening = false
+			p.status = "操作已取消"
+		}
+		return
+	}
+	p.opening = false
+	if err != nil {
+		p.status = err.Error()
+		w.WriteHeader(400)
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	p.link, p.cancel, p.done = link, cancel, done
+	p.status, p.invite = "等待配对 · 5 分钟内有效", link.Invite()
+	if img, e := qrcode.Encode(p.invite, qrcode.Medium, 260); e == nil {
+		p.qr = "data:image/png;base64," + base64.StdEncoding.EncodeToString(img)
+	}
+	go func() {
+		defer close(done)
+		defer cancel()
+		defer link.Close()
+		host := &host{desktop: p.desktop}
+		host.run(ctx, link, func(message string) {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.generation == id {
+				p.status = message
+				if message == "已配对，等待选择画面" {
+					p.invite, p.qr = "", ""
+				}
+			}
+		})
+		p.mu.Lock()
+		if p.generation == id {
+			p.link, p.cancel, p.done = nil, nil, nil
+			p.invite, p.qr = "", ""
+		}
+		p.mu.Unlock()
+	}()
+	w.WriteHeader(204)
+}
+
+func (p *panel) handler(addr, route string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+route+"{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Write(page)
+	})
+	mux.HandleFunc("GET "+route+"status", func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		p.last = time.Now()
+		status := object{"active": p.opening || p.link != nil, "status": p.status, "link": p.invite, "qr": p.qr, "installed": p.update.installed}
+		p.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	mux.HandleFunc("GET "+route+"updates", updateConfig)
+	mux.HandleFunc("POST "+route+"updates/check", p.checkUpdate)
+	mux.HandleFunc("POST "+route+"updates/install", p.installUpdate)
+	mux.HandleFunc("POST "+route+"start", p.open)
+	mux.HandleFunc("POST "+route+"stop", func(w http.ResponseWriter, r *http.Request) { p.stop(); w.WriteHeader(204) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != addr || r.Method == "POST" && r.Header.Get("Origin") != "http://"+addr {
+			w.WriteHeader(403)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})
+}

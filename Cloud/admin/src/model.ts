@@ -1,0 +1,88 @@
+export const platforms = {
+  'darwin-arm64': { name: 'macOS', arch: 'Apple 芯片', ext: '.dmg' },
+  'darwin-amd64': { name: 'macOS', arch: 'Intel 芯片', ext: '.dmg' },
+  'windows-amd64': { name: 'Windows', arch: 'x64', ext: '.exe' },
+  'android-arm64': { name: 'Android', arch: 'ARM64', ext: '.apk' },
+  ios: { name: 'iOS', arch: 'App Store / TestFlight', ext: '' },
+} as const
+
+export type Target = keyof typeof platforms
+
+export interface Manifest {
+  product: string
+  target: Target
+  version: string
+  notes?: string
+  size: number
+  store?: string
+  signature: string
+}
+
+export interface Release {
+  live: boolean
+  manifest: Manifest
+  published: string
+}
+
+export const states = {
+  connected: '已连接',
+  waiting: '待配对',
+  paired: '待接入',
+} as const
+
+export type SessionState = keyof typeof states
+
+export interface Traffic {
+  toViewer: number
+  toHost: number
+}
+
+export interface Session extends Traffic {
+  id: string
+  state: SessionState
+  created: string
+  expires: string
+}
+
+export interface Overview extends Traffic {
+  started: string
+  now: string
+  version: string
+  keyID: string
+  sessions: Session[]
+  releases: Release[]
+}
+
+export type Removal =
+  | { kind: 'end'; id: string }
+  | { kind: 'withdraw'; target: Target; version: string }
+
+export type Command =
+  | Removal
+  | { kind: 'login'; key: string }
+  | { kind: 'logout' }
+  | { kind: 'publish'; files: FormData }
+
+const dateFormat = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+})
+
+export const when = (stamp: string) => dateFormat.format(new Date(stamp))
+
+export function bytes(value: number) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB']
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    unit++
+    value /= 1024
+  }
+  return value.toLocaleString('zh-CN', { maximumFractionDigits: unit ? 1 : 0 }) + ' ' + units[unit]
+}
+
+export function uptime({ now, started }: Overview) {
+  const minutes = Math.floor((Date.parse(now) - Date.parse(started)) / 60_000)
+  if (minutes < 1) return '不到 1 分钟'
+  if (minutes < 60) return minutes + ' 分钟'
+  if (minutes < 1440) return Math.floor(minutes / 60) + ' 小时 ' + minutes % 60 + ' 分钟'
+  return Math.floor(minutes / 1440) + ' 天 ' + Math.floor(minutes / 60) % 24 + ' 小时'
+}

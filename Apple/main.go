@@ -1,0 +1,99 @@
+//go:build darwin
+
+// Thin C ABI for Swift. Handles keep Go pointers out of C-owned memory.
+package main
+
+/*
+#include <stdint.h>
+#include <stdlib.h>
+typedef struct { char *value; char *error; } SparkUpdateResult;
+typedef struct { uintptr_t handle; char *error; } SparkResult;
+typedef struct { char *kind; char *body; void *data; int count; } SparkEvent;
+typedef struct { int direct; int bitrate; int wantsFrame; int keyframe; } SparkBudget;
+*/
+import "C"
+import (
+	"runtime/cgo"
+	"spark-sharkode/Session"
+	"unsafe"
+)
+
+func main()                              {}
+func lookup(n C.uintptr_t) *session.Link { return cgo.Handle(n).Value().(*session.Link) }
+func result(l *session.Link, err error) C.SparkResult {
+	if err != nil {
+		return C.SparkResult{error: C.CString(err.Error())}
+	}
+	return C.SparkResult{handle: C.uintptr_t(cgo.NewHandle(l))}
+}
+
+//export SparkHost
+func SparkHost(address, key *C.char) C.SparkResult {
+	return result(session.OpenHost(C.GoString(address), C.GoString(key)))
+}
+
+//export SparkViewer
+func SparkViewer(link *C.char, only C.int) C.SparkResult {
+	return result(session.OpenViewer(C.GoString(link), only != 0))
+}
+
+//export SparkInvite
+func SparkInvite(n C.uintptr_t) *C.char { return C.CString(lookup(n).Invite()) }
+
+//export SparkNext
+func SparkNext(n C.uintptr_t) C.SparkEvent {
+	e := lookup(n).Next()
+	if e == nil {
+		return C.SparkEvent{}
+	}
+	v := C.SparkEvent{kind: C.CString(e.Kind), body: C.CString(e.Body), count: C.int(len(e.Data))}
+	if len(e.Data) > 0 {
+		v.data = C.CBytes(e.Data)
+	}
+	return v
+}
+
+//export SparkSend
+func SparkSend(n C.uintptr_t, kind, body *C.char, p unsafe.Pointer, count C.int) *C.char {
+	if err := lookup(n).Send(C.GoString(kind), C.GoString(body), C.GoBytes(p, count)); err != nil {
+		return C.CString(err.Error())
+	}
+	return nil
+}
+
+//export SparkReadBudget
+func SparkReadBudget(n C.uintptr_t) C.SparkBudget {
+	l := lookup(n)
+	v := C.SparkBudget{bitrate: C.int(l.Bitrate())}
+	if l.Direct() {
+		v.direct = 1
+	}
+	if l.WantsFrame() {
+		v.wantsFrame = 1
+	}
+	if l.NeedsKeyframe() {
+		v.keyframe = 1
+	}
+	return v
+}
+
+//export SparkClose
+func SparkClose(n C.uintptr_t) { lookup(n).Close() }
+
+//export SparkRelease
+func SparkRelease(n C.uintptr_t) { lookup(n).Close(); cgo.Handle(n).Delete() }
+
+//export SparkUpdate
+func SparkUpdate(server, manifest, dir *C.char) C.SparkUpdateResult {
+	var value string
+	var err error
+	if raw := C.GoString(manifest); raw != "" {
+		value, err = session.DownloadUpdate(C.GoString(server), raw, C.GoString(dir))
+	} else {
+		value, err = session.CheckUpdate(C.GoString(server))
+	}
+	if err != nil {
+		return C.SparkUpdateResult{error: C.CString(err.Error())}
+	}
+	return C.SparkUpdateResult{value: C.CString(value)}
+}
