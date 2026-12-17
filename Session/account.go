@@ -1,0 +1,317 @@
+package session
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+const renewEvery = 30 * time.Second
+
+// Account belongs to one running app. Only a safe display snapshot crosses
+// the C/Java/UI boundary: no provider, challenge or relay credentials.
+type Account struct {
+	op, mu                sync.Mutex
+	phase, server, reason string
+	proof, token          string
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	expires               time.Time
+}
+
+func NewAccount() *Account { return &Account{phase: "server"} }
+
+type loginReply struct {
+	Enabled *bool  `json:"enabled"`
+	URL     string `json:"url"`
+	Proof   string `json:"proof"`
+	Token   string `json:"token"`
+	TTL     int64  `json:"ttlMs"`
+}
+
+var loginRequired = errors.New("请先完成钉钉登录")
+var loginExpired = errors.New("登录已失效，请重新连接")
+var unavailable = errors.New("无法验证中转服务，请检查 HTTPS 地址和网络")
+var invalidResponse = errors.New("中转服务未返回有效的登录信息，请检查服务版本")
+
+func authCall(ctx context.Context, server, path, token, pin string) (loginReply, error) {
+	var result loginReply
+	method := "POST"
+	if path == "policy" {
+		method = "GET"
+	}
+	var payload []byte
+	if pin != "" {
+		payload, _ = json.Marshal(map[string]string{"pin": pin})
+	}
+	req, err := http.NewRequestWithContext(ctx, method, server+"/v1/auth/"+path, bytes.NewReader(payload))
+	if err != nil {
+		return result, unavailable
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if len(payload) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return result, unavailable
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case 204:
+		if path == "logout" {
+			return result, nil
+		}
+	case 401, 403, 410:
+		return result, loginExpired
+	case 400:
+		if path == "dingtalk/finish" {
+			return result, errors.New("确认码不正确，请重试")
+		}
+	case 409:
+		return result, errors.New("钉钉登录配置已变更或不完整，请重新连接服务")
+	case 429:
+		return result, errors.New("登录请求较多，请稍后再试")
+	case 502, 503, 504:
+		return result, unavailable
+	case 200:
+		if json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&result) == nil {
+			return result, nil
+		}
+	}
+	return result, invalidResponse
+}
+
+// Only the relay origin is extracted from an invitation. Its fragment, claim
+// and media key are never sent to the policy endpoint or saved as preferences.
+func loginServer(input string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(input))
+	if err != nil || !address(u) || !(u.Scheme == scheme || u.Scheme == "https" && u.RawQuery == "" && u.Fragment == "") {
+		return "", errors.New("请输入 HTTPS 中转地址或完整配对链接")
+	}
+	return "https://" + u.Host, nil
+}
+
+func (a *Account) reset(reason string) {
+	if a.cancel != nil {
+		a.cancel()
+	}
+	a.phase, a.reason = "server", reason
+	a.proof, a.token = "", ""
+	a.cancel, a.ctx = nil, nil
+	a.expires = time.Time{}
+}
+
+func (a *Account) checkExpiry() {
+	if a.phase == "ready" && !time.Now().Before(a.expires) {
+		a.reset(loginExpired.Error())
+	}
+}
+
+func (a *Account) snapshot(browser string, err error) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.checkExpiry()
+	message := a.reason
+	if err != nil {
+		message = err.Error()
+	}
+	b, _ := json.Marshal(map[string]any{
+		"phase": a.phase, "server": a.server, "authenticated": a.token != "",
+		"url": browser, "error": message,
+	})
+	return string(b)
+}
+
+// Action is also used by gomobile. The only client input to the login exchange
+// is the one-use browser confirmation, not a user ID or a claimed CorpId.
+func (a *Account) Action(op, input string) string {
+	if op == "status" {
+		return a.snapshot("", nil)
+	}
+	a.op.Lock()
+	defer a.op.Unlock()
+	browser, err := a.perform(op, strings.TrimSpace(input))
+	return a.snapshot(browser, err)
+}
+
+func (a *Account) perform(op, input string) (string, error) {
+	a.mu.Lock()
+	phase, server, proof, token := a.phase, a.server, a.proof, a.token
+	if op == "logout" || op == "cancel" {
+		a.reset("")
+		if op == "cancel" && phase == "confirm" {
+			a.phase = "login"
+		}
+		if op == "logout" {
+			a.server = ""
+		}
+		a.mu.Unlock()
+		if token == "" {
+			token = proof
+		}
+		if token != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, _ = authCall(ctx, server, "logout", token, "")
+		}
+		return "", nil
+	}
+	a.mu.Unlock()
+	ctx := context.Background()
+	switch {
+	case op == "connect" && phase == "server":
+		origin, err := loginServer(input)
+		if err != nil {
+			return "", err
+		}
+		response, err := authCall(ctx, origin, "policy", "", "")
+		if err != nil {
+			return "", err
+		}
+		if response.Enabled == nil {
+			return "", invalidResponse
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.server, a.reason = origin, ""
+		if *response.Enabled {
+			a.phase = "login"
+		} else {
+			a.enter("", time.Now().Add(2*time.Minute))
+		}
+		return "", nil
+	case op == "login" && phase == "login":
+		result, err := authCall(ctx, server, "dingtalk/start", "", "")
+		if err != nil {
+			return "", err
+		}
+		dest, err := url.Parse(result.URL)
+		if err != nil || dest.User != nil || dest.Scheme != "https" || "https://"+dest.Host != server ||
+			dest.Path != "/v1/auth/dingtalk/authorize" || dest.Fragment != "" || len(dest.Query().Get("request")) != 43 || len(result.Proof) != 43 {
+			return "", errors.New("授权地址与中转服务不一致，请检查 HTTPS 访问地址")
+		}
+		a.mu.Lock()
+		a.proof, a.phase = result.Proof, "confirm"
+		a.mu.Unlock()
+		return result.URL, nil
+	case op == "confirm" && phase == "confirm":
+		if len(input) != 8 || strings.Trim(input, "0123456789") != "" {
+			return "", errors.New("请输入浏览器显示的 8 位数字")
+		}
+		sent := time.Now()
+		result, err := authCall(ctx, server, "dingtalk/finish", proof, input)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if err != nil {
+			if errors.Is(err, loginExpired) {
+				a.phase, a.proof = "login", ""
+			}
+			return "", err
+		}
+		if len(result.Token) != 43 || result.TTL <= 0 || result.TTL > 120000 {
+			return "", invalidResponse
+		}
+		a.enter(result.Token, sent.Add(time.Duration(result.TTL)*time.Millisecond))
+		return "", nil
+	default:
+		return "", errors.New("登录状态已变化，请重新操作")
+	}
+}
+
+func (a *Account) enter(token string, deadline time.Time) {
+	a.phase, a.token, a.proof, a.reason = "ready", token, "", ""
+	a.ctx, a.cancel = context.WithCancel(context.Background())
+	a.expires = deadline
+	go a.watch(a.ctx, a.server, token, deadline, renewEvery)
+}
+
+// Missed heartbeats may be retried only inside the previously confirmed
+// window. The server independently closes pairings on expiry or policy change.
+func (a *Account) watch(ctx context.Context, server, token string, deadline time.Time, interval time.Duration) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(min(interval, time.Until(deadline))):
+		}
+		sent := time.Now()
+		if !sent.Before(deadline) {
+			break
+		}
+		call, cancel := context.WithDeadline(ctx, deadline)
+		op := "heartbeat"
+		if token == "" {
+			op = "policy"
+		}
+		result, err := authCall(call, server, op, token, "")
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, unavailable) {
+			continue
+		}
+		if err != nil {
+			break
+		}
+		if token == "" {
+			if result.Enabled == nil || *result.Enabled {
+				break
+			}
+			deadline = sent.Add(2 * time.Minute)
+		} else {
+			if result.TTL <= 0 || result.TTL > 120000 {
+				break
+			}
+			deadline = sent.Add(time.Duration(result.TTL) * time.Millisecond)
+		}
+		a.mu.Lock()
+		if ctx != a.ctx {
+			a.mu.Unlock()
+			return
+		}
+		a.expires = deadline
+		a.mu.Unlock()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ctx == a.ctx {
+		a.reset(loginExpired.Error())
+	}
+}
+
+type permission struct {
+	ctx   context.Context
+	token string
+}
+
+func (a *Account) permit(endpoint string) (permission, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.checkExpiry()
+	if a.phase != "ready" {
+		return permission{}, loginRequired
+	}
+	if endpoint != a.server {
+		return permission{}, errors.New("配对链接来自另一台中转服务器，请先在设置中切换服务器")
+	}
+	return permission{a.ctx, a.token}, nil
+}
+
+func (p permission) protect(link *Link) *Link {
+	if p.ctx.Done() != nil {
+		stop := context.AfterFunc(p.ctx, link.Close)
+		context.AfterFunc(link.ctx, func() { stop() })
+	}
+	return link
+}

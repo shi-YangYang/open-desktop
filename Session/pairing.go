@@ -33,6 +33,10 @@ type grant struct {
 }
 
 func post(ctx context.Context, endpoint, op, token string, data any, reply any) error {
+	return enroll(ctx, endpoint, op, token, "", data, reply)
+}
+
+func enroll(ctx context.Context, endpoint, op, token, login string, data any, reply any) error {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -42,6 +46,9 @@ func post(ctx context.Context, endpoint, op, token string, data any, reply any) 
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if login != "" {
+		req.Header.Set("X-Spark-Session", login)
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -56,7 +63,9 @@ func post(ctx context.Context, endpoint, op, token string, data any, reply any) 
 			return json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(reply)
 		}
 	case 204:
-	case 401, 403, 410:
+	case 403:
+		return loginRequired
+	case 401, 410:
 		if op == "start" {
 			return errors.New("中转密钥不正确")
 		}
@@ -89,6 +98,14 @@ func (g grant) valid() bool {
 }
 
 func OpenHost(server, ownerKey string) (*Link, error) {
+	return openHost(nil, server, ownerKey)
+}
+
+func (a *Account) OpenHost(server, ownerKey string) (*Link, error) {
+	return openHost(a, server, ownerKey)
+}
+
+func openHost(a *Account, server, ownerKey string) (*Link, error) {
 	u, err := url.Parse(strings.TrimSpace(server))
 	if err != nil || !address(u) || u.Scheme != "https" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("请填写 HTTPS 中转地址，例如 https://desk.example.org")
@@ -98,7 +115,14 @@ func OpenHost(server, ownerKey string) (*Link, error) {
 	}
 	var g grant
 	endpoint := "https://" + u.Host
-	if err = post(context.Background(), endpoint, "start", ownerKey, nil, &g); err != nil {
+	access := permission{ctx: context.Background()}
+	if a != nil {
+		access, err = a.permit(endpoint)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err = enroll(access.ctx, endpoint, "start", ownerKey, access.token, nil, &g); err != nil {
 		return nil, err
 	}
 	if !g.valid() || len(g.Claim) != 43 {
@@ -108,10 +132,18 @@ func OpenHost(server, ownerKey string) (*Link, error) {
 	rand.Read(key[:])
 	invite := url.URL{Scheme: scheme, Host: u.Host, RawQuery: url.Values{"device": {g.Device}, "claim": {g.Claim}}.Encode(), Fragment: encoding.EncodeToString(key[:])}
 	g.Claim = ""
-	return start(endpoint, g, key, invite.String(), false), nil
+	return access.protect(start(endpoint, g, key, invite.String(), false)), nil
 }
 
 func OpenViewer(link string, relayOnly bool) (*Link, error) {
+	return openViewer(nil, link, relayOnly)
+}
+
+func (a *Account) OpenViewer(link string, relayOnly bool) (*Link, error) {
+	return openViewer(a, link, relayOnly)
+}
+
+func openViewer(a *Account, link string, relayOnly bool) (*Link, error) {
 	u, err := url.Parse(strings.TrimSpace(link))
 	invalid := errors.New("请粘贴被控电脑上的完整配对链接")
 	if err != nil || len(link) > 2048 || !address(u) || u.Scheme != scheme {
@@ -124,13 +156,20 @@ func OpenViewer(link string, relayOnly bool) (*Link, error) {
 	}
 	var g grant
 	endpoint := "https://" + u.Host
-	if err = post(context.Background(), endpoint, "claim", "", map[string]string{"device": device, "secret": claim}, &g); err != nil {
+	access := permission{ctx: context.Background()}
+	if a != nil {
+		access, err = a.permit(endpoint)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err = enroll(access.ctx, endpoint, "claim", "", access.token, map[string]string{"device": device, "secret": claim}, &g); err != nil {
 		return nil, err
 	}
 	if g.Device != device || !g.valid() {
 		return nil, invalid
 	}
-	return start(endpoint, g, [32]byte(key), "", relayOnly), nil
+	return access.protect(start(endpoint, g, [32]byte(key), "", relayOnly)), nil
 }
 
 func (l *Link) waitForViewer() error {

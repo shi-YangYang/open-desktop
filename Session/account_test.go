@@ -1,0 +1,61 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestAccountRenewal(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/auth/heartbeat" || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Error("unexpected heartbeat")
+		}
+		switch requests.Add(1) {
+		case 1:
+			w.WriteHeader(503)
+		case 2:
+			fmt.Fprint(w, `{"ttlMs":120000}`)
+		default:
+			w.WriteHeader(401)
+		}
+	}))
+	defer server.Close()
+	before := httpClient
+	httpClient = server.Client()
+	defer func() { httpClient = before }()
+	a := NewAccount()
+	a.server, a.phase, a.token = server.URL, "ready", "fixture"
+	a.ctx, a.cancel = context.WithCancel(context.Background())
+	ctx := a.ctx
+	defer a.cancel()
+	a.expires = time.Now().Add(time.Second)
+	if _, err := a.permit("https://other.invalid"); err == nil {
+		t.Fatal("wrong origin accepted")
+	}
+	a.watch(ctx, server.URL, a.token, a.expires, 10*time.Millisecond)
+	if requests.Load() != 3 || ctx.Err() == nil || a.phase != "server" {
+		t.Fatal("renewal, retry or revocation failed")
+	}
+	if _, err := a.permit(server.URL); !errors.Is(err, loginRequired) {
+		t.Fatal("expired login was usable")
+	}
+}
+
+func TestServerInput(t *testing.T) {
+	for _, s := range []string{"https://abc@example.org", "https://example.org/?key=123", "http://example.org", "https://example.org/admin/"} {
+		if _, err := loginServer(s); err == nil {
+			t.Fatal("invalid relay address accepted")
+		}
+	}
+	got, err := loginServer("spark-sharkode://desk.example.org:443?claim=fixture#media")
+	if err != nil || got != "https://desk.example.org:443" {
+		t.Fatal("invitation was not reduced to its origin")
+	}
+}
