@@ -81,6 +81,12 @@ func (g *gateway) begin(w http.ResponseWriter, r *http.Request) {
 	claim, host := secret(), secret()
 	p := &pairing{created: time.Now().UTC(), id: uuid.NewString(), session: uuid.NewString(), claim: digest(claim), host: digest(host), claimed: make(chan struct{}), done: make(chan struct{}), expiry: time.Now().Add(5 * time.Minute)}
 	g.mu.Lock()
+	// A start request might have been admitted just before shutdown.
+	if g.draining {
+		g.mu.Unlock()
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	p.hostLogin = digest(r.Header.Get("X-Spark-Session"))
 	if !g.validLogin(p.hostLogin) {
 		g.mu.Unlock()

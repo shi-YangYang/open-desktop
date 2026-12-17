@@ -2,14 +2,17 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -18,6 +21,8 @@ type gateway struct {
 	login            logins
 	toViewer, toHost atomic.Uint64
 	mu               sync.Mutex
+	draining         bool
+	inFlight         sync.WaitGroup
 	owner            [32]byte
 	devices          map[string]*pairing
 	requests         chan struct{}
@@ -42,8 +47,45 @@ func (g *gateway) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// Serialize admission with shutdown. The mutex is never held during
+		// network IO, including long polls, file transfers and WebSocket traffic.
+		g.mu.Lock()
+		if g.draining {
+			g.mu.Unlock()
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		g.inFlight.Add(1)
+		g.mu.Unlock()
+		defer g.inFlight.Done()
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// net/http does not own upgraded connections. Close both sides of every
+// room and wake outstanding pairing polls before draining normal HTTP work.
+func (g *gateway) shutdown(ctx context.Context, server *http.Server) error {
+	g.mu.Lock()
+	g.draining = true
+	for _, p := range g.devices {
+		g.remove(p)
+	}
+	g.mu.Unlock()
+	err := server.Shutdown(ctx)
+	if err != nil {
+		_ = server.Close()
+	}
+	// Let interrupted uploads remove temporary files and upgraded handlers
+	// release their slots. Never let a stuck handler hang process shutdown.
+	finished := make(chan struct{})
+	go func() { g.inFlight.Wait(); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		return context.DeadlineExceeded
+	}
+	return err
 }
 
 func main() {
@@ -65,17 +107,33 @@ func main() {
 	}
 	server := &http.Server{Addr: addr, Handler: g.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 18 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16 << 10}
 	log.Printf("spark-sharkode / %s", addr)
-	var err error
+	listen := server.ListenAndServe
 	if cert != "" || k != "" {
-		err = server.ListenAndServeTLS(cert, k)
+		listen = func() error { return server.ListenAndServeTLS(cert, k) }
 	} else {
 		host, _, e := net.SplitHostPort(addr)
 		if e != nil || !net.ParseIP(host).IsLoopback() {
 			log.Fatal("plain HTTP requires a loopback address behind TLS")
 		}
-		err = server.ListenAndServe()
 	}
-	if !errors.Is(err, http.ErrServerClosed) {
+	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- listen() }()
+	var err error
+	select {
+	case err = <-done:
+	case <-stopping.Done():
+		stop()
+		log.Print("正在停止中转服务，结束远控会话并等待在途请求")
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		if e := g.shutdown(ctx, server); e != nil {
+			log.Printf("关闭超时，已中止剩余请求: %v", e)
+		}
+		cancel()
+		err = <-done
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 }
