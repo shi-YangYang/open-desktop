@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -77,6 +78,14 @@ func TestHeartbeatTemporaryFailure(t *testing.T) {
 		check := func(n int32, retrying bool, phase string) {
 			t.Helper()
 			synctest.Wait()
+			var view struct {
+				Retrying  bool
+				ExpiresAt int64
+			}
+			if json.Unmarshal([]byte(a.Action("status", "")), &view) != nil || view.Retrying != retrying ||
+				(view.ExpiresAt > 0) != (phase == "ready") {
+				t.Fatal("public login state does not match the most recent renewal")
+			}
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			if count.Load() != n || a.retrying != retrying || a.phase != phase {
@@ -92,5 +101,37 @@ func TestHeartbeatTemporaryFailure(t *testing.T) {
 		check(3, false, "ready")
 		time.Sleep(5 * time.Minute)
 		check(4, false, "server")
+	})
+}
+
+func TestLivePolicySwitch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		before := httpClient
+		defer func() { httpClient = before }()
+		httpClient = &http.Client{Transport: heartbeatStub(func(r *http.Request) *http.Response {
+			if r.URL.Path == "/v1/auth/policy" {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"enabled":true}`))}
+			}
+			return &http.Response{StatusCode: 409, Body: http.NoBody}
+		})}
+		a := NewAccount()
+		defer a.Close()
+		a.server = "https://example.invalid"
+		a.mu.Lock()
+		a.enter("", time.Now().Add(policyTTL))
+		guest := a.ctx
+		a.mu.Unlock()
+		time.Sleep(policyEvery + time.Second)
+		synctest.Wait()
+		var s struct {
+			Phase, Server string
+			ExpiresAt     int64
+		}
+		if json.Unmarshal([]byte(a.Action("status", "")), &s) != nil || s.Phase != "login" || s.ExpiresAt != 0 || guest.Err() == nil {
+			t.Fatal("enabling login must cancel the guest grant and present sign-in")
+		}
+		if json.Unmarshal([]byte(a.Action("login", "")), &s) != nil || s.Phase != "server" || s.Server == "" {
+			t.Fatal("policy change at sign-in must allow retry against the same relay")
+		}
 	})
 }

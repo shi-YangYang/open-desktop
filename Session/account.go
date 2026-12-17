@@ -61,6 +61,7 @@ func (reply loginReply) deadline(sent time.Time) (time.Time, error) {
 
 var loginRequired = errors.New("请先完成钉钉登录")
 var loginExpired = errors.New("登录已失效，请重新连接")
+var policyChanged = errors.New("钉钉登录配置已变更或不完整，请重新连接服务")
 var busy = errors.New("登录请求较多，请稍后再试")
 var unavailable = errors.New("无法验证中转服务，请检查 HTTPS 地址和网络")
 var invalidResponse = errors.New("中转服务未返回有效的登录信息，请检查服务版本")
@@ -102,7 +103,7 @@ func authCall(ctx context.Context, server, path, token, pin string) (loginReply,
 			return result, errors.New("确认码不正确，请重试")
 		}
 	case 409:
-		return result, errors.New("钉钉登录配置已变更或不完整，请重新连接服务")
+		return result, policyChanged
 	case 429:
 		return result, busy
 	case 408, 500, 502, 503, 504:
@@ -136,9 +137,17 @@ func (a *Account) reset(reason string) {
 	a.retrying = false
 }
 
+func (a *Account) expireAccess() {
+	reason := loginExpired
+	if a.token == "" {
+		reason = unavailable
+	}
+	a.reset(reason.Error())
+}
+
 func (a *Account) checkExpiry() {
 	if a.phase == "ready" && !time.Now().Before(a.expires) {
-		a.reset(loginExpired.Error())
+		a.expireAccess()
 	}
 }
 
@@ -150,9 +159,13 @@ func (a *Account) snapshot(browser string, err error) string {
 	if err != nil {
 		message = err.Error()
 	}
+	var expiresAt int64
+	if a.token != "" {
+		expiresAt = a.expires.Unix()
+	}
 	b, _ := json.Marshal(map[string]any{
 		"phase": a.phase, "server": a.server, "authenticated": a.token != "",
-		"url": browser, "error": message, "retrying": a.retrying,
+		"url": browser, "error": message, "retrying": a.retrying, "expiresAt": expiresAt,
 	})
 	return string(b)
 }
@@ -243,6 +256,13 @@ func (a *Account) perform(op, input string) (string, error) {
 		return "", a.connect(ctx, input, true)
 	case op == "login" && phase == "login":
 		result, err := authCall(ctx, server, "dingtalk/start", "", "")
+		if errors.Is(err, policyChanged) {
+			// A managed build has no server switch. Let the reconnect button
+			// fetch policy again rather than leaving this screen stuck on 409.
+			a.mu.Lock()
+			a.reset(err.Error())
+			a.mu.Unlock()
+		}
 		if err != nil {
 			return "", err
 		}
@@ -345,8 +365,17 @@ func (a *Account) watch(ctx context.Context, server, token string, deadline time
 			break
 		}
 		if token == "" {
-			if result.Enabled == nil || *result.Enabled {
+			if result.Enabled == nil {
 				break
+			}
+			if *result.Enabled {
+				a.mu.Lock()
+				if ctx == a.ctx {
+					a.reset("")
+					a.phase = "login"
+				}
+				a.mu.Unlock()
+				return
 			}
 			deadline = sent.Add(policyTTL)
 		} else {
@@ -370,7 +399,7 @@ func (a *Account) watch(ctx context.Context, server, token string, deadline time
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ctx == a.ctx {
-		a.reset(loginExpired.Error())
+		a.expireAccess()
 	}
 }
 
