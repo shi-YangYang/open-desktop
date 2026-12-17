@@ -41,6 +41,11 @@ export function send(action: Command) {
       return request('login', { ...post, headers: { Authorization: 'Bearer ' + action.key } })
     case 'logout':
       return request('logout', post)
+    case 'dingtalk':
+      return request('dingtalk', {
+        ...post, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: action.enabled, corpId: action.corpId }),
+      })
     case 'end':
       return request('sessions/' + encodeURIComponent(action.id) + '/end', post)
     case 'withdraw':

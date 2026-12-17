@@ -44,7 +44,18 @@ export interface Session extends Traffic {
   expires: string
 }
 
+export interface DingTalk {
+  enabled: boolean
+  corpId: string
+  configured: boolean
+  callback: string
+  online: number
+}
+
+export type LoginChange = { kind: 'dingtalk' } & Pick<DingTalk, 'enabled' | 'corpId'>
+
 export interface Overview extends Traffic {
+  dingtalk: DingTalk
   started: string
   now: string
   version: string
@@ -58,6 +69,7 @@ export type Removal =
   | { kind: 'withdraw'; target: Target; version: string }
 
 export type Command =
+  | LoginChange
   | Removal
   | { kind: 'login'; key: string }
   | { kind: 'logout' }

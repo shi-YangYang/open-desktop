@@ -1,9 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Clock3, CloudOff, LayoutDashboard, LogOut, Monitor, Package, Plus, RefreshCw, Server,
+  Clock3, CloudOff, LayoutDashboard, LogOut, Monitor, Plus, RefreshCw, Server, Settings,
 } from 'lucide-react'
-import type { Command, Removal } from './model'
+import { ConfirmLogin, LoginPolicy } from './settings/LoginPolicy'
+import type { Command, LoginChange, Removal } from './model'
 import { useAdmin } from './useAdmin'
 import { Button, Message, Spinner, Status } from './ui'
 import { Brand } from './ui/Brand'
@@ -18,10 +19,11 @@ import { Publish } from './releases/Publish'
 const views = {
   overview: { title: '总览', icon: LayoutDashboard },
   sessions: { title: '远程会话', icon: Monitor },
-  releases: { title: '客户端更新', icon: Package },
+  settings: { title: '设置', icon: Settings },
 }
-type View = keyof typeof views
-type Panel = Removal | { kind: 'publish' }
+type View = keyof typeof views | 'releases'
+const activePage = (view: View) => view === 'releases' ? 'settings' : view
+type Panel = Removal | LoginChange | { kind: 'publish' }
 type Admin = ReturnType<typeof useAdmin>
 
 function subscribe(listener: () => void) {
@@ -31,7 +33,7 @@ function subscribe(listener: () => void) {
 
 function currentView(): View {
   const view = location.hash.slice(1)
-  return Object.hasOwn(views, view) ? view as View : 'overview'
+  return view === 'releases' || Object.hasOwn(views, view) ? view as View : 'overview'
 }
 
 function Sidebar({ view, version, logout, busy }: {
@@ -44,10 +46,10 @@ function Sidebar({ view, version, logout, busy }: {
     <aside className="sidebar">
       <Brand />
       <nav aria-label="管理后台">
-        {(Object.keys(views) as View[]).map(name => {
+        {(Object.keys(views) as (keyof typeof views)[]).map(name => {
           const { icon: Icon, title } = views[name]
           return (
-            <a key={name} href={'#' + name} aria-current={name === view ? 'page' : undefined}>
+            <a key={name} href={'#' + name} aria-current={name === activePage(view) ? 'page' : undefined}>
               <Icon size={18} aria-hidden />{title}
             </a>
           )
@@ -64,7 +66,7 @@ function Sidebar({ view, version, logout, busy }: {
   )
 }
 
-const notices = { end: '会话已结束', withdraw: '版本已下架', publish: '新版本已发布' }
+const notices = { dingtalk: '登录设置已保存', end: '会话已结束', withdraw: '版本已下架', publish: '新版本已发布' }
 const time = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false })
 
 function Workspace({ admin, view }: { admin: Admin; view: View }) {
@@ -102,7 +104,7 @@ function Workspace({ admin, view }: { admin: Admin; view: View }) {
       <main className="workspace" inert={busy && !dialog}>
         <header>
           <div className="page-title">
-            <h1>{views[view].title}</h1>
+            <h1>{views[activePage(view)].title}</h1>
             <Status tone={stale ? 'warning' : 'success'}>{stale ? '同步失败' : '服务在线'}</Status>
           </div>
           <div className="toolbar">
@@ -123,15 +125,25 @@ function Workspace({ admin, view }: { admin: Admin; view: View }) {
         {stale && <Message type="warning">未能刷新，当前显示的是上次数据。请检查网络后重试。</Message>}
         {!dialog && <Message type="error">{error}</Message>}
         {overview && <><Metrics data={data} /><TrafficChart samples={samples} /></>}
-        {view === 'releases'
-          ? <Releases data={data} withdraw={show} />
-          : <Sessions sessions={data.sessions} recent={overview} onEnd={id => show({ kind: 'end', id })} />}
+        {activePage(view) === 'settings' && (
+          <nav className="settings-tabs" aria-label="设置分类">
+            <a href="#settings" aria-current={view === 'settings' ? 'page' : undefined}>登录管理</a>
+            <a href="#releases" aria-current={view === 'releases' ? 'page' : undefined}>客户端更新</a>
+          </nav>
+        )}
+        {view === 'settings' && (
+          <LoginPolicy key={String(data.dingtalk.enabled) + ':' + data.dingtalk.corpId} data={data.dingtalk} review={show} />
+        )}
+        {view === 'releases' && <Releases data={data} withdraw={show} />}
+        {(overview || view === 'sessions') && <Sessions sessions={data.sessions} recent={overview} onEnd={id => show({ kind: 'end', id })} />}
         {overview && <small className="caption">仅统计本次服务启动后的中转流量，不含直连数据。</small>}
       </main>
       {notice && <div className="toast"><Message type="success">{notice}</Message></div>}
       {dialog && (dialog.kind === 'publish'
         ? <Publish {...dialogProps} clearError={clearError} publish={files => apply({ kind: 'publish', files })} />
-        : <Confirm {...dialogProps} action={dialog} proceed={() => apply(dialog)} />)}
+        : dialog.kind === 'dingtalk'
+          ? <ConfirmLogin {...dialogProps} action={dialog} proceed={() => apply(dialog)} />
+          : <Confirm {...dialogProps} action={dialog} proceed={() => apply(dialog)} />)}
     </div>
   )
 }
@@ -142,7 +154,7 @@ function App() {
   const view = useSyncExternalStore(subscribe, currentView)
 
   useEffect(() => {
-    const title = screen.kind === 'ready' ? views[view].title : screen.kind === 'login' ? '管理员登录' : '管理后台'
+    const title = screen.kind === 'ready' ? views[activePage(view)].title : screen.kind === 'login' ? '管理员登录' : '管理后台'
     document.title = title + ' · spark-sharkode'
   }, [view, screen.kind])
 
