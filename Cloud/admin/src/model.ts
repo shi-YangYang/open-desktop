@@ -52,9 +52,11 @@ export interface DingTalk {
   configured: boolean
   callback: string
   online: number
+  recent: number
+  revision: string
 }
 
-export type LoginChange = { kind: 'dingtalk' } & Pick<DingTalk, 'enabled' | 'corpId'>
+export type LoginChange = { kind: 'dingtalk' } & Pick<DingTalk, 'enabled' | 'corpId' | 'revision'>
 
 export interface Overview extends Traffic {
   dingtalk: DingTalk

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -115,6 +116,14 @@ func (g *gateway) loadLogin(dir string) error {
 	return err
 }
 
+// Use a stable opaque tag for the policy only. Login activity must not
+// invalidate a settings dialog while an administrator reviews a change.
+func (p loginPolicy) tag() string {
+	return fmt.Sprintf(`"%x"`, digest(fmt.Sprintf("%t:%s", p.Enabled, p.CorpID)))
+}
+
+var changedPolicy = errors.New("登录设置已被修改，请核对最新设置后再保存。")
+
 func (g *gateway) loginOverview() map[string]any {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -123,9 +132,21 @@ func (g *gateway) loginOverview() map[string]any {
 	if a.provider.ready() {
 		callback = a.provider.origin + callbackPath
 	}
+	now := time.Now()
+	valid, recent := 0, 0
+	for _, l := range a.leases {
+		if now.Before(l.expires) {
+			valid++
+			// Only confirmed logins and successful renewals move this deadline.
+			if now.Sub(l.expires.Add(-leaseWindow)) <= 10*time.Minute {
+				recent++
+			}
+		}
+	}
 	return map[string]any{
-		"enabled": a.policy.Enabled, "corpId": a.policy.CorpID,
-		"configured": a.provider.ready(), "callback": callback, "online": len(a.leases),
+		"enabled": a.policy.Enabled, "corpId": a.policy.CorpID, "revision": a.policy.tag(),
+		"configured": a.provider.ready(), "callback": callback,
+		"online": valid, "recent": recent,
 	}
 }
 
@@ -150,13 +171,18 @@ func writePolicy(file string, policy loginPolicy) error {
 
 // Persist before publishing the new policy. Both host and viewer must obtain
 // fresh grants when switching enterprises or changing the login requirement.
-func (g *gateway) setLogin(policy loginPolicy) error {
+func (g *gateway) setLogin(policy loginPolicy, expected string) error {
 	a := &g.login
 	a.write.Lock()
 	defer a.write.Unlock()
 	g.mu.Lock()
 	old := a.policy
 	g.mu.Unlock()
+	// Check inside the same write lock as persistence. Older clients
+	// without If-Match retain the original request contract.
+	if expected != "" && expected != old.tag() {
+		return changedPolicy
+	}
 	if old == policy {
 		return nil
 	}
@@ -195,7 +221,10 @@ func (a *console) changeLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "请先在中转服务配置钉钉应用凭据和 HTTPS 访问地址")
 		return
 	}
-	if a.owner.setLogin(policy) != nil {
+	if err := a.owner.setLogin(policy, r.Header.Get("If-Match")); errors.Is(err, changedPolicy) {
+		fail(w, http.StatusPreconditionFailed, err.Error())
+		return
+	} else if err != nil {
 		fail(w, 500, "无法保存登录设置，原设置未改变")
 		return
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -93,7 +94,7 @@ func (c *loginTest) call(method, path, body, auth, login string, cookie *http.Co
 
 func (c *loginTest) enable() {
 	c.t.Helper()
-	if err := c.g.setLogin(loginPolicy{true, testCorp}); err != nil {
+	if err := c.g.setLogin(loginPolicy{true, testCorp}, ""); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -181,6 +182,56 @@ func TestLoginPolicy(t *testing.T) {
 	}
 }
 
+func TestLoginOverviewAndConcurrentSettings(t *testing.T) {
+	c := newLoginTest(t)
+	session := c.call("POST", "/v1/admin/login", "", c.admin, "", nil, 204).Result().Cookies()[0]
+	revision := c.g.loginOverview()["revision"].(string)
+	apply := func(tag string, want int) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/v1/admin/dingtalk", strings.NewReader(`{"enabled":true,"corpId":"`+testCorp+`"}`))
+		req.AddCookie(session)
+		req.Header.Set("X-Spark-Admin", "1")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("If-Match", tag)
+		out := httptest.NewRecorder()
+		c.h.ServeHTTP(out, req)
+		if out.Code != want {
+			t.Fatalf("settings status %d, want %d", out.Code, want)
+		}
+	}
+	apply(revision, 204)
+	current := c.g.loginOverview()["revision"].(string)
+	if revision == current {
+		t.Fatal("policy edit did not advance revision")
+	}
+	active := c.authorize("granted")
+	idle := c.authorize("granted")
+	stale := c.authorize("granted")
+	c.g.mu.Lock()
+	c.g.login.leases[digest(idle)].expires = time.Now().Add(leaseWindow - 11*time.Minute)
+	c.g.login.leases[digest(stale)].expires = time.Now().Add(-time.Second)
+	c.g.mu.Unlock()
+	check := func(valid, recent int) {
+		t.Helper()
+		data := c.g.loginOverview()
+		if data["online"] != valid || data["recent"] != recent || data["revision"] != current {
+			t.Fatalf("valid=%v recent=%v policyChanged=%v", data["online"], data["recent"], data["revision"] != current)
+		}
+	}
+	check(2, 1)
+	apply(revision, 412)
+	if err := c.g.setLogin(loginPolicy{}, revision); !errors.Is(err, changedPolicy) {
+		t.Fatal("stale dialog turned off the login requirement")
+	}
+	if !c.g.login.policy.Enabled {
+		t.Fatal("stale write changed policy")
+	}
+	c.call("POST", "/v1/auth/heartbeat", "", idle, "", nil, 200)
+	check(2, 2)
+	c.call("POST", "/v1/auth/logout", "", active, "", nil, 204)
+	check(1, 1)
+}
+
 func TestLoginFlow(t *testing.T) {
 	c := newLoginTest(t)
 	c.enable()
@@ -231,7 +282,7 @@ func TestLoginFlow(t *testing.T) {
 	default:
 		t.Fatal("viewer logout did not revoke pairing")
 	}
-	if err := c.g.setLogin(loginPolicy{}); err != nil {
+	if err := c.g.setLogin(loginPolicy{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	c.call("POST", "/v1/auth/heartbeat", "", host, "", nil, 401)

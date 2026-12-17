@@ -83,7 +83,10 @@ export function useAdmin() {
       return true
     } catch (e) {
       if (action.kind !== 'login' && unauthorized(e)) signOut(true)
-      else if (e instanceof AdminError) setError(e.message)
+      else if (e instanceof AdminError) {
+        setError(e.message)
+        if (e.status === 412) void refresh('change')
+      }
       else setError('无法确认操作结果，请检查网络后重试。')
       return false
     } finally {

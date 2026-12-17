@@ -2,6 +2,8 @@
 .settings-tabs a { padding:0 2px 12px; color:var(--muted); border-bottom:2px solid transparent; font-weight:550; }
 .settings-tabs a[aria-current] { color:var(--primary-strong); border-color:var(--primary); }
 .policy { max-width:840px; }
+.policy .section-head { flex-wrap:wrap; row-gap:var(--tight); }
+.policy .section-head small { font-variant-numeric:tabular-nums; }
 .policy-title, .policy-callback strong { display:flex; align-items:center; gap:var(--tight); color:var(--primary); }
 .policy form { display:grid; gap:var(--pad); padding:var(--pad); border-top:var(--border); }
 .policy-row, .policy-actions { display:flex; align-items:center; justify-content:space-between; gap:var(--gap); }

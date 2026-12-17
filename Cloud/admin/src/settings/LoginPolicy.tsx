@@ -17,11 +17,11 @@ export function LoginPolicy({ data, review }: { data: DingTalk; review: (action:
           <h2 id="policy-title">钉钉登录</h2>
           <Status tone={data.enabled ? 'success' : 'neutral'}>{data.enabled ? '已启用' : '未启用'}</Status>
         </div>
-        <small>{data.online} 台客户端已登录</small>
+        <small>有效登录 {data.online} · 近 10 分钟活跃 {data.recent}</small>
       </div>
       <form onSubmit={event => {
         event.preventDefault()
-        if (valid && !unchanged) review({ kind: 'dingtalk', enabled, corpId })
+        if (valid && !unchanged) review({ kind: 'dingtalk', enabled, corpId, revision: data.revision })
       }}>
         <label className="policy-row">
           <span><strong>启动时验证企业身份</strong>
@@ -45,7 +45,7 @@ export function LoginPolicy({ data, review }: { data: DingTalk; review: (action:
             </div>
           : <Message type="warning">启用前，请在中转服务配置钉钉应用的 Client ID、Client Secret 和 HTTPS 访问地址。</Message>}
         <div className="policy-actions">
-          <small>每 5 分钟续期一次。登录在最后一次成功续期的 24 小时后到期。</small>
+          <small>每 5 分钟发送心跳。登录或续期成功后有效 24 小时，计为一次活跃。</small>
           <Button type="submit" variant="primary" disabled={!valid || unchanged}>保存设置</Button>
         </div>
       </form>
@@ -53,8 +53,9 @@ export function LoginPolicy({ data, review }: { data: DingTalk; review: (action:
   )
 }
 
-export function ConfirmLogin({ action, busy, close, error, proceed }: DialogProps & {
+export function ConfirmLogin({ action, busy, close, error, proceed, changed }: DialogProps & {
   action: LoginChange
+  changed: boolean
   proceed: () => void
 }) {
   return (
@@ -63,10 +64,10 @@ export function ConfirmLogin({ action, busy, close, error, proceed }: DialogProp
         {action.enabled ? `仅企业 ${action.corpId} 的成员可登录。` : '客户端将不再验证企业身份。'}
         保存后，现有连接和配对链接都会失效。
       </p>
-      <Message type="error">{error}</Message>
+      <Message type="error">{changed ? '登录设置已被修改，请关闭并核对最新设置。' : error}</Message>
       <div className="dialog-actions">
-        <Button disabled={busy} onClick={close}>取消</Button>
-        <Button variant={action.enabled ? 'primary' : 'danger'} busy={busy} onClick={proceed}>确认保存</Button>
+        <Button disabled={busy} onClick={close}>{changed ? '查看最新设置' : '取消'}</Button>
+        <Button disabled={changed} variant={action.enabled ? 'primary' : 'danger'} busy={busy} onClick={proceed}>确认保存</Button>
       </div>
     </Dialog>
   )

@@ -142,7 +142,8 @@ function Workspace({ admin, view }: { admin: Admin; view: View }) {
       {dialog && (dialog.kind === 'publish'
         ? <Publish {...dialogProps} clearError={clearError} publish={files => apply({ kind: 'publish', files })} />
         : dialog.kind === 'dingtalk'
-          ? <ConfirmLogin {...dialogProps} action={dialog} proceed={() => apply(dialog)} />
+          ? <ConfirmLogin {...dialogProps} action={dialog}
+              changed={dialog.revision !== data.dingtalk.revision} proceed={() => apply(dialog)} />
           : <Confirm {...dialogProps} action={dialog} proceed={() => apply(dialog)} />)}
     </div>
   )
