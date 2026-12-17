@@ -1,0 +1,76 @@
+package session
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"time"
+)
+
+// LoginStore is implemented by the OS credential store, never the web panel.
+// The key is scoped to an HTTPS origin. An empty value removes that login.
+// An unavailable vault must behave as an empty one, with no plaintext fallback.
+type LoginStore interface {
+	ReadLogin(key string) string
+	WriteLogin(key, value string)
+}
+
+// SetLoginStore installs the native adapter before the first connect.
+func (a *Account) SetLoginStore(store LoginStore) {
+	a.op.Lock()
+	defer a.op.Unlock()
+	a.store = store
+}
+
+// Close stops this instance and its remote links. Unlike explicit logout,
+// quitting must not revoke the user's still-valid application login.
+func (a *Account) Close() {
+	a.op.Lock()
+	defer a.op.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reset("")
+	a.store = nil
+}
+
+func loginKey(origin string) string {
+	key := sha256.Sum256([]byte(origin))
+	return encoding.EncodeToString(key[:])
+}
+
+func isLoginToken(token string) bool {
+	if len(token) != 43 {
+		return false
+	}
+	data, err := encoding.Strict().DecodeString(token)
+	return err == nil && len(data) == 32
+}
+
+// Called under op, never under mu. Neither a saved token nor a local clock
+// grants access: the original relay has to renew it before we can enter ready.
+func (a *Account) restore(ctx context.Context, origin string) (string, time.Time, error) {
+	if a.store == nil {
+		return "", time.Time{}, nil
+	}
+	key := loginKey(origin)
+	token := a.store.ReadLogin(key)
+	if token == "" {
+		return "", time.Time{}, nil
+	}
+	if isLoginToken(token) {
+		sent := time.Now()
+		reply, err := authCall(ctx, origin, "heartbeat", token, "")
+		if err == nil {
+			deadline, e := reply.deadline(sent)
+			if e == nil {
+				return token, deadline, nil
+			}
+			err = e
+		}
+		if !errors.Is(err, loginExpired) {
+			return "", time.Time{}, err
+		}
+	}
+	a.store.WriteLogin(key, "")
+	return "", time.Time{}, nil
+}

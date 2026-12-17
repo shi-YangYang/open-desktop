@@ -105,3 +105,55 @@ func TestLoginTTL(t *testing.T) {
 		}
 	}
 }
+
+type loginMemory map[string]string
+
+func (m loginMemory) ReadLogin(k string) string { return m[k] }
+func (m loginMemory) WriteLogin(k, v string)    { m[k] = v }
+
+func TestRestoreRequiresServer(t *testing.T) {
+	var status atomic.Int32
+	var count atomic.Int32
+	token := encoding.EncodeToString(make([]byte, 32))
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/auth/policy":
+			fmt.Fprint(w, `{"enabled":true}`)
+		case "/v1/auth/heartbeat":
+			if r.Header.Get("Authorization") != "Bearer "+token {
+				t.Error("unexpected credential")
+			}
+			count.Add(1)
+			w.WriteHeader(int(status.Load()))
+		default:
+			t.Error("unexpected path")
+		}
+	}))
+	defer srv.Close()
+	old := httpClient
+	httpClient = srv.Client()
+	defer func() { httpClient = old }()
+	origin := loginKey(srv.URL)
+	saved := loginMemory{loginKey("https://elsewhere.invalid"): token}
+	a := NewAccount()
+	a.SetLoginStore(saved)
+	a.Action("connect", srv.URL)
+	if a.phase != "login" || count.Load() != 0 {
+		t.Fatal("login leaked between origins")
+	}
+	a.Close()
+	saved[origin] = token
+	a = NewAccount()
+	a.SetLoginStore(saved)
+	defer a.Close()
+	status.Store(503)
+	a.Action("connect", srv.URL)
+	if a.phase != "server" || saved[origin] == "" {
+		t.Fatal("must lock offline but permit retry")
+	}
+	status.Store(401)
+	a.Action("connect", srv.URL)
+	if count.Load() != 2 || a.phase != "login" || saved[origin] != "" {
+		t.Fatal("must clear denied login and require sign-in")
+	}
+}

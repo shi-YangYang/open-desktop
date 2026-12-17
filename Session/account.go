@@ -19,10 +19,11 @@ const (
 	policyTTL   = 2 * time.Minute // guests must still recheck if enterprise login becomes required
 )
 
-// Account belongs to one running app. Only a safe display snapshot crosses
-// the C/Java/UI boundary: no provider, challenge or relay credentials.
+// Account belongs to one running app. Display snapshots contain no provider,
+// challenge or relay credentials. Only the native vault sees the login token.
 type Account struct {
 	op, mu                sync.Mutex
+	store                 LoginStore // protected by op; credential I/O must not block status reads
 	phase, server, reason string
 	proof, token          string
 	ctx                   context.Context
@@ -164,7 +165,7 @@ func (a *Account) Action(op, input string) string {
 	return a.snapshot(browser, err)
 }
 
-func (a *Account) connect(ctx context.Context, input string) error {
+func (a *Account) connect(ctx context.Context, input string, resume bool) error {
 	if input == "" {
 		input = bundledRelay
 	}
@@ -182,13 +183,24 @@ func (a *Account) connect(ctx context.Context, input string) error {
 	if response.Enabled == nil {
 		return invalidResponse
 	}
+	var token string
+	var expiry time.Time
+	if *response.Enabled && resume {
+		token, expiry, err = a.restore(ctx, origin)
+		if err != nil {
+			return err
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.server, a.reason = origin, ""
-	if *response.Enabled {
-		a.phase = "login"
-	} else {
+	switch {
+	case !*response.Enabled:
 		a.enter("", time.Now().Add(policyTTL))
+	case token != "":
+		a.enter(token, expiry)
+	default:
+		a.phase = "login"
 	}
 	return nil
 }
@@ -196,15 +208,17 @@ func (a *Account) connect(ctx context.Context, input string) error {
 func (a *Account) perform(op, input string) (string, error) {
 	a.mu.Lock()
 	phase, server, proof, token := a.phase, a.server, a.proof, a.token
-	if op == "logout" || op == "cancel" {
+	if op == "logout" || (op == "cancel" && phase == "confirm") {
 		a.reset("")
-		if op == "cancel" && phase == "confirm" {
+		if op == "cancel" {
 			a.phase = "login"
-		}
-		if op == "logout" {
+		} else {
 			a.server = bundledRelay
 		}
 		a.mu.Unlock()
+		if op == "logout" && server != "" && a.store != nil {
+			a.store.WriteLogin(loginKey(server), "")
+		}
 		if token == "" {
 			token = proof
 		}
@@ -214,7 +228,7 @@ func (a *Account) perform(op, input string) (string, error) {
 			_, _ = authCall(ctx, server, "logout", token, "")
 		}
 		if op == "logout" && phase == "ready" && bundledRelay != "" {
-			return "", a.connect(context.Background(), bundledRelay)
+			return "", a.connect(context.Background(), bundledRelay, false)
 		}
 		return "", nil
 	}
@@ -222,7 +236,7 @@ func (a *Account) perform(op, input string) (string, error) {
 	ctx := context.Background()
 	switch {
 	case op == "connect" && phase == "server":
-		return "", a.connect(ctx, input)
+		return "", a.connect(ctx, input, true)
 	case op == "login" && phase == "login":
 		result, err := authCall(ctx, server, "dingtalk/start", "", "")
 		if err != nil {
@@ -243,19 +257,24 @@ func (a *Account) perform(op, input string) (string, error) {
 		}
 		sent := time.Now()
 		result, err := authCall(ctx, server, "dingtalk/finish", proof, input)
-		a.mu.Lock()
-		defer a.mu.Unlock()
 		if err != nil {
 			if errors.Is(err, loginExpired) {
+				a.mu.Lock()
 				a.phase, a.proof = "login", ""
+				a.mu.Unlock()
 			}
 			return "", err
 		}
 		deadline, err := result.deadline(sent)
-		if err != nil || len(result.Token) != 43 {
+		if err != nil || !isLoginToken(result.Token) {
 			return "", invalidResponse
 		}
+		if a.store != nil {
+			a.store.WriteLogin(loginKey(server), result.Token)
+		}
+		a.mu.Lock()
 		a.enter(result.Token, deadline)
+		a.mu.Unlock()
 		return "", nil
 	default:
 		return "", errors.New("登录状态已变化，请重新操作")

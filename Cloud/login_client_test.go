@@ -14,6 +14,17 @@ import (
 	"spark-sharkode/Session"
 )
 
+type testLoginStore map[string]string
+
+func (s testLoginStore) ReadLogin(key string) string { return s[key] }
+func (s testLoginStore) WriteLogin(key, value string) {
+	if value == "" {
+		delete(s, key)
+	} else {
+		s[key] = value
+	}
+}
+
 func TestClientLoginPairing(t *testing.T) {
 	c := newLoginTest(t)
 	srv := httptest.NewTLSServer(c.h)
@@ -68,7 +79,20 @@ func TestClientLoginPairing(t *testing.T) {
 	if _, err := viewer.OpenViewer(link.Invite(), true); err == nil {
 		t.Fatal("viewer skipped login")
 	}
+	store := testLoginStore{}
+	viewer.SetLoginStore(store)
 	signIn(viewer)
+	if len(store) != 1 {
+		t.Fatal("confirmed login not saved")
+	}
+	viewer.Close()
+	viewer = session.NewAccount()
+	viewer.SetLoginStore(store)
+	check(viewer, "connect", srv.URL, "ready")
+	if len(c.g.login.leases) != 2 {
+		t.Fatal("resume must renew the same login")
+	}
+	t.Log("reopened client renewed its saved login before pairing")
 	view, err := viewer.OpenViewer(link.Invite(), true)
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +107,10 @@ func TestClientLoginPairing(t *testing.T) {
 	}
 	c.g.mu.Unlock()
 	check(viewer, "logout", "", "server")
+	if len(store) != 0 {
+		t.Fatal("logout kept login on device")
+	}
+	check(viewer, "connect", srv.URL, "login")
 	select {
 	case <-done:
 	case <-time.After(time.Second):
