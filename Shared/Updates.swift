@@ -34,7 +34,8 @@ private enum UpdateTransport {
 }
 
 struct UpdateControl: View {
-    var suggested: String = ""
+    let suggested: String
+    let fixed: Bool
     @AppStorage("spark-sharkode.update-server") private var remembered = ""
     @State private var server = ""
     @State private var automatic = false
@@ -51,7 +52,7 @@ struct UpdateControl: View {
 
     var body: some View {
         Button {
-            if server.isEmpty { server = remembered.isEmpty ? suggested : remembered }
+            if server.isEmpty { server = fixed || remembered.isEmpty ? suggested : remembered }
             presented = true
         } label: {
             Label(offer.map { "可更新至 v" + $0.version } ?? "检查更新 · v" + version,
@@ -61,7 +62,7 @@ struct UpdateControl: View {
         .font(.callout)
         .task {
             if !remembered.isEmpty && server.isEmpty {
-                server = remembered
+                server = fixed ? suggested : remembered
                 automatic = true
                 await check()
             }
@@ -74,16 +75,18 @@ struct UpdateControl: View {
                     Button("完成") { presented = false }.disabled(downloading)
                 }
                 Text("当前版本 v"+version).foregroundStyle(.secondary)
-                TextField("https://中转服务器域名",text:$server)
-                    .textFieldStyle(.roundedBorder)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
-                    #endif
-                    .disabled(checking || downloading)
-                    .onChange(of:server) { _,_ in
-                        if !checking { offer = nil; status = "" }
-                    }
-                Toggle("记住地址，启动时检查更新",isOn:$automatic)
+                if !fixed {
+                    TextField("https://中转服务器域名",text:$server)
+                        .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
+                        #endif
+                        .disabled(checking || downloading)
+                        .onChange(of:server) { _,_ in
+                            if !checking { offer = nil; status = "" }
+                        }
+                }
+                Toggle(fixed ? "启动时检查更新" : "记住地址，启动时检查更新",isOn:$automatic)
                     .disabled(checking || downloading)
                     .onChange(of:automatic) { _,value in if !value { remembered = "" } }
                 HStack {

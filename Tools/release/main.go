@@ -194,6 +194,8 @@ func sign(args []string) error {
 func run() error {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "relay-flags", "windows":
+			return clientBuild(os.Args[1], os.Args[2:])
 		case "keygen":
 			return initKey()
 		case "sign":
@@ -211,7 +213,7 @@ func run() error {
 			return nil
 		}
 	}
-	return errors.New("用法：go run ./Tools/release keygen | version | build-code | sign -h")
+	return errors.New("用法：go run ./Tools/release keygen | version | build-code | sign -h | windows | relay-flags")
 }
 func main() {
 	if e := run(); e != nil {

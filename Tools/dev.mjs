@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -106,10 +105,7 @@ async function main() {
       return
     case 'windows': {
       const file = `${out}/spark-sharkode.exe`
-      mkdirSync(out, { recursive: true })
-      run('go', ['build', '-trimpath', '-ldflags=-H=windowsgui', '-o', file, './Windows'], {
-        env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
-      })
+      run('go', ['run', './Tools/release', 'windows', '--dev'])
       if (!windows || buildOnly) console.log(`仅构建：${file}（在 Windows x64 上运行）`)
       else await launch(file)
       return
@@ -129,7 +125,7 @@ async function main() {
       } catch {
         throw new Error('请安装 XcodeGen 并将 xcodegen 加入 PATH')
       }
-      run('bash', ['Tools/build-ios.sh'])
+      run('bash', ['Tools/build-ios.sh', '--dev'])
       if (!buildOnly) {
         run('open', ['spark-sharkode.xcodeproj'])
         console.log('在 Xcode 选择签名团队和 iPhone，按 ⌘R 运行。')

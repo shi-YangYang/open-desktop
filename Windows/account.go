@@ -11,6 +11,7 @@ import (
 )
 
 type accountView struct {
+	Fixed         bool   `json:"fixed"`
 	Phase         string `json:"phase"`
 	Server        string `json:"server"`
 	Authenticated bool   `json:"authenticated"`
@@ -23,6 +24,7 @@ func (p *panel) accountState(op, input string) accountView {
 	if json.Unmarshal([]byte(p.account.Action(op, input)), &state) != nil {
 		return accountView{Phase: "server", Error: "无法获取登录状态"}
 	}
+	state.Fixed = session.BundledRelay() != ""
 	if state.URL != "" {
 		// The shared client only accepts a DingTalk launch path on the same
 		// HTTPS relay. Never accept an arbitrary URL from the local page.
@@ -65,7 +67,7 @@ func (p *panel) accountRoutes(mux *http.ServeMux, route string) {
 			p.stop()
 		}
 		state := p.accountState(input.Op, input.Value)
-		if path := serverPreference(); path != "" {
+		if path := serverPreference(); !state.Fixed && path != "" {
 			if input.Op == "logout" {
 				_ = os.Remove(path)
 			}

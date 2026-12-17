@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+relay=$(go run ./Tools/release relay-flags "$@")
 out=build
 flags=(-O)
 identity="${SIGN_IDENTITY:--}"
@@ -13,7 +14,7 @@ app="$out/spark-sharkode.app"
 bin="$app/Contents/MacOS"
 mkdir -p "$bin" "$app/Contents/Resources"
 export MACOSX_DEPLOYMENT_TARGET=14.0
-go build -trimpath -buildmode=c-archive -o "$out/libSpark.a" ./Apple
+go build -ldflags="$relay" -trimpath -buildmode=c-archive -o "$out/libSpark.a" ./Apple
 swiftc "${flags[@]}" -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
   -import-objc-header "$out/libSpark.h" Shared/*.swift Mac/*.swift Phone/Controller.swift \
   "$out/libSpark.a" -framework Security -framework SystemConfiguration -framework CoreFoundation -lresolv \

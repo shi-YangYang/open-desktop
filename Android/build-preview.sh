@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+relay=$(go run ./Tools/release relay-flags "$@")
 B="${BUILD_TOOLS:-${ANDROID_HOME:?}/build-tools/35.0.0}"
 J="${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}"
 : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to the installed NDK}"
@@ -45,7 +46,7 @@ echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $jar" | 
 GOBIN="$cache/bin" go install golang.org/x/mobile/cmd/{gomobile,gobind}
 export PATH="$cache/bin:$PATH"
 # The upstream Android interface enumerator (anet) needs access to net.zoneCache.
-gomobile bind -target=android/arm64 -androidapi 28 -ldflags='-checklinkname=0 -s -w' -o "$cache/session.aar" ./Session
+gomobile bind -target=android/arm64 -androidapi 28 -ldflags="-checklinkname=0 -s -w $relay" -o "$cache/session.aar" ./Session
 unzip -p "$cache/session.aar" classes.jar > "$D/session.jar"
 unzip -p "$cache/session.aar" jni/arm64-v8a/libgojni.so > "$D/lib/arm64-v8a/libgojni.so"
 "$B/aapt2" link -I "$J" --version-code "$(go run ./Tools/release build-code)" --version-name "$(go run ./Tools/release version)" --manifest "$manifest" -o "$D/app.zip"

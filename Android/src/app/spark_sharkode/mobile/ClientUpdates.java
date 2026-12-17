@@ -26,6 +26,7 @@ final class ClientUpdates {
     private final ExecutorService tasks=Executors.newSingleThreadExecutor();
     private final Button entry;
     private final String version,suggested;
+    private final boolean fixed=!Session.bundledRelay().isEmpty();
     private AlertDialog dialog;
     private EditText server;
     private CheckBox remember;
@@ -44,7 +45,7 @@ final class ClientUpdates {
         version=Session.clientVersion();
         badge();
         button.setOnClickListener(v->show());
-        String saved=settings.getString("server","");
+        String saved=fixed&&settings.contains("server")?suggested:settings.getString("server","");
         if(!saved.isEmpty()){
             final int id=++attempt;
             tasks.execute(()->{
@@ -75,10 +76,10 @@ final class ClientUpdates {
         server.setSingleLine();
         server.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         server.setHint("https://中转服务器域名");
-        server.setText(checkedServer==null?settings.getString("server",suggested):checkedServer);
-        body.addView(server);
+        server.setText(fixed?suggested:checkedServer==null?settings.getString("server",suggested):checkedServer);
+        if(!fixed)body.addView(server);
         remember=new CheckBox(activity);
-        remember.setText("记住地址，启动时检查更新");
+        remember.setText(fixed?"启动时检查更新":"记住地址，启动时检查更新");
         remember.setChecked(settings.contains("server"));
         remember.setOnCheckedChangeListener((b,on)->{if(!on)settings.edit().remove("server").apply();});
         body.addView(remember);

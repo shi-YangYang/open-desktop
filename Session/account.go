@@ -26,7 +26,12 @@ type Account struct {
 	expires               time.Time
 }
 
-func NewAccount() *Account { return &Account{phase: "server"} }
+// Set by the client build scripts, not by the end user's environment.
+var bundledRelay string
+
+func BundledRelay() string { return bundledRelay }
+
+func NewAccount() *Account { return &Account{phase: "server", server: bundledRelay} }
 
 type loginReply struct {
 	Enabled *bool  `json:"enabled"`
@@ -144,6 +149,35 @@ func (a *Account) Action(op, input string) string {
 	return a.snapshot(browser, err)
 }
 
+func (a *Account) connect(ctx context.Context, input string) error {
+	if input == "" {
+		input = bundledRelay
+	}
+	origin, err := loginServer(input)
+	if err != nil {
+		return err
+	}
+	if bundledRelay != "" && origin != bundledRelay {
+		return errors.New("此客户端只能连接内置中转服务")
+	}
+	response, err := authCall(ctx, origin, "policy", "", "")
+	if err != nil {
+		return err
+	}
+	if response.Enabled == nil {
+		return invalidResponse
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.server, a.reason = origin, ""
+	if *response.Enabled {
+		a.phase = "login"
+	} else {
+		a.enter("", time.Now().Add(2*time.Minute))
+	}
+	return nil
+}
+
 func (a *Account) perform(op, input string) (string, error) {
 	a.mu.Lock()
 	phase, server, proof, token := a.phase, a.server, a.proof, a.token
@@ -153,7 +187,7 @@ func (a *Account) perform(op, input string) (string, error) {
 			a.phase = "login"
 		}
 		if op == "logout" {
-			a.server = ""
+			a.server = bundledRelay
 		}
 		a.mu.Unlock()
 		if token == "" {
@@ -164,32 +198,16 @@ func (a *Account) perform(op, input string) (string, error) {
 			defer cancel()
 			_, _ = authCall(ctx, server, "logout", token, "")
 		}
+		if op == "logout" && phase == "ready" && bundledRelay != "" {
+			return "", a.connect(context.Background(), bundledRelay)
+		}
 		return "", nil
 	}
 	a.mu.Unlock()
 	ctx := context.Background()
 	switch {
 	case op == "connect" && phase == "server":
-		origin, err := loginServer(input)
-		if err != nil {
-			return "", err
-		}
-		response, err := authCall(ctx, origin, "policy", "", "")
-		if err != nil {
-			return "", err
-		}
-		if response.Enabled == nil {
-			return "", invalidResponse
-		}
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.server, a.reason = origin, ""
-		if *response.Enabled {
-			a.phase = "login"
-		} else {
-			a.enter("", time.Now().Add(2*time.Minute))
-		}
-		return "", nil
+		return "", a.connect(ctx, input)
 	case op == "login" && phase == "login":
 		result, err := authCall(ctx, server, "dingtalk/start", "", "")
 		if err != nil {
@@ -303,6 +321,9 @@ func (a *Account) permit(endpoint string) (permission, error) {
 		return permission{}, loginRequired
 	}
 	if endpoint != a.server {
+		if bundledRelay != "" {
+			return permission{}, errors.New("配对链接不属于此客户端的中转服务")
+		}
 		return permission{}, errors.New("配对链接来自另一台中转服务器，请先在设置中切换服务器")
 	}
 	return permission{a.ctx, a.token}, nil

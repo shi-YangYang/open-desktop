@@ -29,6 +29,9 @@ func result(l *session.Link, err error) C.SparkResult {
 
 var account = session.NewAccount()
 
+//export SparkRelay
+func SparkRelay() *C.char { return C.CString(session.BundledRelay()) }
+
 //export SparkAccount
 func SparkAccount(action, input *C.char) *C.char {
 	return C.CString(account.Action(C.GoString(action), C.GoString(input)))

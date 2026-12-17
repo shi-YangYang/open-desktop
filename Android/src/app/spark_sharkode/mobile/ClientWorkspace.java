@@ -155,6 +155,7 @@ final class ClientWorkspace {
     void account(String server,boolean signed){
         endpoint.setText(server);
         identity.setText(signed?"已通过钉钉验证":"未要求企业登录");
+        logout.setVisibility(signed||session.Session.bundledRelay().isEmpty()?View.VISIBLE:View.GONE);
         logout.setText(signed?"退出登录":"切换服务器");
         select(false);
     }

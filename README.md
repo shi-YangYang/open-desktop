@@ -33,7 +33,7 @@ npm run dev -- web --port 48701        # 更换本机监听端口
 
 开发产物位于 `build/dev/`，iOS 沿用 `build/ios/` 和根目录的 Xcode 工程。Android 工具链见[构建客户端](#构建客户端)，已安装在 SDK 下的 NDK 可自动识别。Linux 可运行后台和中转，没有 Linux 桌面客户端。
 
-Web 和中转仅监听 `127.0.0.1`，每次启动生成临时密钥。登录后台时复制终端所示 `admin.key` 文件的内容。按 Ctrl+C 停止并清理临时密钥。本地更新数据放在 `build/dev/web/releases/`，不使用生产发布目录。客户端联调仍需受信任的 HTTPS 地址。
+Web 和中转仅监听 `127.0.0.1`，每次启动生成临时密钥。登录后台时复制终端所示 `admin.key` 文件的内容。按 Ctrl+C 停止并清理临时密钥。本地更新数据放在 `build/dev/web/releases/`，不使用生产发布目录。客户端联调仍需受信任的 HTTPS 地址。可以在[构建客户端](#构建客户端)所述的 `.env` 中预设。
 
 ## 启动中转服务
 
@@ -69,7 +69,7 @@ export SPARK_SHARKODE_TLS_KEY=/path/to/privkey.pem
 两端都主动连接中转服务，**被控电脑不需要做端口映射，也不需要另装内网穿透工具**。先通过加密中转显示画面，再尝试 WebRTC 直连。直连成功后，信令连接仍会保留；直连失败或中断，画面和操作可以走中转。重启中转服务需重新配对。
 
 - 取消「仅使用中转」，在控制端看画面上方的「直连」或「中转」，这才是本次连接的实际路径。
-- 跨网络使用时，建议在**中转服务器**启动项目自带的 STUN 服务，放行与 HTTPS 对外端口同号的 **UDP**。例如客户端填 `https://desk.example.org:8443`，HTTPS 用 TCP 8443，STUN 用 UDP 8443：
+- 跨网络使用时，建议在**中转服务器**启动项目自带的 STUN 服务，放行与 HTTPS 对外端口同号的 **UDP**。例如客户端内置 `https://desk.example.org:8443`，HTTPS 用 TCP 8443，STUN 用 UDP 8443：
 
 ```sh
 SPARK_SHARKODE_STUN_ADDR=:8443 go run ./Cloud/cmd/stun
@@ -112,7 +112,7 @@ export SPARK_SHARKODE_DINGTALK_CLIENT_SECRET
 ```
 
 3. 打开「设置 → 登录管理」，确认回调地址，开启钉钉登录，填写**企业 ID（CorpId）**，保存并确认。CorpId 不是应用的 Client ID。切换登录要求或更换企业会断开现有会话、作废配对链接。
-4. 首次打开客户端，填写中转地址；之后会记住地址。按提示在系统浏览器完成钉钉授权，再把浏览器显示的 8 位确认码输入**同一客户端**。确认码仅限本次登录，须在发起登录后 5 分钟内使用。共享端和控制端分别验证，不能用登录代替配对。
+4. 打开客户端后会自动连接打包时指定的中转服务。按提示在系统浏览器完成钉钉授权，再把浏览器显示的 8 位确认码输入**同一客户端**。确认码仅限本次登录，须在发起登录后 5 分钟内使用。共享端和控制端分别验证，不能用登录代替配对。
 
 客户端每 30 秒续期一次，超过 2 分钟未续期、主动退出或登录到期都会结束关联连接。登录最长不超过钉钉授权有效期或 8 小时，取较短者；重开客户端需重新验证。服务端只持久化开关和 CorpId，文件为 `$SPARK_SHARKODE_RELEASE_DIR/dingtalk-policy.json`。请持久化该目录，并避免把授权回调的查询参数写入访问日志。
 
@@ -120,22 +120,30 @@ export SPARK_SHARKODE_DINGTALK_CLIENT_SECRET
 
 ## 构建客户端
 
-在项目根目录执行，输出位于 `build/`。
+在项目根目录复制 `.env.example` 为 `.env`，填写中转服务的公开 HTTPS 地址，与服务端的 `SPARK_SHARKODE_PUBLIC_URL` 保持一致。例如：
+
+```dotenv
+SPARK_SHARKODE_PUBLIC_URL=https://desk.example.org:8443
+```
+
+打包时只读这一项，不会把整个 `.env`、中转密钥或钉钉凭据放进安装包。用户无需填写地址，登录、配对和检查更新都使用内置服务，不能通过旧设置或配对码更换。改地址后需重新打包。`.env` 不提交到 Git。
+
+正式构建未配置地址会停止；`npm run dev` 的客户端目标在地址留空时仍可手动选服。以下命令在项目根目录执行，输出位于 `build/`。
 
 | 平台 | 命令 | 要求 |
 | --- | --- | --- |
 | macOS 14+ | `bash Tools/build-mac.sh` | Apple 命令行工具，默认本机临时签名 |
-| Windows x64 | `GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-H=windowsgui" -o build/spark-sharkode.exe ./Windows` | 在 macOS 或 Linux 交叉编译 |
+| Windows x64 | `go run ./Tools/release windows` | 可在 Windows 原生构建或在 macOS、Linux 交叉编译 |
 | Android 9+ ARM64 | `bash Android/build-preview.sh` | JDK 17、Android SDK 35、Build Tools 35.0.0、NDK；设置 `ANDROID_HOME` 和 `ANDROID_NDK_HOME`，使用 `~/.android/debug.keystore` 调试签名 |
 | iOS 17+ | `bash Tools/build-ios.sh` | 完整 Xcode 和 XcodeGen；打开生成的工程，选择签名团队后在真机运行 |
 
 macOS 和 Windows 使用内置标题栏，可拖动顶部空白处、双击缩放或使用右上角的窗口按钮。Windows 需要 [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)，缺失时可选择改用系统浏览器。
 
-Windows 默认使用自适应 JPEG。可选用支持 `gfxcapture` 和 `h264_mf` 的受信任 FFmpeg，将其放在程序旁的 `media/spark-sharkode-video.exe`，构建时添加 `-ldflags="-H=windowsgui -X main.captureHelperSHA=文件的64位小写SHA256值"`。未配置、校验不通过或编码失败时使用 JPEG。
+Windows 默认使用自适应 JPEG。可选用支持 `gfxcapture` 和 `h264_mf` 的受信任 FFmpeg，将其放在程序旁的 `media/spark-sharkode-video.exe`，构建时添加 `-capture-sha 文件的64位SHA256值`。未配置、校验不通过或编码失败时使用 JPEG。
 
 ## 客户端在线更新
 
-没有「检查更新」入口的旧版需要先手动安装一次新版。登录后，打开左侧「设置 → 客户端更新」，点击「检查更新」。默认使用当前服务地址。勾选「记住地址」并成功检查后，下次进入客户端时会自动检查，但不会静默安装。
+没有「检查更新」入口的旧版需要先手动安装一次新版。登录后，打开左侧「设置 → 客户端更新」，点击「检查更新」。使用内置服务地址。勾选「启动时检查更新」并成功检查后，下次进入客户端时会自动检查，但不会静默安装。
 
 | 平台 | 确认更新后 |
 | --- | --- |
@@ -165,4 +173,4 @@ go run ./Tools/release sign -target ios -store "$IOS_STORE_URL" -notes "更新�
 1. 在被控电脑打开应用，连接中转服务，若已开启钉钉则先登录。选择「共享本机」，输入中转密钥后点「开启共享」。Mac 需授权屏幕录制和辅助功能。
 2. 在另一台 Mac 或手机上选择「远程控制」。用手机扫描配对码，或粘贴完整的 `spark-sharkode://` 链接，再点「开始远控」。控制端不需要中转密钥。链接内含本次会话密钥，5 分钟内仅能使用一次，请勿转发。
 3. 在「画面」菜单选择显示器或窗口。网络瞬断时会自动尝试恢复，单次配对最长 8 小时。
-4. 用「停止共享」或「断开」结束授权。移动端切到后台会断开。若需连接另一台中转服务，在「设置」中退出登录或切换服务器。
+4. 用「停止共享」或「断开」结束授权。移动端切到后台会断开。可在「设置」中退出登录。

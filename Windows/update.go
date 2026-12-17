@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"spark-sharkode/Session"
 	"spark-sharkode/Update"
 )
 
@@ -64,6 +65,9 @@ func (p *panel) checkUpdate(w http.ResponseWriter, r *http.Request) {
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&input) != nil {
 		w.WriteHeader(400)
 		return
+	}
+	if fixed := session.BundledRelay(); fixed != "" {
+		input.Server = fixed
 	}
 	server, err := update.Server(input.Server)
 	if err != nil {

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -57,5 +58,35 @@ func TestServerInput(t *testing.T) {
 	got, err := loginServer("spark-sharkode://desk.example.org:443?claim=fixture#media")
 	if err != nil || got != "https://desk.example.org:443" {
 		t.Fatal("invitation was not reduced to its origin")
+	}
+}
+
+func TestBundledRelay(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/auth/policy" || r.Method != "GET" {
+			t.Error("unexpected request")
+		}
+		calls.Add(1)
+		fmt.Fprint(w, `{"enabled":true}`)
+	}))
+	defer server.Close()
+	before, origin := httpClient, bundledRelay
+	httpClient, bundledRelay = server.Client(), server.URL
+	defer func() { httpClient, bundledRelay = before, origin }()
+	a := NewAccount()
+	check := func(op, input, phase string, wantError bool) {
+		t.Helper()
+		var s struct{ Phase, Server, Error string }
+		if err := json.Unmarshal([]byte(a.Action(op, input)), &s); err != nil || s.Server != server.URL || s.Phase != phase || (s.Error != "") != wantError {
+			t.Errorf("%s: %v", op, s)
+		}
+	}
+	check("status", "", "server", false)
+	check("connect", "https://other.invalid", "server", true)
+	check("connect", "", "login", false)
+	check("logout", "", "server", false)
+	if calls.Load() != 1 || updateOrigin("https://old.invalid") != server.URL {
+		t.Fatal("expected only the bundled origin for login and updates")
 	}
 }

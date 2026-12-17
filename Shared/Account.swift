@@ -14,6 +14,12 @@ final class AccessModel: ObservableObject {
     @Published var address = ""
     @Published var invitation = ""
     @Published var message = ""
+    let bundled: String = {
+        guard let raw = SparkRelay() else { return "" }
+        defer { free(raw) }
+        return String(cString:raw)
+    }()
+    var fixed: Bool { !bundled.isEmpty }
     private let key = "spark-sharkode.server"
     private var started = false
 
@@ -23,7 +29,7 @@ final class AccessModel: ObservableObject {
     func start() async {
         if !started {
             started = true
-            let saved = UserDefaults.standard.string(forKey:key) ?? ""
+            let saved = fixed ? bundled : (UserDefaults.standard.string(forKey:key) ?? "")
             if saved.hasPrefix("https://") && !saved.contains("?") && !saved.contains("#") {
                 address = saved
                 await run("connect", saved)
@@ -68,10 +74,10 @@ final class AccessModel: ObservableObject {
         if op == "logout" {
             UserDefaults.standard.removeObject(forKey:key)
             invitation = ""
-            address = ""
+            address = bundled
         } else if op == "connect", result.error.isEmpty {
             address = result.server
-            UserDefaults.standard.set(result.server,forKey:key)
+            if !fixed { UserDefaults.standard.set(result.server,forKey:key) }
         }
         if !result.error.isEmpty { message = result.error }
         if result.phase == "server", op == "status" { invitation = "" }
@@ -113,7 +119,7 @@ private struct LoginPage: View {
     private var step: String { account.state.phase }
     private var empty: Bool {
         switch step {
-        case "server": return account.address.trimmingCharacters(in:.whitespaces).isEmpty
+        case "server": return !account.fixed && account.address.trimmingCharacters(in:.whitespaces).isEmpty
         case "confirm": return code.count != 8
         default: return false
         }
@@ -158,10 +164,10 @@ private struct LoginPage: View {
         VStack(alignment:.leading,spacing:16) {
             Text(step == "server" ? "连接服务" : step == "login" ? "钉钉登录" : "确认登录")
                 .font(.system(size:26,weight:.bold)).foregroundStyle(SparkStyle.ink)
-            Text(step == "server" ? "输入中转地址，或粘贴电脑端的配对链接。" :
+            Text(step == "server" ? (account.fixed ? "连接内置中转服务" : "输入中转地址，或粘贴电脑端的配对链接。") :
                     step == "login" ? "请使用所属企业的钉钉账号登录。" : "在浏览器完成钉钉授权，输入页面显示的 8 位确认码。")
                 .font(.system(size:14)).foregroundStyle(SparkStyle.muted).fixedSize(horizontal:false,vertical:true)
-            if step == "server" {
+            if step == "server" && !account.fixed {
                 TextField("https://desk.example.org",text:$account.address)
                     .textContentType(.URL)
                     #if os(iOS)
@@ -176,7 +182,7 @@ private struct LoginPage: View {
                     Label("已读取配对链接",systemImage:"checkmark.circle.fill").foregroundStyle(SparkStyle.green)
                 }
             } else {
-                Label(account.server,systemImage:"network").font(.callout).foregroundStyle(SparkStyle.muted)
+                Label(account.fixed ? account.bundled : account.server,systemImage:"network").font(.callout).foregroundStyle(SparkStyle.muted)
                 if step == "confirm" {
                     TextField("8 位确认码",text:$code)
                         .textContentType(.oneTimeCode)
@@ -192,22 +198,24 @@ private struct LoginPage: View {
             Button(action:submit) {
                 if account.busy { ProgressView().controlSize(.small).tint(.white) }
                 else {
-                    Label(step == "server" ? "继续" : step == "login" ? "使用钉钉登录" : "确认登录",
+                    Label(step == "server" ? (account.fixed ? "重新连接" : "继续") : step == "login" ? "使用钉钉登录" : "确认登录",
                           systemImage:step == "login" ? "arrow.up.right.square" : "arrow.right")
                         .labelStyle(.titleAndIcon)
                 }
             }.buttonStyle(SparkButtonStyle()).disabled(empty || account.busy)
-            if step != "server" {
+            if step == "confirm" || (step == "login" && !account.fixed) {
                 HStack {
                     if step == "confirm" {
                         Button("重新授权") {code = "";Task {await account.run("cancel")}}
                     }
-                    Spacer()
-                    Button("切换服务器") {code = "";account.signOut()}
+                    if !account.fixed {
+                        Spacer()
+                        Button("切换服务器") {code = "";account.signOut()}
+                    }
                 }.buttonStyle(.borderless)
             }
             #if os(iOS)
-            if step == "server" && Scanner.supported {
+            if step == "server" && !account.fixed && Scanner.supported {
                 Button("扫描配对码",systemImage:"qrcode.viewfinder"){scanning=true}
             }
             #endif

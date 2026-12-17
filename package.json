@@ -2,6 +2,7 @@
   "name": "spark-sharkode",
   "private": true,
   "scripts": {
+    "build:windows": "go run ./Tools/release windows",
     "dev": "node Tools/dev.mjs",
     "dev:macos": "node Tools/dev.mjs macos",
     "dev:mac": "node Tools/dev.mjs macos",

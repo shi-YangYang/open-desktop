@@ -15,10 +15,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
 import session.Account;
+import session.Session;
 
 /** The Go account owns the lease. Only the HTTPS origin is remembered on disk. */
 final class ClientAccess {
     final Account account=new Account();
+    private final String bundled=Session.bundledRelay();
+    private final boolean fixed=!bundled.isEmpty();
     final ScrollView page;
     private final Main host;
     private final SharedPreferences settings;
@@ -70,7 +73,7 @@ final class ClientAccess {
         card.addView(message);
         page.addView(form);
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
-        server=settings.getString("server","");
+        server=fixed?bundled:settings.getString("server","");
         show();
         if(!server.isEmpty())run("connect",server);
     }
@@ -80,7 +83,7 @@ final class ClientAccess {
     boolean authenticated(){return authenticated;}
     void logout(){run("logout","");}
     void scanned(String value){
-        if(!"server".equals(phase)||busy||value==null)return;
+        if(fixed||!"server".equals(phase)||busy||value==null)return;
         field.setText(value);
         submit();
     }
@@ -92,16 +95,16 @@ final class ClientAccess {
     private void show(){
         boolean first=phase.equals("server"),code=phase.equals("confirm");
         heading.setText(first?"连接服务":code?"确认登录":"钉钉登录");
-        detail.setText(first?"请输入中转地址，或扫描电脑端的配对码。":
+        detail.setText(first?(fixed?bundled:"请输入中转地址，或扫描电脑端的配对码。"):
             code?"完成钉钉授权后，输入浏览器显示的 8 位确认码。":"使用所属企业的钉钉账号登录。\n"+server);
-        field.setVisibility(first||code?View.VISIBLE:View.GONE);
+        field.setVisibility((first&&!fixed)||code?View.VISIBLE:View.GONE);
         field.setInputType(code?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(code?8:2048)});
         field.setHint(code?"8 位确认码":"https://desk.example.org");
         field.setText(first?server:"");
-        submit.setText(first?"继续":code?"确认登录":"使用钉钉登录");
-        scan.setVisibility(first?View.VISIBLE:View.GONE);
-        switchServer.setVisibility(first?View.GONE:View.VISIBLE);
+        submit.setText(first?(fixed?"重新连接":"继续"):code?"确认登录":"使用钉钉登录");
+        scan.setVisibility(first&&!fixed?View.VISIBLE:View.GONE);
+        switchServer.setVisibility(first||fixed?View.GONE:View.VISIBLE);
         retry.setVisibility(code?View.VISIBLE:View.GONE);
     }
 
@@ -110,7 +113,7 @@ final class ClientAccess {
         if(phase.equals("server")){
             invitation=text.startsWith("spark-sharkode://")?text:"";
             if(!invitation.isEmpty())field.setText("");
-            run("connect",text);
+            run("connect",fixed?bundled:text);
         } else if(phase.equals("confirm")){
             field.setText("");
             run("confirm",text);
@@ -145,7 +148,7 @@ final class ClientAccess {
             if(action.equals("logout")){
                 settings.edit().remove("server").apply();
                 invitation="";
-            }else if(action.equals("connect")&&!phase.equals("server")){
+            }else if(!fixed&&action.equals("connect")&&!phase.equals("server")){
                 settings.edit().putString("server",server).apply();
             }
             if(!ready()){

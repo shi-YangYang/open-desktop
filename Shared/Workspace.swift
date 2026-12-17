@@ -204,12 +204,14 @@ private struct PreferencesPane: View {
                                detail:account.state.authenticated ? "已通过钉钉验证" : "未要求企业登录")
                     Text(account.server).font(.callout.monospaced()).foregroundStyle(SparkStyle.muted)
                         .textSelection(.enabled)
-                    Button(account.state.authenticated ? "退出登录" : "切换服务器") { account.signOut() }
-                        .buttonStyle(.bordered).disabled(account.busy)
+                    if account.state.authenticated || !account.fixed {
+                        Button(account.state.authenticated ? "退出登录" : "切换服务器") { account.signOut() }
+                            .buttonStyle(.bordered).disabled(account.busy)
+                    }
                 }
                 FeatureCard(compact:compact) {
                     PanelTitle(icon:"arrow.down.circle",title:"客户端更新",detail:"spark-sharkode")
-                    UpdateControl(suggested:account.server)
+                    UpdateControl(suggested:account.server,fixed:account.fixed)
                 }
             }.padding(compact ? 14 : 30).frame(maxWidth:730).frame(maxWidth:.infinity)
         }
