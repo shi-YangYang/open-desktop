@@ -53,13 +53,13 @@ export function LoginPolicy({ data, review }: { data: DingTalk; review: (action:
   )
 }
 
-export function ConfirmLogin({ action, busy, close, error, proceed, changed }: DialogProps & {
+export function ConfirmLogin({ action, busy, warning, close, error, proceed, changed }: DialogProps & {
   action: LoginChange
   changed: boolean
   proceed: () => void
 }) {
   return (
-    <Dialog title={action.enabled ? '启用此企业的钉钉登录？' : '关闭钉钉登录？'} busy={busy} close={close}>
+    <Dialog warning={warning} title={action.enabled ? '启用此企业的钉钉登录？' : '关闭钉钉登录？'} busy={busy} close={close}>
       <p className="dialog-text">
         {action.enabled ? `仅企业 ${action.corpId} 的成员可登录。` : '客户端将不再验证企业身份。'}
         保存后，现有连接和配对链接都会失效。

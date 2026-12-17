@@ -6,7 +6,7 @@ import { record, type Sample } from './overview/samples'
 type Screen =
   | { kind: 'loading' | 'offline' }
   | { kind: 'login' }
-  | { kind: 'ready'; data: Overview; samples: Sample[]; stale: boolean }
+  | { kind: 'ready'; data: Overview; samples: Sample[]; stale: boolean; deadline?: number }
 
 const unauthorized = (e: unknown) => e instanceof AdminError && e.status === 401
 
@@ -18,10 +18,11 @@ export function useAdmin() {
   const reading = useRef<AbortController | null>(null)
   const writing = useRef(false)
 
-  function signOut(expired: boolean) {
-    setError(expired ? '登录已过期，请重新登录。' : '')
+  const signOut = useCallback((expired: boolean) => {
+    reading.current?.abort()
+    setError(expired ? '后台登录已过期，请重新登录。' : '')
     setScreen({ kind: 'login' })
-  }
+  }, [])
 
   const refresh = useCallback(async (source: 'start' | 'manual' | 'poll' | 'change') => {
     if (source === 'poll' && (reading.current || writing.current)) return
@@ -31,10 +32,16 @@ export function useAdmin() {
     if (source === 'start') setScreen({ kind: 'loading' })
     setRefreshing(source === 'manual')
     try {
+      const requested = Date.now()
       const data = await overview(read.signal)
       if (read.signal.aborted) return
+      // The server's remaining lifetime avoids relying on synchronized clocks.
+      // Older relays lack the field; for them a 401 still ends the session.
+      const remaining = Date.parse(data.adminExpiresAt ?? '') - Date.parse(data.now)
+      const deadline = Number.isFinite(remaining) ? requested + remaining : undefined
+      if (deadline !== undefined && deadline <= Date.now()) return signOut(true)
       setScreen(old => ({
-        kind: 'ready', data, stale: false,
+        kind: 'ready', data, stale: false, deadline,
         samples: record(old.kind === 'ready' ? old.samples : [], data),
       }))
     } catch (e) {
@@ -47,7 +54,22 @@ export function useAdmin() {
         setRefreshing(false)
       }
     }
-  }, [])
+  }, [signOut])
+
+  const deadline = screen.kind === 'ready' ? screen.deadline : undefined
+  useEffect(() => {
+    // Discard stale snapshots even if the relay is unreachable. Let an
+    // already-submitted write finish rather than abandoning it mid-upload.
+    if (deadline === undefined || busy) return
+    const expire = () => { if (!writing.current) signOut(true) }
+    const wake = () => { if (Date.now() >= deadline) expire() }
+    const timer = window.setTimeout(expire, Math.max(0, deadline - Date.now()))
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [deadline, busy, signOut])
 
   useEffect(() => {
     void refresh('start')
@@ -67,6 +89,10 @@ export function useAdmin() {
 
   async function submit(action: Command): Promise<boolean> {
     if (writing.current) return false
+    if (action.kind !== 'logout' && deadline !== undefined && Date.now() >= deadline) {
+      signOut(true)
+      return false
+    }
     writing.current = true
     // 写入开始后，不能再用旧请求覆盖新状态（包括登出后的登录页）。
     reading.current?.abort()

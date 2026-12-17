@@ -39,7 +39,7 @@ function Transfer({ progress }: { progress: UploadProgress }) {
   )
 }
 
-export function Publish({ busy, error, close, publish, clearError, releases }: PublishProps) {
+export function Publish({ busy, warning, error, close, publish, clearError, releases }: PublishProps) {
   const [file, setFile] = useState<File>()
   const [manifest, setManifest] = useState<Manifest>()
   const [installer, setInstaller] = useState<File>()
@@ -69,7 +69,7 @@ export function Publish({ busy, error, close, publish, clearError, releases }: P
   const ready = manifest && !issue && (manifest.target === 'ios' || installer)
 
   return (
-    <Dialog title="发布客户端版本" busy={busy} close={close}>
+    <Dialog warning={warning} title="发布客户端版本" busy={busy} close={close}>
       <form onSubmit={async event => {
         event.preventDefault()
         if (busy || current.current || !file || !ready) return

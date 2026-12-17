@@ -36,8 +36,9 @@ function currentView(): View {
   return view === 'releases' || Object.hasOwn(views, view) ? view as View : 'overview'
 }
 
-function Sidebar({ view, version, logout, busy }: {
+function Sidebar({ view, version, loginUntil, logout, busy }: {
   view: View
+  loginUntil?: string
   version: string
   logout: () => void
   busy: boolean
@@ -58,6 +59,7 @@ function Sidebar({ view, version, logout, busy }: {
       <div className="service">
         <span><Server size={17} aria-hidden />中转服务 v{version}</span>
         <small>{location.host}</small>
+        {loginUntil && <small>后台登录至 {loginUntil}</small>}
       </div>
       <Button id="logout" variant="ghost" onClick={logout} busy={busy}>
         {!busy && <LogOut size={17} aria-hidden />}退出登录
@@ -97,10 +99,14 @@ function Workspace({ admin, view }: { admin: Admin; view: View }) {
     }
   }
 
-  const dialogProps = { busy, error, close: () => show() }
+  const loginUntil = data.adminExpiresAt && screen.deadline !== undefined
+    ? time.format(new Date(data.adminExpiresAt)) : undefined
+  const warning = !busy && loginUntil && screen.deadline !== undefined && screen.deadline - Date.now() <= 300_000
+    ? '后台登录将在 ' + loginUntil + ' 到期，请及时保存。客户端登录不受影响。' : undefined
+  const dialogProps = { busy, error, warning, close: () => show() }
   return (
     <div className="console">
-      <Sidebar view={view} version={data.version} busy={busy && !dialog} logout={() => submit({ kind: 'logout' })} />
+      <Sidebar view={view} version={data.version} loginUntil={loginUntil} busy={busy && !dialog} logout={() => submit({ kind: 'logout' })} />
       <main className="workspace" inert={busy && !dialog}>
         <header>
           <div className="page-title">
@@ -123,6 +129,7 @@ function Workspace({ admin, view }: { admin: Admin; view: View }) {
           </div>
         </header>
         {stale && <Message type="warning">未能刷新，当前显示的是上次数据。请检查网络后重试。</Message>}
+        {!dialog && warning && <Message type="warning">{warning}</Message>}
         {!dialog && <Message type="error">{error}</Message>}
         {overview && <><Metrics data={data} /><TrafficChart samples={samples} /></>}
         {activePage(view) === 'settings' && (

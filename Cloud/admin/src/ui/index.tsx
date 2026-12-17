@@ -40,12 +40,13 @@ export function Status({ tone, children }: { tone: beUI.BadgeStatus; children: s
 }
 
 export interface DialogProps {
+  warning?: string
   busy: boolean
   error: string
   close: () => void
 }
 
-export function Dialog({ title, busy, close, children }: Omit<DialogProps, 'error'> & {
+export function Dialog({ title, busy, close, children, warning }: Omit<DialogProps, 'error'> & {
   title: string
   children: ReactNode
 }) {
@@ -67,6 +68,7 @@ export function Dialog({ title, busy, close, children }: Omit<DialogProps, 'erro
           <X aria-hidden size={19} />
         </Button>
       </div>
+      {warning && <Message type="warning">{warning}</Message>}
       {children}
     </dialog>
   )

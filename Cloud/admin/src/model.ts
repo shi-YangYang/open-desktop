@@ -60,6 +60,7 @@ export type LoginChange = { kind: 'dingtalk' } & Pick<DingTalk, 'enabled' | 'cor
 
 export interface Overview extends Traffic {
   dingtalk: DingTalk
+  adminExpiresAt?: string
   started: string
   now: string
   version: string
