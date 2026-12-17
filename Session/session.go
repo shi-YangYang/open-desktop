@@ -43,6 +43,7 @@ type connection struct {
 	flow        window
 	frameMu     sync.Mutex
 	lastSample  float64
+	paused      bool // under frameMu; late direct frames must not restart a paused picture
 	lastPicture atomic.Pointer[time.Time]
 }
 
@@ -306,7 +307,10 @@ func (c *connection) handle(e *Event, direct bool) error {
 	} else {
 		switch e.Kind {
 		case "problem":
+			c.frameMu.Lock()
+			c.paused = true
 			c.lastPicture.Store(nil)
+			c.frameMu.Unlock()
 			return c.deliver(e)
 		case "targets", "receipt":
 			return c.deliver(e)
@@ -334,7 +338,11 @@ func (l *Link) Send(kind, body string, data []byte) error {
 	input := false
 	if l.host {
 		switch kind {
-		case "targets", "problem":
+		case "targets":
+		case "problem":
+			// A discarded source has no more ACKs. Release the old frame
+			// budget before the viewer waits for a new choice.
+			c.flow.refresh()
 		case "receipt":
 			input = true
 		default:
@@ -343,8 +351,11 @@ func (l *Link) Send(kind, body string, data []byte) error {
 	} else {
 		switch kind {
 		case "select":
+			c.frameMu.Lock()
+			c.paused = false
 			now := time.Now()
 			c.lastPicture.Store(&now)
+			c.frameMu.Unlock()
 		case "list", "refresh":
 		case "seen", "action":
 			input = true
@@ -448,7 +459,7 @@ func (c *connection) receiveFrame(e *Event, direct bool) error {
 	}
 	c.frameMu.Lock()
 	defer c.frameMu.Unlock()
-	if f.Stamp <= c.lastSample {
+	if c.paused || f.Stamp <= c.lastSample {
 		return nil
 	}
 	if c.lastSample == 0 && !f.key() {

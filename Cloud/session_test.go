@@ -146,6 +146,27 @@ func TestNativeSession(t *testing.T) {
 				send(viewer, "list", "", nil)
 				next(t, host, "list")
 				t.Log("reconnected using same grant after forced transport loss")
+
+				// A capture failure can arrive before the last frame is acknowledged.
+				// Pausing must release its budget, not trigger a five-second reconnect.
+				send(viewer, "select", "window", nil)
+				next(t, host, "select")
+				send(host, "frame", string(meta), encoded.Bytes())
+				next(t, viewer, "frame")
+				send(host, "problem", "window closed", nil)
+				next(t, viewer, "problem")
+				if !host.WantsFrame() || !host.NeedsKeyframe() {
+					t.Fatal("old capture still reserves the picture budget")
+				}
+				late := bytes.Replace(meta, []byte(`"sampledAt":1`), []byte(`"sampledAt":2`), 1)
+				send(host, "frame", string(late), encoded.Bytes())
+				send(host, "targets", "[]", nil)
+				next(t, viewer, "targets") // not the late frame
+				send(viewer, "select", "window", nil)
+				next(t, host, "select")
+				send(host, "frame", string(late), encoded.Bytes())
+				next(t, viewer, "frame")
+				t.Log("late picture ignored until explicit reselection")
 			}
 			viewer.Close()
 			next(t, host, "offline")

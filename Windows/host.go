@@ -123,7 +123,7 @@ func (h *host) control(a action) receipt {
 	return r
 }
 
-func (h *host) selectTarget(ctx context.Context, l *session.Link, target string) error {
+func (h *host) selectTarget(ctx context.Context, l *session.Link, target string, status func(string)) error {
 	h.reset()
 	if !isDisplay(target) {
 		if err := h.desktop.reveal(target); err != nil {
@@ -139,15 +139,20 @@ func (h *host) selectTarget(ctx context.Context, l *session.Link, target string)
 	h.frames = map[string]screenContext{}
 	h.receipts = map[string]receipt{}
 	h.mu.Unlock()
+	status("正在共享桌面和键鼠")
 	go func() {
 		defer close(done)
 		if err := h.stream(ctx, l, epoch, target); err != nil && ctx.Err() == nil {
 			h.mu.Lock()
-			if h.instance == epoch {
-				h.instance = ""
-				h.desktop.releasePeerInput()
+			if h.instance != epoch {
+				h.mu.Unlock()
+				return
 			}
+			h.instance = ""
+			h.frames = nil
+			h.desktop.releasePeerInput()
 			h.mu.Unlock()
+			status("画面已暂停，等待对方重新选择")
 			_ = l.Send("problem", err.Error(), nil)
 		}
 	}()
@@ -156,7 +161,7 @@ func (h *host) selectTarget(ctx context.Context, l *session.Link, target string)
 
 func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 	defer h.reset()
-	known := map[string]bool{mainDisplay: true}
+	var known map[string]bool
 	for ctx.Err() == nil {
 		e := l.Next()
 		if e == nil || ctx.Err() != nil {
@@ -164,9 +169,11 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 		}
 		switch e.Kind {
 		case "connected":
+			known = map[string]bool{mainDisplay: true}
 			h.reset()
 			status("已配对，等待选择画面")
 		case "offline":
+			known = nil
 			h.reset()
 			status(e.Body)
 		case "ended":
@@ -186,14 +193,15 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 			_ = l.Send("targets", string(raw), nil)
 		case "select":
 			if !known[e.Body] {
+				h.reset()
+				status("画面已暂停，等待对方重新选择")
 				_ = l.Send("problem", "画面列表已变更，请刷新。", nil)
 				continue
 			}
-			if err := h.selectTarget(ctx, l, e.Body); err != nil {
+			if err := h.selectTarget(ctx, l, e.Body, status); err != nil {
+				status("画面已暂停，等待对方重新选择")
 				_ = l.Send("problem", err.Error(), nil)
-				continue
 			}
-			status("正在共享桌面和键鼠")
 		case "action":
 			var input action
 			if json.Unmarshal([]byte(e.Body), &input) != nil || l.Bitrate() == 0 || ctx.Err() != nil {

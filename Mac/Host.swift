@@ -43,11 +43,13 @@ final class Host: ObservableObject {
                     try Task.checkCancellation()
                     switch event.kind {
                     case "connected":
+                        choices = []
                         invite = ""
                         reset()
                         status = "已配对，等待选择桌面"
                         desktop.prepareDisplays()
                     case "offline":
+                        choices = []
                         reset()
                         status = event.body
                     case "ended": stop(event.body); return
@@ -59,9 +61,17 @@ final class Host: ObservableObject {
                                 choices.removeLast(max(1,choices.count/4))
                             }
                             try await socket.send("targets",json:choices)
-                        } catch { try? await socket.send("problem", error.localizedDescription) }
+                        } catch {
+                            guard !Task.isCancelled else { return }
+                            choices = []
+                            reset()
+                            status = "画面已暂停，等待对方重新选择"
+                            try? await socket.send("problem", error.localizedDescription)
+                        }
                     case "select":
                         guard event.body == "$main-display" || choices.contains(where:{$0.id == event.body}) else {
+                            reset()
+                            status = "画面已暂停，等待对方重新选择"
                             try? await socket.send("problem","请选择当前列表中的显示器或窗口。")
                             continue
                         }
