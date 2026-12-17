@@ -62,20 +62,34 @@ struct SharePanel: View {
     }
 
     private var invitation: some View {
-        HStack(spacing:24) {
-            if let qr = code(host.invite) {
-                Image(decorative:qr,scale:1).interpolation(.none).resizable()
-                    .frame(width:172,height:172).padding(6)
-                    .overlay(RoundedRectangle(cornerRadius:12).stroke(SparkStyle.line))
-            }
-            VStack(alignment:.leading,spacing:14) {
-                Text("用控制端扫码配对").font(.headline)
-                Text("也可以粘贴一次性链接。链接包含密钥，请勿转发。")
-                    .foregroundStyle(SparkStyle.muted).fixedSize(horizontal:false,vertical:true)
-                Button(copied ? "已复制" : "复制配对链接",systemImage:copied ? "checkmark" : "doc.on.doc") {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(host.invite,forType:.string)
-                }.buttonStyle(.bordered).controlSize(.large)
+        // Only the label ticks; do not regenerate the QR image each second.
+        let qr = code(host.invite)
+        return TimelineView(.periodic(from:.now,by:1)) { _ in
+            let seconds = host.inviteSeconds
+            if seconds > 0 {
+                HStack(spacing:24) {
+                    if let qr {
+                        Image(decorative:qr,scale:1).interpolation(.none).resizable()
+                            .frame(width:172,height:172).padding(6)
+                            .overlay(RoundedRectangle(cornerRadius:12).stroke(SparkStyle.line))
+                    }
+                    VStack(alignment:.leading,spacing:14) {
+                        Text("用控制端扫码配对").font(.headline)
+                        Label(String(format:"剩余 %02d:%02d", seconds / 60, seconds % 60), systemImage:"clock")
+                            .font(.callout.weight(.medium)).monospacedDigit()
+                            .foregroundStyle(seconds <= 30 ? Color.orange : SparkStyle.muted)
+                        Text("也可以粘贴一次性链接。链接包含密钥，请勿转发。")
+                            .foregroundStyle(SparkStyle.muted).fixedSize(horizontal:false,vertical:true)
+                        Button(copied ? "已复制" : "复制配对链接",systemImage:copied ? "checkmark" : "doc.on.doc") {
+                            guard host.inviteSeconds > 0 else { return }
+                            NSPasteboard.general.clearContents()
+                            copied = NSPasteboard.general.setString(host.invite,forType:.string)
+                        }.buttonStyle(.bordered).controlSize(.large)
+                    }
+                }
+            } else {
+                Label("配对码已失效，正在确认连接…",systemImage:"hourglass")
+                    .foregroundStyle(SparkStyle.muted)
             }
         }
     }

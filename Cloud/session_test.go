@@ -78,6 +78,9 @@ func TestNativeSession(t *testing.T) {
 			}
 			next(t, host, "connected")
 			next(t, viewer, "connected")
+			if host.Invite() != "" {
+				t.Fatal("already claimed invitation remained visible")
+			}
 			send := func(l *session.Link, k, b string, d []byte) {
 				t.Helper()
 				if err := l.Send(k, b, d); err != nil {

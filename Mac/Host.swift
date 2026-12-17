@@ -6,6 +6,7 @@ import SwiftUI
 final class Host: ObservableObject {
     @Published private(set) var status = "尚未共享"
     @Published private(set) var invite = ""
+    var inviteSeconds: Int { link?.inviteSeconds ?? 0 }
     @Published private(set) var active = false
     @Published private(set) var viewing = false
     private let desktop = MacDesktop()
@@ -37,7 +38,7 @@ final class Host: ObservableObject {
                 guard !Task.isCancelled else { socket.close(); return }
                 link = socket
                 invite = socket.invite
-                status = "等待配对 · 链接 5 分钟内有效"
+                status = "等待配对"
                 while !Task.isCancelled, let event = await socket.next() {
                     try Task.checkCancellation()
                     switch event.kind {

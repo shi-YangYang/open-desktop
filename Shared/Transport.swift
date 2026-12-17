@@ -48,6 +48,7 @@ final class Transport: @unchecked Sendable {
         defer { free(raw) }
         return String(cString: raw)
     }
+    var inviteSeconds: Int { Int(SparkInviteSeconds(handle)) }
     var budget: SparkBudget { SparkReadBudget(handle) }
     func close() { SparkClose(handle) }
     deinit { SparkRelease(handle) }

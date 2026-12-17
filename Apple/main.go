@@ -50,6 +50,12 @@ func SparkViewer(link *C.char, only C.int) C.SparkResult {
 //export SparkInvite
 func SparkInvite(n C.uintptr_t) *C.char { return C.CString(lookup(n).Invite()) }
 
+//export SparkInviteSeconds
+func SparkInviteSeconds(n C.uintptr_t) C.int {
+	_, seconds := lookup(n).PendingInvite()
+	return C.int(seconds)
+}
+
 //export SparkNext
 func SparkNext(n C.uintptr_t) C.SparkEvent {
 	e := lookup(n).Next()

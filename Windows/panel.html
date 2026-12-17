@@ -65,6 +65,8 @@ section{width:min(100%,670px);margin:auto}
 #invite{display:flex;align-items:center;gap:25px}
 #invite img{width:182px;height:182px;object-fit:contain;border:1px solid var(--line);border-radius:12px}
 #invite p{margin:8px 0 14px}
+#remaining{font-variant-numeric:tabular-nums;display:block;margin-top:7px;color:var(--blue)}
+#remaining[data-short]{color:var(--red)}
 #stop{background:var(--red)}
 #endpoint,#newnotes{overflow-wrap:anywhere;user-select:text;color:var(--muted)}
 #endpoint{font:14px Consolas,monospace}
@@ -154,7 +156,7 @@ section{width:min(100%,670px);margin:auto}
         <div id="active" hidden>
           <div id="invite" hidden>
             <img id="qr" alt="一次性配对码" width="182" height="182">
-            <div><h3>用控制端扫码配对</h3><p>也可以粘贴一次性链接。链接包含密钥，请勿转发。</p><button id="copy" class="light">复制配对链接</button></div>
+            <div><h3>用控制端扫码配对</h3><span id="remaining" role="timer"></span><p>也可以粘贴一次性链接。链接包含密钥，请勿转发。</p><button id="copy" class="light">复制配对链接</button></div>
           </div>
           <button id="stop" class="wide">停止共享</button>
         </div>
@@ -201,6 +203,41 @@ $('settings-tab').onclick=()=>selectPage(true);
 $('share-tab').onclick=()=>selectPage(false);
 let invitation = '', revision = 0, phase = '', authBusy = false;
 const expiryFormat=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+let invitationUntil=0, countdown;
+function clearInvite(){
+  clearInterval(countdown);
+  invitation='';
+  invitationUntil=0;
+  $('invite').hidden=true;
+  $('remaining').textContent='';
+  $('qr').removeAttribute('src');
+  $('copy').textContent='复制配对链接';
+}
+function tickInvite(){
+  const left=Math.ceil((invitationUntil-Date.now())/1000);
+  if(left<=0){
+    clearInvite();
+    $('state').textContent='配对码已失效，正在确认连接…';
+    return;
+  }
+  const digits=n=>String(n).padStart(2,'0');
+  $('remaining').toggleAttribute('data-short',left<=30);
+  $('remaining').textContent='剩余 '+digits(Math.floor(left/60))+':'+digits(left%60);
+}
+function showInvite(data,started){
+  if(!data.link||!(data.seconds>0)){clearInvite();return;}
+  const until=started+data.seconds*1000;
+  if(invitation!==data.link){
+    clearInvite();
+    invitation=data.link;
+    invitationUntil=until;
+    $('invite').hidden=false;
+    if(data.qr)$('qr').src=data.qr;
+    $('qr').hidden=!data.qr;
+    countdown=setInterval(tickInvite,1000);
+  }else invitationUntil=Math.min(invitationUntil,until);
+  tickInvite();
+}
 let lastLoginView='';
 function renderLoginHealth(a) {
   const id=[a.authenticated,a.retrying,a.expiresAt].join(':');
@@ -248,7 +285,7 @@ function renderAccess(a) {
     loadUpdates(a.fixed);
   }
   if(!ready){
-    $('secret').value=''; invitation=''; $('qr').removeAttribute('src');
+    $('secret').value=''; clearInvite();
     offered=null; $('offer').hidden=true;
   }
   phase=next;
@@ -277,7 +314,7 @@ $('access').onsubmit=event=>{
 $('restart').onclick=()=>accountAction('cancel');
 $('change').onclick=$('logout').onclick=()=>accountAction('logout');
 async function statusNow() {
-  const version = ++revision;
+  const version = ++revision, started=Date.now();
   try {
     const response = await fetch('status', {cache:'no-store'});
     if (!response.ok) throw Error();
@@ -297,13 +334,12 @@ async function statusNow() {
       $('updates').hidden=true;
     }
     $('active').hidden = !data.active;
-    $('invite').hidden = !data.link;
-    if(invitation!==data.link)$('copy').textContent='复制配对链接';
-    invitation = data.link;
-    if (data.qr) $('qr').src = data.qr;
-    else $('qr').removeAttribute('src');
-    $('qr').hidden = !data.qr;
-  } catch { $('error').textContent = '本机服务已断开，请重新打开程序。'; }
+    showInvite(data,started);
+  } catch {
+    if(version!==revision)return;
+    clearInvite();
+    $('error').textContent='本机服务已断开，请重新打开程序。';
+  }
 }
 $('pair').onsubmit = async event => {
   event.preventDefault();
@@ -313,7 +349,7 @@ $('pair').onsubmit = async event => {
   finally {$('start').disabled=false; await statusNow();}
 };
 $('stop').onclick=async()=>{await fetch('stop',{method:'POST'});await statusNow();};
-$('copy').onclick=async()=>{if(!invitation)return;
+$('copy').onclick=async()=>{if(!invitation||Date.now()>=invitationUntil){clearInvite();return;}
   try{await navigator.clipboard.writeText(invitation);$('copy').textContent='已复制';}
   catch{$('error').textContent='无法复制，请在控制端扫码配对。';}};
 window.addEventListener('pagehide',()=>navigator.sendBeacon('stop',''));

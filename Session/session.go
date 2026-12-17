@@ -15,16 +15,22 @@ type Event struct {
 	Data       []byte
 }
 
+type invitation struct {
+	value    string
+	deadline time.Time
+}
+
 type Link struct {
-	ctx              context.Context
-	cancel           context.CancelFunc
-	once             sync.Once
-	endpoint, invite string
-	grant            grant
-	key              [32]byte
-	host, relayOnly  bool
-	events           chan *Event
-	active           atomic.Pointer[connection]
+	ctx             context.Context
+	cancel          context.CancelFunc
+	once            sync.Once
+	endpoint        string
+	invite          atomic.Pointer[invitation]
+	grant           grant
+	key             [32]byte
+	host, relayOnly bool
+	events          chan *Event
+	active          atomic.Pointer[connection]
 }
 
 type connection struct {
@@ -42,12 +48,30 @@ type connection struct {
 
 func start(endpoint string, g grant, key [32]byte, invite string, relayOnly bool) *Link {
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Link{ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, invite: invite, host: invite != "", relayOnly: relayOnly, events: make(chan *Event, 8)}
+	l := &Link{ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: invite != "", relayOnly: relayOnly, events: make(chan *Event, 8)}
+	if l.host {
+		l.invite.Store(&invitation{value: invite, deadline: time.Now().Add(connectWindow)})
+	}
 	go l.run()
 	return l
 }
 
-func (l *Link) Invite() string { return l.invite }
+// PendingInvite stops exposing a single-use link as soon as the claim
+// completes, even if the peer is still negotiating the connection.
+func (l *Link) PendingInvite() (string, int) {
+	if p := l.invite.Load(); p != nil && l.ctx.Err() == nil {
+		if left := time.Until(p.deadline); left > 0 {
+			return p.value, int((left + time.Second - 1) / time.Second)
+		}
+	}
+	return "", 0
+}
+
+func (l *Link) Invite() string {
+	value, _ := l.PendingInvite()
+	return value
+}
+
 func (l *Link) Next() *Event {
 	select {
 	case <-l.ctx.Done():
@@ -89,9 +113,13 @@ const connectWindow = 5 * time.Minute
 func (l *Link) run() {
 	// serve waits for its direct readers before returning.
 	defer close(l.events)
+	defer l.invite.Store(nil)
 	wait, offline := l.host, false
 	backoff := time.Second
 	limit := time.Now().Add(connectWindow)
+	if p := l.invite.Load(); p != nil {
+		limit = p.deadline
+	}
 	for l.ctx.Err() == nil {
 		var err error
 		if wait {
@@ -99,6 +127,7 @@ func (l *Link) run() {
 			err = l.waitForViewer(ctx)
 			cancel()
 			if err == nil {
+				l.invite.Store(nil)
 				wait = false
 				limit = time.Now().Add(connectWindow)
 			}

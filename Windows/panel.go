@@ -31,7 +31,7 @@ type panel struct {
 	link        *session.Link
 	cancel      context.CancelFunc
 	done        chan struct{}
-	invite, qr  string
+	qr          string
 }
 
 func (p *panel) stop() {
@@ -46,7 +46,7 @@ func (p *panel) stop() {
 	}
 	done := p.done
 	p.cancel, p.link, p.done = nil, nil, nil
-	p.invite, p.qr, p.status = "", "", "已停止共享"
+	p.qr, p.status = "", "已停止共享"
 	p.mu.Unlock()
 	if done != nil {
 		<-done
@@ -92,8 +92,8 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	p.link, p.cancel, p.done = link, cancel, done
-	p.status, p.invite = "等待配对 · 5 分钟内有效", link.Invite()
-	if img, e := qrcode.Encode(p.invite, qrcode.Medium, 260); e == nil {
+	p.status = "等待配对"
+	if img, e := qrcode.Encode(link.Invite(), qrcode.Medium, 260); e == nil {
 		p.qr = "data:image/png;base64," + base64.StdEncoding.EncodeToString(img)
 	}
 	go func() {
@@ -106,15 +106,12 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 			defer p.mu.Unlock()
 			if p.generation == id {
 				p.status = message
-				if message == "已配对，等待选择画面" {
-					p.invite, p.qr = "", ""
-				}
 			}
 		})
 		p.mu.Lock()
 		if p.generation == id {
 			p.link, p.cancel, p.done = nil, nil, nil
-			p.invite, p.qr = "", ""
+			p.qr = ""
 		}
 		p.mu.Unlock()
 	}()
@@ -133,7 +130,17 @@ func (p *panel) handler(addr, route string) http.Handler {
 	mux.HandleFunc("GET "+route+"status", func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.last = time.Now()
-		status := object{"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status, "link": p.invite, "qr": p.qr, "installed": p.update.installed}
+		invite, seconds := "", 0
+		if p.link != nil {
+			invite, seconds = p.link.PendingInvite()
+		}
+		if seconds == 0 {
+			p.qr = ""
+		}
+		status := object{
+			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
+			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
+		}
 		p.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(status)
