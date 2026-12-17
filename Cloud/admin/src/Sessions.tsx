@@ -3,7 +3,7 @@ import { ChevronRight, Monitor, MonitorOff } from 'lucide-react'
 import { bytes, states, when, type Session, type SessionState } from './model'
 import { Button, Status } from './ui'
 
-const tones = { connected: 'success', waiting: 'warning', paired: 'info' } as const
+const tones = { connected: 'success', waiting: 'warning', paired: 'info', reconnecting: 'warning' } as const
 const filters = { all: '全部', ...states }
 type Filter = keyof typeof filters
 
@@ -59,9 +59,12 @@ export function Sessions({ sessions, recent, onEnd }: SessionsProps) {
             {filtered.map(s => (
               <tr key={s.id}>
                 <th scope="row"><div className="session-id"><Monitor size={17} aria-hidden />{sessionLabel(s.id)}</div></th>
-                <td><Status tone={tones[s.state]}>{states[s.state]}</Status></td>
+                <td>
+                  <Status tone={tones[s.state]}>{states[s.state]}</Status>
+                  {!!s.reconnects && <small className="recoveries">已恢复 {s.reconnects} 次</small>}
+                </td>
                 <td data-title="创建时间"><time dateTime={s.created}>{when(s.created)}</time></td>
-                <td data-title="到期时间"><time dateTime={s.expires}>{when(s.expires)}</time></td>
+                <td data-title={s.state === 'reconnecting' ? '重连截止' : '到期时间'}><time dateTime={s.expires}>{when(s.expires)}</time></td>
                 <td data-title="中转流量">{bytes(s.toViewer + s.toHost)}</td>
                 <td><Button variant="remove" onClick={() => onEnd(s.id)}>结束</Button></td>
               </tr>

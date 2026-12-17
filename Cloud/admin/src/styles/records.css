@@ -4,6 +4,7 @@
 .filters { display: flex; gap: 4px; flex-wrap: wrap; }
 .filters .button { padding-inline: var(--space); font-size: var(--sm); min-height: 36px; }
 .filters .button[aria-pressed="true"] { color: var(--primary-strong); background: var(--mint); }
+.recoveries { display: block; margin-top: 3px; font-size: var(--xs); color: var(--muted); }
 .filters span { font-size: var(--xs); opacity: .87; }
 .empty { display: grid; justify-items: center; padding: 20px var(--space) 36px; text-align: center; }
 .empty > span { width: 48px; height: 48px; border-radius: 16px; background: var(--hover); color: #7389a1; }
@@ -73,9 +74,9 @@
   .release-table td:nth-child(3) { grid-column: 2; }
 }
 @media (max-width: 550px) {
-  .filters { width: 100%; gap: 2px; }
+  .filters { width: 100%; gap: 2px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .filters .button {
-    flex: 1;
+    flex-direction: column;
     font-size: var(--xs);
     padding: 8px 4px;
     gap: 4px;
@@ -96,7 +97,7 @@
   .records .release-table tr { gap: var(--tight); }
 }
 @media (max-width: 375px) {
-  .filters .button { flex-direction: column; gap: 0; padding-inline: 3px; }
+  .filters .button { gap: 0; padding-inline: 1px; }
   .session-id { font-size: var(--sm); }
   .records tr { grid-template-columns: minmax(0, 1fr) auto; }
   .session-table tr > :first-child { grid-column: 1; }

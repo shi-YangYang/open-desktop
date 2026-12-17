@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const reconnectWindow = 5 * time.Minute
+
 // The HTTPS token authorizes only one role on one device. The independent
 // media key in the invitation fragment never passes through this service.
 type pairing struct {
@@ -24,8 +26,33 @@ type pairing struct {
 	hostLogin, viewerLogin [32]byte
 	claimed, done          chan struct{}
 	timer                  *time.Timer
-	expiry                 time.Time
+	expiry                 time.Time // original invite or absolute eight-hour cap
+	connectBy              time.Time // non-zero until both peers have joined
+	joins                  int
 	room                   *liveRoom
+}
+
+// The original cap never moves. A failed attempt by only one side cannot
+// keep an abandoned slot occupied by restarting its grace period.
+func (p *pairing) deadline() time.Time {
+	if !p.connectBy.IsZero() && p.connectBy.Before(p.expiry) {
+		return p.connectBy
+	}
+	return p.expiry
+}
+
+func (p *pairing) awaitingPeers(now time.Time) {
+	if !p.connectBy.IsZero() {
+		return
+	}
+	p.connectBy = now.Add(reconnectWindow)
+	p.timer.Reset(time.Until(p.deadline()))
+}
+
+func (p *pairing) joined() {
+	p.joins++
+	p.connectBy = time.Time{}
+	p.timer.Reset(time.Until(p.expiry))
 }
 
 func secret() string {
@@ -94,7 +121,7 @@ func (g *gateway) claim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := g.devices[b.Device]
-	if p == nil || !g.validPair(p) || !matches(p.claim, b.Secret) || !time.Now().Before(p.expiry) {
+	if p == nil || !g.validPair(p) || !matches(p.claim, b.Secret) || !time.Now().Before(p.deadline()) {
 		g.mu.Unlock()
 		w.WriteHeader(410)
 		return
@@ -103,8 +130,9 @@ func (g *gateway) claim(w http.ResponseWriter, r *http.Request) {
 	p.claim = [32]byte{} // consume atomically: one link never grants two viewers
 	p.viewer = digest(token)
 	p.viewerLogin = viewerLogin
-	p.expiry = time.Now().Add(8 * time.Hour)
-	p.timer.Reset(time.Until(p.expiry))
+	now := time.Now()
+	p.expiry = now.Add(8 * time.Hour)
+	p.awaitingPeers(now)
 	close(p.claimed)
 	g.mu.Unlock()
 	respond(w, map[string]string{"device": p.id, "session": p.session, "token": token})
@@ -118,7 +146,7 @@ func (g *gateway) access(w http.ResponseWriter, r *http.Request, allowViewer boo
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	p := g.devices[b.Device]
-	if p == nil || !g.validPair(p) || !(authorized(r, p.host) || allowViewer && authorized(r, p.viewer)) || !time.Now().Before(p.expiry) {
+	if p == nil || !g.validPair(p) || !(authorized(r, p.host) || allowViewer && authorized(r, p.viewer)) || !time.Now().Before(p.deadline()) {
 		w.WriteHeader(401)
 		return nil
 	}
@@ -152,7 +180,7 @@ func (g *gateway) revoke(w http.ResponseWriter, r *http.Request) {
 func (g *gateway) expire(p *pairing) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !time.Now().Before(p.expiry) {
+	if !time.Now().Before(p.deadline()) {
 		g.remove(p)
 	}
 }

@@ -20,6 +20,9 @@ func (g *gateway) detach(p *pairing, room *liveRoom) {
 		return
 	}
 	p.room = nil
+	if g.devices[p.id] == p {
+		p.awaitingPeers(time.Now())
+	}
 	close(room.done)
 	for _, c := range room.peers {
 		if c != nil {
@@ -40,7 +43,7 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Lock()
 	p := g.devices[r.PathValue("device")]
-	if p == nil || !g.validPair(p) || p.session != r.PathValue("session") || p.viewer == [32]byte{} || !time.Now().Before(p.expiry) {
+	if p == nil || !g.validPair(p) || p.session != r.PathValue("session") || p.viewer == [32]byte{} || !time.Now().Before(p.deadline()) {
 		g.mu.Unlock()
 		w.WriteHeader(401)
 		return
@@ -82,7 +85,7 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	defer socket.Close()
 	g.mu.Lock()
-	if g.devices[p.id] != p || !g.validPair(p) || !time.Now().Before(p.expiry) {
+	if g.devices[p.id] != p || !g.validPair(p) || !time.Now().Before(p.deadline()) {
 		g.mu.Unlock()
 		return
 	}
@@ -97,6 +100,7 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	room.peers[index] = socket
 	if room.peers[1-index] != nil {
+		p.joined()
 		close(room.ready)
 	}
 	g.mu.Unlock()

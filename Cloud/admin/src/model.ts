@@ -28,6 +28,7 @@ export const states = {
   connected: '已连接',
   waiting: '待配对',
   paired: '待接入',
+  reconnecting: '重连中',
 } as const
 
 export type SessionState = keyof typeof states
@@ -40,6 +41,7 @@ export interface Traffic {
 export interface Session extends Traffic {
   id: string
   state: SessionState
+  reconnects?: number
   created: string
   expires: string
 }
