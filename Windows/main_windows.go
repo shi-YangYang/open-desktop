@@ -29,7 +29,8 @@ func main() {
 	local := &panel{openBrowser: openBrowser, desktop: platformDesktop(), last: time.Now(), status: "尚未共享"}
 	server := &http.Server{Handler: local.handler(ln.Addr().String(), route), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
 	defer server.Close()
-	defer local.account.Action("logout", "")
+	local.account.SetLoginStore(loginVault{})
+	defer local.account.Close()
 	defer local.stop()
 	go func() {
 		if err := server.Serve(ln); err != nil && err != http.ErrServerClosed {
