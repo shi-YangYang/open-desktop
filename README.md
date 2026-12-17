@@ -99,7 +99,9 @@ go build -trimpath -o build/spark-sharkode-relay ./Cloud
 
 ## 钉钉登录
 
-默认关闭。升级时**先部署新版中转服务，再更新两端客户端，最后启用钉钉**。新版客户端启动时必须读取服务的登录策略；旧版中转没有该接口。启用后旧客户端不能继续配对。
+默认关闭。首次接入时，先部署支持钉钉的中转服务，再更新两端客户端，最后启用钉钉。
+
+如果已经启用了上一版的 2 分钟登录策略，**先更新客户端，再更新中转服务**。新客户端兼容原来的短有效期，旧客户端不能识别 24 小时的续期结果。
 
 1. 在钉钉开发者后台创建企业内部应用，启用浏览器登录，登记 HTTPS 回调地址，例如 `https://desk.example.org/v1/auth/dingtalk/callback`。使用 [钉钉浏览器授权](https://open-dingtalk.github.io/developerpedia/docs/develop/permission/token/browser/get_user_app_token_browser/) 的 `openid corpid` 范围，由服务端核对钉钉返回的企业 ID。
 2. 在启动中转服务**之前**设置以下环境变量，并启用管理后台。公网地址只含协议、域名和可选端口，须与客户端使用的地址一致。应用密钥只给中转服务，勿写入客户端、仓库或代理日志。
