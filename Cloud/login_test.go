@@ -1,0 +1,247 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+const testCorp = "dingCompany01"
+
+type dingExchange struct{ t *testing.T }
+
+func (m dingExchange) RoundTrip(r *http.Request) (*http.Response, error) {
+	var form map[string]string
+	defer r.Body.Close()
+	if r.Method != "POST" || r.URL.String() != "https://api.dingtalk.com/v1.0/oauth2/userAccessToken" ||
+		json.NewDecoder(r.Body).Decode(&form) != nil || form["clientId"] != "mock-app" || form["clientSecret"] != "mock-app-secret" || form["grantType"] != "authorization_code" {
+		m.t.Error("unexpected DingTalk exchange")
+		return nil, io.ErrUnexpectedEOF
+	}
+	org := testCorp
+	if form["code"] != "granted" {
+		org = "dingOther"
+	}
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"expireIn":7200,"accessToken":"private-provider-value","corpId":"` + org + `"}`))}, nil
+}
+
+type loginTest struct {
+	t            *testing.T
+	g            *gateway
+	h            http.Handler
+	owner, admin string
+}
+
+func newLoginTest(t *testing.T) *loginTest {
+	t.Helper()
+	t.Setenv("SPARK_SHARKODE_PUBLIC_URL", "https://relay.example.invalid")
+	t.Setenv("SPARK_SHARKODE_DINGTALK_CLIENT_ID", "mock-app")
+	t.Setenv("SPARK_SHARKODE_DINGTALK_CLIENT_SECRET", "mock-app-secret")
+	c := &loginTest{t: t, owner: secret(), admin: secret()}
+	c.g = newGateway(c.owner)
+	if e := c.g.configureAdmin(c.admin, t.TempDir()); e != nil {
+		t.Fatal(e)
+	}
+	c.g.login.provider.client.Transport = dingExchange{t}
+	c.h = c.g.handler()
+	t.Cleanup(func() {
+		c.g.mu.Lock()
+		defer c.g.mu.Unlock()
+		for id := range c.g.login.leases {
+			c.g.endLogin(id)
+		}
+		for _, p := range c.g.devices {
+			c.g.remove(p)
+		}
+	})
+	return c
+}
+
+func (c *loginTest) call(method, path, body, auth, login string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
+	c.t.Helper()
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if auth != "" {
+		r.Header.Set("Authorization", "Bearer "+auth)
+	}
+	if login != "" {
+		r.Header.Set("X-Spark-Session", login)
+	}
+	if cookie != nil {
+		r.AddCookie(cookie)
+	}
+	r.Header.Set("X-Spark-Admin", "1")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	c.h.ServeHTTP(w, r)
+	if w.Code != status {
+		c.t.Fatalf("%s %s: status %d, expected %d", method, r.URL.Path, w.Code, status)
+	}
+	for _, s := range []string{"mock-app-secret", "private-provider-value"} {
+		if strings.Contains(w.Body.String(), s) {
+			c.t.Fatal("provider secret in response")
+		}
+	}
+	return w
+}
+
+func (c *loginTest) enable() {
+	c.t.Helper()
+	if err := c.g.setLogin(loginPolicy{true, testCorp}); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// Exercise a complete browser round trip against a local, controlled provider.
+func (c *loginTest) authorize(code string) string {
+	c.t.Helper()
+	w := c.call("POST", "/v1/auth/dingtalk/start", "", "", "", nil, 200)
+	var start struct{ URL, Proof string }
+	if json.Unmarshal(w.Body.Bytes(), &start) != nil || len(start.Proof) != 43 || strings.Contains(start.URL, start.Proof) {
+		c.t.Fatal("invalid sign-in request")
+	}
+	u, err := url.Parse(start.URL)
+	if err != nil || u.Host != "relay.example.invalid" {
+		c.t.Fatal("bad launch URL")
+	}
+	w = c.call("GET", u.RequestURI(), "", "", "", nil, 302)
+	browser := w.Result().Cookies()[0]
+	if !browser.Secure || !browser.HttpOnly || browser.SameSite != http.SameSiteLaxMode {
+		c.t.Fatal("unbound browser")
+	}
+	next, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || next.Host != "login.dingtalk.com" || next.Query().Get("scope") != "openid corpid" || next.Query().Get("corpId") != testCorp ||
+		next.Query().Get("redirect_uri") != "https://relay.example.invalid"+callbackPath {
+		c.t.Fatal("bad OAuth redirect")
+	}
+	path := callbackPath + "?state=" + next.Query().Get("state") + "&authCode=" + code
+	c.call("GET", path, "", "", "", nil, 403)
+	if code != "granted" {
+		c.call("GET", path, "", "", "", browser, 403)
+		return ""
+	}
+	w = c.call("GET", path, "", "", "", browser, 200)
+	c.call("GET", path, "", "", "", browser, 403)
+	pin := regexp.MustCompile(`<b>([0-9]{8})</b>`).FindStringSubmatch(w.Body.String())
+	if pin == nil {
+		c.t.Fatal("missing confirmation code")
+	}
+	body := `{"pin":"` + pin[1] + `"}`
+	c.call("POST", "/v1/auth/dingtalk/finish", body, secret(), "", nil, 410)
+	w = c.call("POST", "/v1/auth/dingtalk/finish", body, start.Proof, "", nil, 200)
+	c.call("POST", "/v1/auth/dingtalk/finish", body, start.Proof, "", nil, 410)
+	var result struct {
+		Token string
+		TTL   int64 `json:"ttlMs"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Token) != 43 || result.TTL < 110000 || result.TTL > 120000 {
+		c.t.Fatal("invalid lease")
+	}
+	return result.Token
+}
+
+func TestLoginPolicy(t *testing.T) {
+	c := newLoginTest(t)
+	w := c.call("POST", "/v1/admin/login", "", c.admin, "", nil, 204)
+	cookie := w.Result().Cookies()[0]
+	path := "/v1/admin/dingtalk"
+	body := `{"enabled":true,"corpId":"` + testCorp + `"}`
+	c.call("POST", path, body, "", "", nil, 401)
+	c.call("POST", path, "{}", "", "", cookie, 400)
+	c.call("POST", path, `{"enabled":true}`, "", "", cookie, 400)
+	c.g.login.provider.clientSecret = ""
+	c.call("POST", path, body, "", "", cookie, 409)
+	c.g.login.provider.clientSecret = "mock-app-secret"
+	c.call("POST", "/v1/enroll/start", "", c.owner, "", nil, 200)
+	c.call("POST", path, body, "", "", cookie, 204)
+	if len(c.g.devices) != 0 {
+		t.Fatal("pre-policy grants still valid")
+	}
+	c.call("GET", "/v1/admin/overview", "", "", "", cookie, 200)
+	g := newGateway(secret())
+	if err := g.configureAdmin("", c.g.admin.releases.dir); err != nil || !g.login.policy.Enabled {
+		t.Fatal("login was lost with admin disabled")
+	}
+	c.g.login.path += "/missing"
+	c.call("POST", path, `{"enabled":false}`, "", "", cookie, 500)
+	if !c.g.login.policy.Enabled {
+		t.Fatal("failed write changed policy")
+	}
+	if err := os.WriteFile(g.login.path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if g.configureAdmin("", c.g.admin.releases.dir) == nil {
+		t.Fatal("corrupt login policy ignored")
+	}
+}
+
+func TestLoginFlow(t *testing.T) {
+	c := newLoginTest(t)
+	c.enable()
+	c.authorize("wrong-enterprise")
+	if len(c.g.login.leases) != 0 {
+		t.Fatal("wrong enterprise accepted")
+	}
+	host := c.authorize("granted")
+	viewer := c.authorize("granted")
+	c.call("POST", "/v1/enroll/start", "", c.owner, "", nil, 403)
+	c.call("POST", "/v1/enroll/start", "", secret(), host, nil, 401)
+	w := c.call("POST", "/v1/enroll/start", "", c.owner, host, nil, 200)
+	var grant struct{ Device, Claim string }
+	if json.Unmarshal(w.Body.Bytes(), &grant) != nil {
+		t.Fatal("invalid grant")
+	}
+	claim := `{"device":"` + grant.Device + `","secret":"` + grant.Claim + `"}`
+	c.call("POST", "/v1/enroll/claim", claim, "", "", nil, 403)
+	c.call("POST", "/v1/enroll/claim", claim, "", viewer, nil, 200)
+	c.g.mu.Lock()
+	l := c.g.login.leases[digest(host)]
+	l.expires = time.Now().Add(5 * time.Second)
+	l.until = time.Now().Add(time.Minute)
+	p := c.g.devices[grant.Device]
+	c.g.mu.Unlock()
+	c.call("POST", "/v1/auth/heartbeat", "", host, "", nil, 200)
+	if !l.expires.Equal(l.until) {
+		t.Fatal("renewal did not honor DingTalk expiry")
+	}
+	c.call("POST", "/v1/auth/logout", "", viewer, "", nil, 204)
+	c.call("POST", "/v1/auth/heartbeat", "", viewer, "", nil, 401)
+	select {
+	case <-p.done:
+	default:
+		t.Fatal("viewer logout did not revoke pairing")
+	}
+	if err := c.g.setLogin(loginPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	c.call("POST", "/v1/auth/heartbeat", "", host, "", nil, 401)
+	c.call("POST", "/v1/enroll/start", "", c.owner, "", nil, 200)
+}
+
+func TestLoginExpiry(t *testing.T) {
+	c := newLoginTest(t)
+	c.enable()
+	login := c.authorize("granted")
+	c.call("POST", "/v1/enroll/start", "", c.owner, login, nil, 200)
+	c.g.mu.Lock()
+	var done chan struct{}
+	for _, p := range c.g.devices {
+		done = p.done
+	}
+	l := c.g.login.leases[digest(login)]
+	l.expires = time.Now()
+	l.timer.Reset(time.Millisecond)
+	c.g.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("unattended lease did not close the session")
+	}
+	c.call("POST", "/v1/auth/heartbeat", "", login, "", nil, 401)
+}

@@ -15,6 +15,7 @@ import (
 
 type gateway struct {
 	admin            *console
+	login            logins
 	toViewer, toHost atomic.Uint64
 	mu               sync.Mutex
 	owner            [32]byte
@@ -23,11 +24,12 @@ type gateway struct {
 }
 
 func newGateway(key string) *gateway {
-	return &gateway{owner: sha256.Sum256([]byte(key)), devices: map[string]*pairing{}, requests: make(chan struct{}, 128)}
+	return &gateway{login: logins{pending: map[[32]byte]*signIn{}, leases: map[[32]byte]*lease{}}, owner: sha256.Sum256([]byte(key)), devices: map[string]*pairing{}, requests: make(chan struct{}, 128)}
 }
 
 func (g *gateway) handler() http.Handler {
 	mux := http.NewServeMux()
+	g.loginRoutes(mux)
 	if g.admin != nil {
 		g.admin.routes(mux)
 	}

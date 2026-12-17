@@ -40,7 +40,7 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Lock()
 	p := g.devices[r.PathValue("device")]
-	if p == nil || p.session != r.PathValue("session") || p.viewer == [32]byte{} || !time.Now().Before(p.expiry) {
+	if p == nil || !g.validPair(p) || p.session != r.PathValue("session") || p.viewer == [32]byte{} || !time.Now().Before(p.expiry) {
 		g.mu.Unlock()
 		w.WriteHeader(401)
 		return
@@ -82,7 +82,7 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	defer socket.Close()
 	g.mu.Lock()
-	if g.devices[p.id] != p || !time.Now().Before(p.expiry) {
+	if g.devices[p.id] != p || !g.validPair(p) || !time.Now().Before(p.expiry) {
 		g.mu.Unlock()
 		return
 	}

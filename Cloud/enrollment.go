@@ -17,14 +17,15 @@ import (
 // The HTTPS token authorizes only one role on one device. The independent
 // media key in the invitation fragment never passes through this service.
 type pairing struct {
-	created             time.Time
-	toViewer, toHost    atomic.Uint64
-	id, session         string
-	claim, host, viewer [32]byte
-	claimed, done       chan struct{}
-	timer               *time.Timer
-	expiry              time.Time
-	room                *liveRoom
+	created                time.Time
+	toViewer, toHost       atomic.Uint64
+	id, session            string
+	claim, host, viewer    [32]byte
+	hostLogin, viewerLogin [32]byte
+	claimed, done          chan struct{}
+	timer                  *time.Timer
+	expiry                 time.Time
+	room                   *liveRoom
 }
 
 func secret() string {
@@ -53,6 +54,12 @@ func (g *gateway) begin(w http.ResponseWriter, r *http.Request) {
 	claim, host := secret(), secret()
 	p := &pairing{created: time.Now().UTC(), id: uuid.NewString(), session: uuid.NewString(), claim: digest(claim), host: digest(host), claimed: make(chan struct{}), done: make(chan struct{}), expiry: time.Now().Add(5 * time.Minute)}
 	g.mu.Lock()
+	p.hostLogin = digest(r.Header.Get("X-Spark-Session"))
+	if !g.validLogin(p.hostLogin) {
+		g.mu.Unlock()
+		fail(w, 403, "请先完成钉钉登录")
+		return
+	}
 	if len(g.devices) >= 64 {
 		g.mu.Unlock()
 		w.WriteHeader(429)
@@ -80,8 +87,14 @@ func (g *gateway) claim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.mu.Lock()
+	viewerLogin := digest(r.Header.Get("X-Spark-Session"))
+	if !g.validLogin(viewerLogin) {
+		g.mu.Unlock()
+		fail(w, 403, "请先完成钉钉登录")
+		return
+	}
 	p := g.devices[b.Device]
-	if p == nil || !matches(p.claim, b.Secret) || !time.Now().Before(p.expiry) {
+	if p == nil || !g.validPair(p) || !matches(p.claim, b.Secret) || !time.Now().Before(p.expiry) {
 		g.mu.Unlock()
 		w.WriteHeader(410)
 		return
@@ -89,6 +102,7 @@ func (g *gateway) claim(w http.ResponseWriter, r *http.Request) {
 	token := secret()
 	p.claim = [32]byte{} // consume atomically: one link never grants two viewers
 	p.viewer = digest(token)
+	p.viewerLogin = viewerLogin
 	p.expiry = time.Now().Add(8 * time.Hour)
 	p.timer.Reset(time.Until(p.expiry))
 	close(p.claimed)
@@ -104,7 +118,7 @@ func (g *gateway) access(w http.ResponseWriter, r *http.Request, allowViewer boo
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	p := g.devices[b.Device]
-	if p == nil || !(authorized(r, p.host) || allowViewer && authorized(r, p.viewer)) || !time.Now().Before(p.expiry) {
+	if p == nil || !g.validPair(p) || !(authorized(r, p.host) || allowViewer && authorized(r, p.viewer)) || !time.Now().Before(p.expiry) {
 		w.WriteHeader(401)
 		return nil
 	}

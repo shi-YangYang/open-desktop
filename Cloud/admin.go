@@ -31,14 +31,17 @@ type console struct {
 }
 
 func (g *gateway) configureAdmin(key, dir string) error {
+	if dir == "" {
+		dir = "data/releases"
+	}
+	if err := g.loadLogin(dir); err != nil {
+		return err
+	}
 	if key == "" {
 		return nil
 	}
 	if len(key) < 32 || len(key) > 512 || strings.TrimSpace(key) != key || matches(g.owner, key) {
 		return errors.New("SPARK_SHARKODE_ADMIN_KEY must be independent of the relay key and at least 32 characters")
-	}
-	if dir == "" {
-		dir = "data/releases"
 	}
 	store, e := newRepository(dir, update.PublicKey())
 	if e != nil {
@@ -74,6 +77,7 @@ func (a *console) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/releases/{target}", a.releases.latest)
 	mux.HandleFunc("GET /v1/releases/{target}/{sum}", a.releases.file)
 	mux.HandleFunc("POST /v1/admin/login", a.protect(a.login, false))
+	mux.HandleFunc("POST /v1/admin/dingtalk", a.protect(a.changeLogin, true))
 	mux.HandleFunc("POST /v1/admin/logout", a.protect(a.logout, true))
 	mux.HandleFunc("GET /v1/admin/overview", a.protect(a.overview, true))
 	mux.HandleFunc("POST /v1/admin/sessions/{id}/end", a.protect(a.end, true))
@@ -172,6 +176,7 @@ func (a *console) overview(w http.ResponseWriter, r *http.Request) {
 	sessions, toViewer, toHost := a.owner.sessionSnapshot()
 	fp := sha256.Sum256(a.releases.key)
 	respond(w, map[string]any{
+		"dingtalk": a.owner.loginOverview(),
 		"sessions": sessions, "started": a.started.UTC(), "now": time.Now().UTC(),
 		"toViewer": toViewer, "toHost": toHost, "releases": a.releases.list(),
 		"keyID": fmt.Sprintf("%x", fp[:8]), "version": update.Version,
