@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,31 @@ const relayKey = "SPARK_SHARKODE_PUBLIC_URL"
 
 var relaySetting = regexp.MustCompile(`^(?:export[ \t]+)?` + relayKey + `[ \t]*=[ \t]*(.*)$`)
 var relayChars = regexp.MustCompile(`^https://[a-zA-Z0-9.:\[\]-]+/?$`)
+
+var relayLabel = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+
+// net/url parses authorities, not DNS names. Reject mistakes before pinning
+// an unusable address in every client, without requiring DNS during a build.
+func validRelayHost(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	name := u.Hostname()
+	if addr, err := netip.ParseAddr(name); err == nil {
+		return addr.Is6() == strings.HasPrefix(u.Host, "[")
+	}
+	name = strings.TrimSuffix(name, ".")
+	if len(name) > 253 || strings.HasPrefix(u.Host, "[") || strings.Trim(name, "0123456789.") == "" {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if !relayLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
 
 func readRelay(r io.Reader) (string, error) {
 	var value string
@@ -52,7 +79,7 @@ func readRelay(r io.Reader) (string, error) {
 		return "", nil
 	}
 	origin, err := update.Server(value)
-	if err != nil || !relayChars.MatchString(value) {
+	if err != nil || !relayChars.MatchString(value) || !validRelayHost(origin) {
 		return "", errors.New(".env 中的 " + relayKey + " 必须是 HTTPS 域名或 IP，可含端口，不含账号、路径和参数")
 	}
 	return origin, nil
