@@ -43,6 +43,8 @@ func Server(raw string) (string, error) {
 	return "https://" + u.Host, nil
 }
 
+var updateUnavailable = errors.New("无法连接更新服务，请检查网络、地址和 HTTPS 证书")
+
 type client struct {
 	target, current string
 	key             ed25519.PublicKey
@@ -55,7 +57,7 @@ func Download(ctx context.Context, server string, m Manifest, directory string) 
 	return native().download(ctx, server, m, directory)
 }
 
-func (c client) get(ctx context.Context, server, suffix string, limit time.Duration) (*http.Response, error) {
+func (c client) get(ctx context.Context, server, suffix string, limit time.Duration, offset int64) (*http.Response, error) {
 	endpoint, err := Server(server)
 	if err != nil {
 		return nil, err
@@ -68,10 +70,14 @@ func (c client) get(ctx context.Context, server, suffix string, limit time.Durat
 		return nil, err
 	}
 	req.Header.Set("Accept-Encoding", "identity")
+	if offset > 0 {
+		req.Header.Set("Range", "bytes="+strconv.FormatInt(offset, 10)+"-")
+		req.Header.Set("If-Range", strconv.Quote(strings.TrimPrefix(suffix, "/")))
+	}
 	h := http.Client{Timeout: limit, Transport: c.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := h.Do(req)
 	if err != nil {
-		return nil, errors.New("无法连接更新服务，请检查网络、地址和 HTTPS 证书")
+		return nil, updateUnavailable
 	}
 	return resp, nil
 }
@@ -91,7 +97,7 @@ func (c client) newer(m Manifest) (bool, error) {
 }
 func (c client) check(ctx context.Context, server string) (Report, error) {
 	info := Report{Current: c.current, Target: c.target}
-	resp, err := c.get(ctx, server, "", 10*time.Second)
+	resp, err := c.get(ctx, server, "", 10*time.Second, 0)
 	if err != nil {
 		return info, err
 	}
@@ -125,38 +131,34 @@ func (c client) download(ctx context.Context, server string, m Manifest, directo
 	if ready, e := c.newer(m); e != nil || !ready || m.Target == "ios" {
 		return "", errors.New("不允许下载旧版、其他平台或无安装包的版本")
 	}
-	resp, err := c.get(ctx, server, "/"+m.SHA256, 12*time.Minute)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return "", errors.New("此版本已下架或不可用，请重新检查更新")
-	}
-	if resp.ContentLength >= 0 && resp.ContentLength != m.Size {
-		return "", errors.New("安装包长度不匹配")
-	}
 	if !filepath.IsAbs(directory) {
 		return "", errors.New("下载目录无效")
 	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+	defer cancel()
+	stream := packageStream{ctx: ctx, client: c, server: server, manifest: m}
+	if err := stream.open(); err != nil {
+		return "", err
+	}
+	defer stream.close()
 	f, err := os.CreateTemp(directory, ".spark-sharkode-*.part")
 	if err != nil {
 		return "", errors.New("下载目录不可写")
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
-	err = m.CopyPackage(f, resp.Body)
+	err = m.CopyPackage(f, &stream)
 	if err == nil {
 		err = f.Sync()
 	}
 	if e := f.Close(); err == nil {
 		err = e
 	}
-	if err != nil {
-		return "", err
-	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
+	}
+	if err != nil {
+		return "", err
 	}
 	tag := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(tmp), ".spark-sharkode-"), ".part")
 	name := filepath.Join(directory, strings.TrimSuffix(m.Filename(), Extension(c.target))+"-"+tag+Extension(c.target))
