@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -58,7 +59,7 @@ type wire struct {
 	tx, rx  direction
 }
 
-func (l *Link) dial() (*wire, error) {
+func (l *Link) dial(ctx context.Context) (*wire, error) {
 	role, other := "viewer", "host"
 	if l.host {
 		role, other = other, role
@@ -71,7 +72,7 @@ func (l *Link) dial() (*wire, error) {
 	} else {
 		d.ReadBufferSize = 32 << 10
 	}
-	c, resp, err := d.DialContext(l.ctx, "wss"+strings.TrimPrefix(l.endpoint, "https")+path+role, http.Header{"Authorization": {"Bearer " + l.grant.Token}})
+	c, resp, err := d.DialContext(ctx, "wss"+strings.TrimPrefix(l.endpoint, "https")+path+role, http.Header{"Authorization": {"Bearer " + l.grant.Token}})
 	if err != nil {
 		if resp != nil {
 			resp.Body.Close()
@@ -85,7 +86,17 @@ func (l *Link) dial() (*wire, error) {
 	if !l.host {
 		w.maxRead = 3_500_000
 	}
-	if err = w.handshake(l, scheme+path, role, other); err != nil {
+	// DialContext no longer owns the socket during our peer handshake.
+	// A cancelled pairing must not wait out the ten-second read deadline.
+	interrupt := context.AfterFunc(ctx, func() { c.Close() })
+	err = w.handshake(l, scheme+path, role, other)
+	if !interrupt() {
+		return nil, ctx.Err()
+	}
+	if err != nil || ctx.Err() != nil {
+		if err == nil {
+			err = ctx.Err()
+		}
 		c.Close()
 		return nil, err
 	}

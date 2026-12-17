@@ -172,10 +172,10 @@ func openViewer(a *Account, link string, relayOnly bool) (*Link, error) {
 	return access.protect(start(endpoint, g, [32]byte(key), "", relayOnly)), nil
 }
 
-func (l *Link) waitForViewer() error {
-	for l.ctx.Err() == nil {
+func (l *Link) waitForViewer(ctx context.Context) error {
+	for ctx.Err() == nil {
 		var result struct{ Ready bool }
-		err := post(l.ctx, l.endpoint, "poll", l.grant.Token, map[string]string{"device": l.grant.Device}, &result)
+		err := post(ctx, l.endpoint, "poll", l.grant.Token, map[string]string{"device": l.grant.Device}, &result)
 		if err != nil {
 			return err
 		}
@@ -183,7 +183,7 @@ func (l *Link) waitForViewer() error {
 			return nil
 		}
 	}
-	return l.ctx.Err()
+	return ctx.Err()
 }
 
 func (l *Link) stun() string {
