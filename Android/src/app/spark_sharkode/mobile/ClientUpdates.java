@@ -8,7 +8,8 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.provider.Settings;
-import android.text.InputType;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.*;
 import java.io.File;
@@ -18,6 +19,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
 import session.Session;
+import session.DownloadTask;
 
 /** Only a verified package with our own app id and Android signer can reach the installer. */
 final class ClientUpdates {
@@ -25,63 +27,51 @@ final class ClientUpdates {
     private final SharedPreferences settings;
     private final ExecutorService tasks=Executors.newSingleThreadExecutor();
     private final Button entry;
-    private final String version,suggested;
-    private final boolean fixed=!Session.bundledRelay().isEmpty();
+    private final ClientAccess access;
+    private final String version,server;
+    private final Handler ui=new Handler(Looper.getMainLooper());
     private AlertDialog dialog;
-    private EditText server;
-    private CheckBox remember;
     private TextView status;
-    private Button check,download;
+    private Button check,download,stop;
+    private ProgressBar progress;
     private JSONObject offer;
-    private String checkedServer;
-    private int attempt;
-    private boolean working,ready;
+    private String message="";
+    private boolean checking,ready,closed,automatic,stopping;
+    private DownloadTask transfer;
 
-    ClientUpdates(Main host,Button button,String suggested){
-        this.suggested=suggested;
+    ClientUpdates(Main host,Button button,ClientAccess access){
+        this.access=access;
+        server=access.server();
         activity=host;
         settings=host.getSharedPreferences("updates",Context.MODE_PRIVATE);
         entry=button;
         version=Session.clientVersion();
         badge();
         button.setOnClickListener(v->show());
-        String saved=fixed&&settings.contains("server")?suggested:settings.getString("server","");
-        if(!saved.isEmpty()){
-            final int id=++attempt;
-            tasks.execute(()->{
-                try{
-                    JSONObject report=new JSONObject(Session.checkUpdate(saved));
-                    activity.runOnUiThread(()->{
-                        if(id!=attempt || activity.isDestroyed())return;
-                        checkedServer=saved;offer=report.optJSONObject("release");badge();
-                    });
-                }catch(Exception ignored){/* Background checks never interrupt pairing. */}
-            });
-        }
+        String saved=settings.getString("server","");
+        automatic=!saved.isEmpty()&&(!Session.bundledRelay().isEmpty()||saved.equals(server));
+        if(automatic)lookup();
     }
     private void badge(){
         entry.setText(offer==null?"检查更新 · v"+version:"可更新至 v"+offer.optString("version"));
     }
-    private boolean live(int id){
-        return id==attempt && !activity.isDestroyed() && !activity.isFinishing() &&
-            dialog!=null && dialog.isShowing();
+    private boolean live(){
+        return !closed&&access.ready()&&!activity.isDestroyed()&&!activity.isFinishing();
     }
     private void show(){
-        ++attempt;
+        if(!live()||dialog!=null&&dialog.isShowing())return;
         int pad=Math.round(activity.getResources().getDisplayMetrics().density*20);
         LinearLayout body=new LinearLayout(activity);
         body.setPadding(pad,pad/2,pad,0);
         body.setOrientation(LinearLayout.VERTICAL);
-        server=new EditText(activity);
-        server.setSingleLine();
-        server.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        server.setHint("https://中转服务器域名");
-        server.setText(fixed?suggested:checkedServer==null?settings.getString("server",suggested):checkedServer);
-        if(!fixed)body.addView(server);
-        remember=new CheckBox(activity);
-        remember.setText(fixed?"启动时检查更新":"记住地址，启动时检查更新");
-        remember.setChecked(settings.contains("server"));
-        remember.setOnCheckedChangeListener((b,on)->{if(!on)settings.edit().remove("server").apply();});
+        CheckBox remember=new CheckBox(activity);
+        remember.setText("启动时检查更新");
+        remember.setChecked(automatic);
+        remember.setOnCheckedChangeListener((b,on)->{
+            automatic=on;
+            if(on)settings.edit().putString("server",server).apply();
+            else settings.edit().remove("server").apply();
+        });
         body.addView(remember);
         check=new Button(activity);
         check.setText("检查更新");
@@ -90,60 +80,86 @@ final class ClientUpdates {
         status=new TextView(activity);
         status.setPadding(0,pad/2,0,pad/2);
         body.addView(status);
-        download=new Button(activity);
-        download.setOnClickListener(v->{
-            if(!server.getText().toString().trim().equals(checkedServer)){lookup();return;}
-            if(ready)install();else fetch();
+        progress=new ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        body.addView(progress);
+        stop=new Button(activity);
+        stop.setText("停止下载");
+        stop.setOnClickListener(v->{
+            if(transfer==null||stopping)return;
+            stopping=true;
+            transfer.cancel();
+            stop.setEnabled(false);
+            status.setText("正在停止下载…");
         });
+        body.addView(stop);
+        download=new Button(activity);
+        download.setOnClickListener(v->{if(ready)install();else fetch();});
         body.addView(download);
         ScrollView scroll=new ScrollView(activity);scroll.addView(body);
         dialog=new AlertDialog.Builder(activity).setTitle("客户端更新 · v"+version)
                 .setView(scroll).setNegativeButton("完成",null).create();
-        dialog.setOnDismissListener(d->attempt++);
         dialog.show();
-        if(offer!=null)describe();else download.setVisibility(View.GONE);
+        render();
     }
-    private void describe(){
-        String text="已验证版本 v"+offer.optString("version")+" · "+
-            String.format(java.util.Locale.ROOT,"%.1f MiB",offer.optLong("size")/1048576.0);
-        if(!offer.optString("notes").isEmpty())text+="\n"+offer.optString("notes");
-        status.setText(text);
+    private void render(){
+        if(dialog==null||!dialog.isShowing())return;
+        boolean running=transfer!=null;
+        progress.setVisibility(running?View.VISIBLE:View.GONE);
+        stop.setVisibility(running?View.VISIBLE:View.GONE);
+        stop.setEnabled(running&&!stopping);
+        check.setEnabled(!checking&&!running);
+        download.setVisibility(!running&&offer!=null?View.VISIBLE:View.GONE);
         download.setText(ready?"打开系统安装器":"下载并安装");
-        download.setVisibility(View.VISIBLE);
+        dialog.setCancelable(!running);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(!running);
+        if(running){showProgress();return;}
+        if(offer!=null&&message.isEmpty()){
+            String detail="已验证版本 v"+offer.optString("version")+" · "+
+                String.format(java.util.Locale.ROOT,"%.1f MiB",offer.optLong("size")/1048576.0);
+            if(!offer.optString("notes").isEmpty())detail+="\n"+offer.optString("notes");
+            status.setText(detail);
+        }else status.setText(message);
     }
-    private void lock(boolean state){
-        working=state;
-        check.setEnabled(!state);server.setEnabled(!state);remember.setEnabled(!state);
-        download.setEnabled(!state);
-        dialog.setCancelable(!state);
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(!state);
+    private void showProgress(){
+        if(transfer==null||stopping||!live()||!dialog.isShowing())return;
+        long received=transfer.received(),total=Math.max(1,offer.optLong("size"));
+        int percent=(int)Math.min(100,100*received/total);
+        progress.setProgress(percent);
+        status.setText(percent==100?"正在校验安装包…":String.format(java.util.Locale.ROOT,
+            "正在下载 %d%% · %.1f / %.1f MiB",percent,received/1048576.0,total/1048576.0));
+        ui.postDelayed(progressTick,300);
     }
-    private void failed(int id,Exception e){
-        activity.runOnUiThread(()->{
-            if(!live(id))return;
-            lock(false);
-            status.setText(e.getMessage()==null?"更新失败，请重试。":e.getMessage());
-        });
-    }
+    private final Runnable progressTick=this::showProgress;
+
     private void lookup(){
-        if(working)return;
-        String address=server.getText().toString().trim();
-        int id=++attempt;
-        lock(true);ready=false;offer=null;badge();
-        download.setVisibility(View.GONE);
-        status.setText("正在检查…");
+        if(!live()||checking||transfer!=null)return;
+        checking=true;
+        ready=false;
+        offer=null;
+        message="正在检查…";
+        badge();render();
         tasks.execute(()->{
             try{
-                JSONObject response=new JSONObject(Session.checkUpdate(address));
-                activity.runOnUiThread(()->{
-                    if(!live(id))return;
-                    lock(false);checkedServer=address;
-                    if(remember.isChecked())settings.edit().putString("server",address).apply();
-                    offer=response.optJSONObject("release");badge();
-                    if(offer==null)status.setText("当前已是最新版本。");else describe();
+                JSONObject response=new JSONObject(access.account.checkUpdate());
+                ui.post(()->{
+                    if(!live())return;
+                    checking=false;
+                    offer=response.optJSONObject("release");
+                    message=offer==null?"当前已是最新版本。":"";
+                    badge();render();
                 });
-            }catch(Exception e){failed(id,e);}
+            }catch(Exception e){ui.post(()->failed(e));}
         });
+    }
+    private void failed(Exception e){
+        if(!live())return;
+        checking=false;
+        transfer=null;
+        ui.removeCallbacks(progressTick);
+        message=stopping?"已停止下载，可重新下载。":e.getMessage()==null?"更新失败，请重试。":e.getMessage();
+        stopping=false;
+        render();
     }
     private void validate(File file,String expected)throws Exception{
         PackageManager pm=activity.getPackageManager();
@@ -156,29 +172,44 @@ final class ClientUpdates {
             throw new IOException("安装包版本、应用标识或 Android 签名不匹配。");
     }
     private void fetch(){
-        if(working||offer==null)return;
-        int id=++attempt;
-        String manifest=offer.toString(),next=offer.optString("version"),address=checkedServer;
-        status.setText("正在下载并校验安装包…");lock(true);
+        if(!live()||checking||transfer!=null||offer==null)return;
+        DownloadTask task;
+        try{task=access.account.newDownload();}
+        catch(Exception e){failed(e);return;}
+        String manifest=offer.toString(),next=offer.optString("version");
+        transfer=task;
+        stopping=false;
+        message="";
+        render();
         tasks.execute(()->{
             File temp=null;
             try{
-                temp=new File(Session.downloadUpdate(address,manifest,activity.getCacheDir().getAbsolutePath()));
+                temp=new File(task.start(manifest,activity.getCacheDir().getAbsolutePath()));
                 validate(temp,next);
-                if(!temp.renameTo(UpdatePackage.file(activity)))throw new IOException("无法保存安装包。");
-                activity.runOnUiThread(()->{
-                    if(!live(id))return;
-                    ready=true;lock(false);describe();
-                    if(activity.hasWindowFocus() || dialog.getWindow().getDecorView().hasWindowFocus())install();
-                });
-            }catch(Exception e){failed(id,e);}
+                File verified=temp;
+                if(ui.post(()->finish(verified)))temp=null;
+            }catch(Exception e){ui.post(()->failed(e));}
             finally{if(temp!=null)temp.delete();}
         });
+    }
+    private void finish(File verified){
+        try{
+            if(!live())return;
+            if(stopping||!verified.renameTo(UpdatePackage.file(activity))){
+                failed(new IOException("无法保存安装包。"));
+                return;
+            }
+            transfer=null;
+            ui.removeCallbacks(progressTick);
+            ready=true;
+            render();
+            if(dialog.isShowing()&&(activity.hasWindowFocus()||dialog.getWindow().getDecorView().hasWindowFocus()))install();
+        }finally{verified.delete();}
     }
     private void install(){
         try{
             if(!UpdatePackage.file(activity).isFile()){
-                ready=false;describe();status.setText("安装包已清理，请重新下载。");return;
+                ready=false;message="安装包已清理，请重新下载。";render();return;
             }
             if(!activity.getPackageManager().canRequestPackageInstalls()){
                 new AlertDialog.Builder(activity).setTitle("需要安装权限")
@@ -197,7 +228,10 @@ final class ClientUpdates {
         }catch(RuntimeException e){status.setText("无法打开系统安装器，请检查安装权限。");}
     }
     void close(){
-        attempt++;
+        closed=true;
+        ui.removeCallbacks(progressTick);
+        if(transfer!=null)transfer.cancel();
+        entry.setOnClickListener(null);
         if(dialog!=null)dialog.dismiss();
         tasks.shutdownNow();
     }

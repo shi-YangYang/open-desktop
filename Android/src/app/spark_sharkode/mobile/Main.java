@@ -159,7 +159,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         lobby.setVisibility(ready?View.VISIBLE:View.GONE);
         if(updates!=null)updates.close();
         workspace.account(access.server(),access.authenticated());
-        updates=ready?new ClientUpdates(this,update,access.server()):null;
+        updates=ready?new ClientUpdates(this,update,access):null;
     }
 
     void scan(){
