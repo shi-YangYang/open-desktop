@@ -18,7 +18,6 @@ import session.Event;
 import session.Link;
 
 public final class Main extends Activity implements TextureView.SurfaceTextureListener {
-    private static final String MAIN = "$main-display";
     private static final int SCAN=11, CAMERA=12;
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private final ThreadPoolExecutor writer = new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
@@ -26,7 +25,8 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private volatile Link link;
     private volatile Surface surface;
     private volatile int generation;
-    private volatile String target=MAIN;
+    private volatile PictureSource target=PictureSource.MAIN;
+    private volatile boolean acceptingFrames;
     private volatile int revision;
     private FrameLayout stage;
     private TextureView video;
@@ -35,7 +35,12 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private EditText code,keyboard;
     private Switch relay;
     private LinearLayout lobby,remote;
-    private JSONArray choices=new JSONArray();
+    private PictureSource[] choices={PictureSource.MAIN};
+    private boolean online,resumeAfterList;
+    private LinearLayout problem;
+    private TextView reason;
+    private Button retry,source;
+    private AlertDialog chooser;
     private JSONObject current;
     private int mode;
     private final RectF picture=new RectF();
@@ -88,7 +93,9 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         remote=column();remote.setVisibility(View.GONE);
         remote.setPadding(dp(10),dp(8),dp(10),dp(8));
         LinearLayout bar=new LinearLayout(this);
-        bar.addView(button("画面",v->choose()));
+        source=button("画面",v->choose());
+        source.setEnabled(false);
+        bar.addView(source);
         status=label("",13);status.setMaxLines(2);
         bar.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         bar.addView(button("断开",v->disconnect("已断开")));
@@ -98,6 +105,21 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         video=new TextureView(this);video.setSurfaceTextureListener(this);
         still=new ImageView(this);still.setScaleType(ImageView.ScaleType.FIT_CENTER);
         stage.addView(video);stage.addView(still);
+        problem=column();
+        problem.setPadding(dp(14),dp(8),dp(14),dp(8));
+        problem.setGravity(Gravity.CENTER);
+        reason=label("",15);
+        reason.setTextColor(Color.WHITE);
+        reason.setMaxLines(4);
+        reason.setGravity(Gravity.CENTER);
+        problem.addView(reason);
+        LinearLayout recovery=new LinearLayout(this);
+        retry=button("重试画面",v->select(target));
+        recovery.addView(retry);
+        recovery.addView(button("选择画面",v->choose()));
+        problem.addView(recovery);
+        problem.setVisibility(View.GONE);
+        stage.addView(problem,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
         stage.setOnTouchListener(this::touch);
         stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
         remote.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
@@ -114,6 +136,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         keys.addView(row);remote.addView(keys);
         LinearLayout text=new LinearLayout(this);
         keyboard=input("在当前焦点输入文字");
+        keyboard.setEnabled(false);
         text.addView(keyboard,new LinearLayout.LayoutParams(0,-2,1));
         text.addView(button("输入",v->{
             String value=keyboard.getText().toString();
@@ -197,24 +220,26 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
                 String body=e.getBody(),kind=e.getKind();
                 if(kind.equals("ended")){ending=body;break;}
                 if(kind.equals("connected")){
-                    ui(epoch,()->status.setText("正在获取画面…"));
-                    channel.send("select",target,null);
-                    channel.send("list","",null);
+                    ui(epoch,this::connected);
                 }else if(kind.equals("offline")){
                     decoder.close();pending.clear();
-                    ui(epoch,()->{clearFrame();status.setText(body);});
+                    ui(epoch,()->{offline();status.setText(body);});
                 }else if(kind.equals("targets")){
-                    JSONArray items=new JSONArray(body);
-                    ui(epoch,()->choices=items);
-                }else if(kind.equals("problem")||kind.equals("receipt")){
-                    String reason=kind.equals("problem")?body:new JSONObject(body).optString("reason");
-                    if(!reason.isEmpty())ui(epoch,()->message(reason));
+                    PictureSource[] items=PictureSource.parse(new JSONArray(body));
+                    ui(epoch,()->listed(items));
+                }else if(kind.equals("problem")){
+                    decoder.close();pending.clear();
+                    ui(epoch,()->pausePicture(body));
+                }else if(kind.equals("receipt")){
+                    String note=new JSONObject(body).optString("reason");
+                    if(!note.isEmpty())ui(epoch,()->message(note));
                 }else if(kind.equals("frame")||kind.equals("directFrame")){
                     JSONObject frame=new JSONObject(body);
-                    if(!target.equals(frame.optString("source"))){
-                        channel.send("seen",frame.getString("id"),null);continue;
+                    int version=revision;
+                    if(!acceptingFrames||!target.id.equals(frame.optString("source"))){
+                        send("seen",frame.getString("id"));continue;
                     }
-                    Picture next=new Picture(frame,revision,kind.equals("directFrame"));
+                    Picture next=new Picture(frame,version,kind.equals("directFrame"));
                     byte[] payload=e.getData();
                     if("jpeg".equals(frame.getString("codec"))){
                         decoder.close();pending.clear();
@@ -238,7 +263,12 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
                             if(!decoder.render(sample,active))channel.send("refresh","",null);
                         }catch(Exception failure){
                             decoder.close();pending.clear();
-                            ui(epoch,()->status.setText("正在恢复解码…"));
+                            ui(epoch,()->{
+                                if(version!=revision)return;
+                                clearFrame();
+                                acceptingFrames=true;
+                                status.setText("正在恢复解码…");
+                            });
                             channel.send("refresh","",null);
                         }
                     }
@@ -260,13 +290,14 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         Picture(JSONObject f,int r,boolean d){frame=f;revision=r;direct=d;}
     }
     private void present(Picture next,int w,int h,Bitmap image){
-        if(next.revision!=revision||!target.equals(next.frame.optString("source"))||w<=0||h<=0)return;
+        if(!acceptingFrames||next.revision!=revision||!target.id.equals(next.frame.optString("source"))||w<=0||h<=0)return;
         if(image!=null){
             still.setImageBitmap(image);still.setVisibility(View.VISIBLE);video.setAlpha(0f);
         }else{
             still.setVisibility(View.GONE);video.setAlpha(1f);
         }
         current=next.frame;imageWidth=w;imageHeight=h;
+        if(!keyboard.isEnabled())keyboard.setEnabled(true);
         fit();
         String label=(next.direct?"直连":"中转")+" · "+w+" × "+h;
         if(!label.contentEquals(status.getText()))status.setText(label);
@@ -282,20 +313,60 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         ViewGroup.LayoutParams lp=video.getLayoutParams();
         if(lp.width!=rw||lp.height!=rh)video.setLayoutParams(new FrameLayout.LayoutParams(rw,rh,Gravity.CENTER));
     }
-    private void choose(){
-        int n=choices.length();
-        String[] names=new String[n+2],ids=new String[n+1];
-        ids[0]=MAIN;names[0]="主显示器";
-        for(int i=0;i<n;i++){
-            JSONObject item=choices.optJSONObject(i);
-            if(item==null)return;
-            names[i+1]=item.optString("app")+" · "+item.optString("title");
-            ids[i+1]=item.optString("id");
+    private void connected(){
+        online=true;
+        source.setEnabled(true);
+        resumeAfterList=target!=PictureSource.MAIN;
+        if(resumeAfterList)status.setText("正在确认原画面…");
+        else select(PictureSource.MAIN);
+        send("list","");
+    }
+    private void offline(){
+        if(chooser!=null){chooser.dismiss();chooser=null;}
+        online=false;resumeAfterList=false;
+        source.setEnabled(false);
+        problem.setVisibility(View.GONE);
+        choices=new PictureSource[]{PictureSource.MAIN};
+        clearFrame();
+    }
+    private void listed(PictureSource[] items){
+        if(!online)return;
+        choices=items;
+        if(resumeAfterList){
+            if(target.in(choices))select(target);
+            else pausePicture("原窗口已关闭或发生变化，请重新选择画面。");
+        }else if(problem.getVisibility()==View.VISIBLE){
+            retry.setVisibility(target.in(choices)?View.VISIBLE:View.GONE);
         }
-        names[n+1]="刷新列表";
-        new AlertDialog.Builder(this).setTitle("显示器和窗口").setItems(names,(d,i)->{
-            if(i==n+1){send("list","");return;}
-            clearFrame();target=ids[i];status.setText("正在切换…");send("select",target);
+    }
+    private void pausePicture(String detail){
+        clearFrame();
+        resumeAfterList=false;
+        status.setText("画面已暂停");
+        reason.setText(detail.isEmpty()?"请选择可用的显示器或窗口。":detail);
+        retry.setVisibility(target.in(choices)?View.VISIBLE:View.GONE);
+        problem.setVisibility(View.VISIBLE);
+    }
+    private void select(PictureSource next){
+        if(!online)return;
+        if(!next.in(choices)){pausePicture("画面列表已变更，请重新选择。");return;}
+        clearFrame();
+        target=next;
+        resumeAfterList=false;
+        acceptingFrames=true;
+        problem.setVisibility(View.GONE);
+        status.setText("正在获取画面…");
+        if(!send("select",target.id))pausePicture("网络繁忙，请稍后重试。");
+    }
+    private void choose(){
+        if(!online)return;
+        final PictureSource[] list=choices;
+        String[] names=new String[list.length+1];
+        for(int i=0;i<list.length;i++)names[i]=list[i].label();
+        names[list.length]="刷新列表";
+        chooser=new AlertDialog.Builder(this).setTitle("显示器和窗口").setItems(names,(d,i)->{
+            if(i==list.length){send("list","");return;}
+            select(list[i]);
         }).show();
     }
     private boolean send(String kind,String body){
@@ -353,14 +424,16 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
 
     private void message(String note){Toast.makeText(this,note,Toast.LENGTH_SHORT).show();}
     private void clearFrame(){
+        acceptingFrames=false;
         revision++;current=null;picture.setEmpty();touchInstance=null;
+        keyboard.setEnabled(false);
         still.setImageBitmap(null);video.setAlpha(0f);imageWidth=imageHeight=0;
         writer.getQueue().clear();
     }
     private synchronized void disconnect(String why){
         generation++;connecting=false;
         Link old=link;link=null;if(old!=null)old.close();
-        clearFrame();target=MAIN;choices=new JSONArray();
+        offline();target=PictureSource.MAIN;
         keyboard.setText("");notice.setText(why);
         remote.setVisibility(View.GONE);lobby.setVisibility(access.ready()?View.VISIBLE:View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_SECURE);
