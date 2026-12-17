@@ -109,7 +109,15 @@ func authCall(ctx context.Context, server, path, token, pin string) (loginReply,
 	case 408, 500, 502, 503, 504:
 		return result, unavailable
 	case 200:
-		if json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&result) == nil {
+		// A successful HTTP status alone is not a renewal. If the transport
+		// fails mid-body, keep the old deadline and retry. A complete but
+		// invalid reply is a protocol error, not a temporary outage.
+		const maxReply = 8192
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+		if readErr != nil {
+			return result, unavailable
+		}
+		if len(data) <= maxReply && json.Unmarshal(data, &result) == nil {
 			return result, nil
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 )
@@ -66,8 +67,12 @@ func TestHeartbeatTemporaryFailure(t *testing.T) {
 		defer func() { httpClient = before }()
 		var count atomic.Int32
 		httpClient = &http.Client{Transport: heartbeatStub(func(r *http.Request) *http.Response {
-			count.Add(1)
-			code := []int{500, 429, 200, 401}[count.Load()-1]
+			n := count.Add(1)
+			if n == 3 {
+				half := io.MultiReader(strings.NewReader(`{"ttlMs":86`), iotest.ErrReader(io.ErrUnexpectedEOF))
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(half)}
+			}
+			code := []int{500, 429, 200, 200, 401}[n-1]
 			return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(`{"ttlMs":86400000}`))}
 		})}
 		a := NewAccount()
@@ -91,16 +96,18 @@ func TestHeartbeatTemporaryFailure(t *testing.T) {
 			if count.Load() != n || a.retrying != retrying || a.phase != phase {
 				t.Fatalf("attempts=%d, retrying=%v, phase=%s", count.Load(), a.retrying, a.phase)
 			}
-			if n == 2 && a.expires != deadline || n == 3 && !a.expires.After(deadline) || n == 4 && a.token != "" {
+			if n <= 3 && a.expires != deadline || n == 4 && !a.expires.After(deadline) || n == 5 && a.token != "" {
 				t.Fatal("outage, recovery or revocation changed the wrong state")
 			}
 		}
 		time.Sleep(5*time.Minute + 16*time.Second)
 		check(2, true, "ready")
 		time.Sleep(30 * time.Second)
-		check(3, false, "ready")
+		check(3, true, "ready")
+		time.Sleep(time.Minute)
+		check(4, false, "ready")
 		time.Sleep(5 * time.Minute)
-		check(4, false, "server")
+		check(5, false, "server")
 	})
 }
 
