@@ -82,6 +82,14 @@ section{width:min(100%,670px);margin:auto}
   .intro{padding:16px 8%;background:white}.intro-body{display:none}
   #access{margin:auto;padding-top:26px}
 }
+#chrome{position:fixed;z-index:5;inset:0 0 auto;display:flex;align-items:center;gap:2px;height:44px;padding-right:10px}
+#drag{height:100%;flex:1}
+#chrome button{width:37px;min-height:30px;color:var(--muted);padding:0;background:transparent;border-radius:7px}
+#chrome button:hover{background:var(--line)}
+#chrome .icon{width:16px;height:16px}
+#chrome #close:hover{background:#da3749;color:white}
+#restore,[data-maximized] #maximize{display:none}
+[data-maximized] #restore{display:block}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 4 14h7l-1 9 10-13h-7z"/></symbol>
@@ -90,6 +98,15 @@ section{width:min(100%,670px);margin:auto}
   <symbol id="badge" viewBox="0 0 24 24"><path d="m12 2 9 4v5q0 7-9 11-9-4-9-11V6zM8 12l3 3 5-6"/></symbol>
   <symbol id="down" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v11m-5-5 5 5 5-5"/></symbol>
 </svg>
+<div id="chrome" hidden>
+  <div id="drag"></div>
+  <button id="minimize" aria-label="最小化" title="最小化"><svg class="icon" viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button>
+  <button id="zoom" aria-label="最大化或还原" title="最大化或还原">
+    <svg class="icon" id="maximize" viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="12" rx="1"/></svg>
+    <svg class="icon" id="restore" viewBox="0 0 20 20"><path d="M7 6V3h10v10h-3"/><rect x="3" y="7" width="10" height="10" rx="1"/></svg>
+  </button>
+  <button id="close" aria-label="关闭" title="关闭"><svg class="icon" viewBox="0 0 20 20"><path d="m4 4 12 12m-12 0L16 4"/></svg></button>
+</div>
 <div id="gate">
   <div class="intro">
     <div class="brand"><svg><use href="#bolt"/></svg>spark-sharkode</div>
@@ -163,6 +180,14 @@ section{width:min(100%,670px);margin:auto}
 </div>
 <script>
 const $ = id => document.getElementById(id);
+if(window.chrome?.webview){
+  $('chrome').hidden=false;
+  const send=command=>window.chrome.webview.postMessage(command);
+  for(const command of ['minimize','zoom','close'])$(command).onclick=()=>send(command);
+  $('drag').onmousedown=e=>{
+    if(e.button===0){e.preventDefault();send(e.detail===2?'zoom':'drag');}
+  };
+}
 function selectPage(settings){
   $('settings').hidden=!settings;
   $('sharing').hidden=settings;

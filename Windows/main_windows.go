@@ -27,10 +27,10 @@ func main() {
 	defer end()
 	route := "/" + uuid.NewString() + "/"
 	local := &panel{openBrowser: openBrowser, desktop: platformDesktop(), last: time.Now(), status: "尚未共享"}
-	defer local.stop()
 	server := &http.Server{Handler: local.handler(ln.Addr().String(), route), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
 	defer server.Close()
 	defer local.account.Action("logout", "")
+	defer local.stop()
 	go func() {
 		if err := server.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Print(err)
@@ -38,8 +38,14 @@ func main() {
 		}
 	}()
 	address := "http://" + ln.Addr().String() + route
+	if err = openPanel(ctx, address); err == nil {
+		return
+	}
+	if showMessage("无法启动内置窗口。请安装 Microsoft Edge WebView2 运行时。\n本次是否改用系统浏览器打开共享面板？", 0x34) != 6 {
+		return
+	}
 	if err = openBrowser(address); err != nil {
-		log.Print("无法打开本机共享面板：", err)
+		showMessage("无法打开本机共享面板。", 0x10)
 		return
 	}
 	log.Print("spark-sharkode · 关闭此窗口或在共享面板点击停止共享即可断开。")

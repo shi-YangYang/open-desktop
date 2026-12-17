@@ -107,7 +107,7 @@ async function main() {
     case 'windows': {
       const file = `${out}/spark-sharkode.exe`
       mkdirSync(out, { recursive: true })
-      run('go', ['build', '-trimpath', '-o', file, './Windows'], {
+      run('go', ['build', '-trimpath', '-ldflags=-H=windowsgui', '-o', file, './Windows'], {
         env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
       })
       if (!windows || buildOnly) console.log(`仅构建：${file}（在 Windows x64 上运行）`)
