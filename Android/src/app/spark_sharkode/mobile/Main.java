@@ -16,7 +16,6 @@ import java.util.concurrent.*;
 import org.json.*;
 import session.Event;
 import session.Link;
-import session.Session;
 
 public final class Main extends Activity implements TextureView.SurfaceTextureListener {
     private static final String MAIN = "$main-display";
@@ -45,20 +44,22 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private int imageWidth,imageHeight;
     private boolean connecting;
     private ClientUpdates updates;
+    private ClientAccess access;
+    private Button update;
 
-    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private LinearLayout column(){
+    int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    LinearLayout column(){
         LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;
     }
-    private TextView label(String text,int size){
+    TextView label(String text,int size){
         TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(0xff16253b);
         v.setPadding(dp(6),dp(5),dp(6),dp(5));return v;
     }
-    private Button button(String text,View.OnClickListener click){
+    Button button(String text,View.OnClickListener click){
         Button v=new Button(this);v.setAllCaps(false);v.setText(text);v.setOnClickListener(click);
         v.setMinWidth(0);v.setMinimumWidth(dp(46));return v;
     }
-    private EditText input(String hint){
+    EditText input(String hint){
         EditText v=new EditText(this);v.setHint(hint);v.setSingleLine();v.setSaveEnabled(false);return v;
     }
 
@@ -83,8 +84,8 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         actions.addView(button("连接",v->connect()));
         actions.addView(button("扫描二维码",v->scan()));
         lobby.addView(actions);
-        Button update=button("检查更新",null);
-        updates=new ClientUpdates(this,update);
+        update=button("检查更新",null);
+        lobby.addView(button("切换服务器",v->access.logout()));
         lobby.addView(update);
         notice=label("",14);lobby.addView(notice);
         root.addView(lobby,new LinearLayout.LayoutParams(-1,0,1));
@@ -124,10 +125,20 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         }));
         remote.addView(text);
         root.addView(remote,new LinearLayout.LayoutParams(-1,0,1));
+        lobby.setVisibility(View.GONE);
+        access=new ClientAccess(this,root);
         setContentView(root);
     }
 
-    private void scan(){
+    void signedIn(boolean ready,String invitation){
+        if(!ready)disconnect("");
+        code.setText(ready?invitation:"");
+        lobby.setVisibility(ready?View.VISIBLE:View.GONE);
+        if(updates!=null)updates.close();
+        updates=ready?new ClientUpdates(this,update):null;
+    }
+
+    void scan(){
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA);
         }else startActivityForResult(new Intent(this,PairScanner.class),SCAN);
@@ -135,11 +146,15 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     @Override public void onRequestPermissionsResult(int id,String[] names,int[] result){
         super.onRequestPermissionsResult(id,names,result);
         if(id==CAMERA&&result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED) scan();
-        else notice.setText("未授权相机，可粘贴配对链接。");
+        else if(access.ready())notice.setText("未授权相机，可粘贴配对链接。");
+        else access.error("未授权相机，可粘贴配对链接。");
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==SCAN&&result==RESULT_OK&&data!=null)code.setText(data.getStringExtra("pair"));
+        if(request==SCAN&&result==RESULT_OK&&data!=null){
+            if(access.ready())code.setText(data.getStringExtra("pair"));
+            else access.scanned(data.getStringExtra("pair"));
+        }
     }
     private void connect(){
         String text=code.getText().toString().trim();
@@ -164,7 +179,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         Link channel=null;
         String ending="连接已结束";
         try{
-            channel=Session.openViewer(code,only);
+            channel=access.account.openViewer(code,only);
             synchronized(this){if(epoch!=generation)return;link=channel;}
             meter.reset();
             meter.presentation=(stamp,rendered)->{
@@ -346,7 +361,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         Link old=link;link=null;if(old!=null)old.close();
         clearFrame();target=MAIN;choices=new JSONArray();
         keyboard.setText("");notice.setText(why);
-        remote.setVisibility(View.GONE);lobby.setVisibility(View.VISIBLE);
+        remote.setVisibility(View.GONE);lobby.setVisibility(access.ready()?View.VISIBLE:View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_SECURE);
     }
     @Override public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){surface=new Surface(t);send("refresh","");}
@@ -355,6 +370,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
     @Override public void onSurfaceTextureUpdated(SurfaceTexture t){}
+    @Override protected void onResume(){super.onResume();if(access!=null)access.resume();}
     @Override protected void onStop(){if(connecting)disconnect("已断开，请重新配对。");super.onStop();}
-    @Override protected void onDestroy(){if(updates!=null)updates.close();writer.shutdownNow();reader.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){if(access!=null)access.close();if(updates!=null)updates.close();writer.shutdownNow();reader.shutdownNow();super.onDestroy();}
 }

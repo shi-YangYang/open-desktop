@@ -1,0 +1,167 @@
+package app.spark_sharkode.mobile;
+
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONObject;
+import session.Account;
+
+/** The Go account owns the lease. Only the HTTPS origin is remembered on disk. */
+final class ClientAccess {
+    final Account account=new Account();
+    final ScrollView page;
+    private final Main host;
+    private final SharedPreferences settings;
+    private final ExecutorService work=Executors.newSingleThreadExecutor();
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final TextView heading,detail,message;
+    private final EditText field;
+    private final Button submit,retry,switchServer,scan;
+    private String phase="server",invitation="",server="";
+    private boolean busy,closed;
+    private final Runnable poll=()->run("status","");
+
+    ClientAccess(Main host,LinearLayout root){
+        this.host=host;
+        settings=host.getSharedPreferences("login",Main.MODE_PRIVATE);
+        page=new ScrollView(host);
+        page.setFillViewport(true);
+        LinearLayout form=host.column();
+        int pad=host.dp(18);
+        form.setPadding(pad,pad,pad,pad);
+        form.setGravity(Gravity.CENTER_VERTICAL);
+        form.addView(host.label("spark-sharkode",18));
+        heading=host.label("连接服务",28);
+        form.addView(heading);
+        detail=host.label("",15);
+        form.addView(detail);
+        field=host.input("https://desk.example.org");
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        form.addView(field);
+        submit=host.button("继续",v->submit());
+        form.addView(submit);
+        scan=host.button("扫描配对码",v->host.scan());
+        form.addView(scan);
+        retry=host.button("重新授权",v->run("cancel",""));
+        form.addView(retry);
+        switchServer=host.button("切换服务器",v->logout());
+        form.addView(switchServer);
+        message=host.label("",14);
+        message.setTextColor(0xffb12c40);
+        form.addView(message);
+        page.addView(form);
+        root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
+        server=settings.getString("server","");
+        show();
+        if(!server.isEmpty())run("connect",server);
+    }
+
+    boolean ready(){return "ready".equals(phase);}
+    String server(){return server;}
+    void logout(){run("logout","");}
+    void scanned(String value){
+        if(!"server".equals(phase)||busy||value==null)return;
+        field.setText(value);
+        submit();
+    }
+    void error(String reason){message.setText(reason);}
+
+    private void show(){
+        boolean first=phase.equals("server"),code=phase.equals("confirm");
+        heading.setText(first?"连接服务":code?"确认登录":"钉钉登录");
+        detail.setText(first?"请输入中转地址，或扫描电脑端的配对码。":
+            code?"完成钉钉授权后，输入浏览器显示的 8 位确认码。":"使用所属企业的钉钉账号登录。\n"+server);
+        field.setVisibility(first||code?View.VISIBLE:View.GONE);
+        field.setInputType(code?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(code?8:2048)});
+        field.setHint(code?"8 位确认码":"https://desk.example.org");
+        field.setText(first?server:"");
+        submit.setText(first?"继续":code?"确认登录":"使用钉钉登录");
+        scan.setVisibility(first?View.VISIBLE:View.GONE);
+        switchServer.setVisibility(first?View.GONE:View.VISIBLE);
+        retry.setVisibility(code?View.VISIBLE:View.GONE);
+    }
+
+    private void submit(){
+        String text=field.getText().toString().trim();
+        if(phase.equals("server")){
+            invitation=text.startsWith("spark-sharkode://")?text:"";
+            if(!invitation.isEmpty())field.setText("");
+            run("connect",text);
+        } else if(phase.equals("confirm")){
+            field.setText("");
+            run("confirm",text);
+        } else run("login","");
+    }
+
+    private void run(String action,String input){
+        if(closed||busy)return;
+        busy=true;
+        ui.removeCallbacks(poll);
+        if(!action.equals("status")){
+            message.setText("正在处理…");
+            for(View v:new View[]{field,submit,retry,switchServer,scan})v.setEnabled(false);
+        }
+        work.execute(()->{
+            String raw=account.action(action,input);
+            ui.post(()->apply(action,raw));
+        });
+    }
+
+    private void apply(String action,String raw){
+        if(closed)return;
+        busy=false;
+        for(View v:new View[]{field,submit,retry,switchServer,scan})v.setEnabled(true);
+        boolean wasReady=ready();
+        try{
+            JSONObject state=new JSONObject(raw);
+            phase=state.getString("phase");
+            server=state.getString("server");
+            message.setText(state.optString("error"));
+            if(action.equals("logout")){
+                settings.edit().remove("server").apply();
+                invitation="";
+            }else if(action.equals("connect")&&!phase.equals("server")){
+                settings.edit().putString("server",server).apply();
+            }
+            if(!ready()){
+                if(wasReady)invitation="";
+                show();
+                String url=state.optString("url");
+                if(!url.isEmpty()){
+                    try{host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
+                    catch(ActivityNotFoundException missing){message.setText("未找到浏览器，请安装浏览器后重新授权。");}
+                }
+            }
+        }catch(Exception e){
+            phase="server";show();message.setText("无法读取登录状态，请重新连接。");
+        }
+        page.setVisibility(ready()?View.GONE:View.VISIBLE);
+        if(wasReady!=ready()){
+            host.signedIn(ready(),invitation);
+            invitation="";
+        }
+        if(ready())ui.postDelayed(poll,2000);
+    }
+
+    void resume(){
+        if(ready()&&!busy)run("status","");
+    }
+
+    void close(){
+        closed=true;
+        ui.removeCallbacksAndMessages(null);
+        work.execute(()->account.action("logout",""));
+        work.shutdown();
+    }
+}
