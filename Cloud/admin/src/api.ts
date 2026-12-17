@@ -1,4 +1,4 @@
-import type { Command, Overview } from './model'
+import type { Command, Overview, PublishJob } from './model'
 
 export class AdminError extends Error {
   constructor(message: string, readonly status: number) {
@@ -7,7 +7,7 @@ export class AdminError extends Error {
 }
 
 async function request(path: string, options: RequestInit) {
-  const timeout = AbortSignal.timeout(path === 'releases' ? 780_000 : 15_000)
+  const timeout = AbortSignal.timeout(15_000)
   const response = await fetch('/v1/admin/' + path, {
     ...options,
     cache: 'no-store',
@@ -34,6 +34,40 @@ export async function overview(signal: AbortSignal): Promise<Overview> {
   return data
 }
 
+// Only the multipart transfer needs upload progress. All other requests
+// keep the fetch path. The server commits only after independent validation.
+function upload(job: PublishJob) {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    const url = new URL('/v1/admin/releases', window.location.href).href
+    const stop = () => xhr.abort()
+    const canceled = () => reject(new AdminError('已停止上传，请核对版本列表后再重试。', 0))
+    if (job.signal.aborted) return canceled()
+    xhr.open('POST', url)
+    xhr.setRequestHeader('X-Spark-Admin', '1')
+    xhr.responseType = 'json'
+    xhr.timeout = 780_000
+    xhr.upload.onprogress = event => job.progress({
+      phase: 'transfer', sent: event.loaded, total: event.lengthComputable ? event.total : undefined,
+    })
+    xhr.upload.onload = () => job.progress({ phase: 'verify' })
+    xhr.onabort = canceled
+    xhr.onerror = () => reject(new AdminError('连接已中断，请先核对发布结果。', 0))
+    xhr.ontimeout = () => reject(new AdminError('上传超时，请先核对发布结果。', 0))
+    xhr.onload = () => {
+      if (xhr.responseURL !== url) reject(new AdminError('发布地址已变化，请核对服务配置。', 0))
+      else if (xhr.status === 204) resolve()
+      else {
+        const message = typeof xhr.response?.error === 'string' ? xhr.response.error : '发布失败，请核对清单与安装包。'
+        reject(new AdminError(message, xhr.status))
+      }
+    }
+    xhr.onloadend = () => job.signal.removeEventListener('abort', stop)
+    job.signal.addEventListener('abort', stop, { once: true })
+    xhr.send(job.files)
+  })
+}
+
 export function send(action: Command) {
   const post = { method: 'POST' }
   switch (action.kind) {
@@ -51,6 +85,6 @@ export function send(action: Command) {
     case 'withdraw':
       return request('releases/' + action.target + '/' + encodeURIComponent(action.version) + '/withdraw', post)
     case 'publish':
-      return request('releases', { ...post, body: action.files })
+      return upload(action)
   }
 }

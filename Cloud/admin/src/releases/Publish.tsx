@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { bytes, platforms, type Manifest } from '../model'
+import { useEffect, useRef, useState } from 'react'
+import { bytes, platforms, type Manifest, type PublishJob, type UploadProgress } from '../model'
 import { Button, Dialog, Message, type DialogProps } from '../ui'
 
 // Validate only what is needed for the preview and file picker. The server
@@ -17,8 +17,24 @@ async function preview(file: File): Promise<Manifest> {
 }
 
 interface PublishProps extends DialogProps {
-  publish: (files: FormData) => void
+  publish: (job: PublishJob) => Promise<void>
   clearError: () => void
+}
+
+function Transfer({ progress }: { progress: UploadProgress }) {
+  if (progress.phase === 'verify') {
+    return <p role="status" className="transfer">传输完成，服务器正在验证发布内容…</p>
+  }
+  const percent = progress.total ? Math.min(100, Math.floor(progress.sent * 100 / progress.total)) : undefined
+  return (
+    <div className="transfer">
+      <div>
+        <span>{bytes(progress.sent)}{progress.total ? ' / ' + bytes(progress.total) : ''}</span>
+        <strong>{percent === undefined ? '上传中' : percent + '%'}</strong>
+      </div>
+      <progress aria-label="上传进度" max={100} value={percent} />
+    </div>
+  )
 }
 
 export function Publish({ busy, error, close, publish, clearError }: PublishProps) {
@@ -26,6 +42,9 @@ export function Publish({ busy, error, close, publish, clearError }: PublishProp
   const [manifest, setManifest] = useState<Manifest>()
   const [installer, setInstaller] = useState<File>()
   const [invalid, setInvalid] = useState(false)
+  const [progress, setProgress] = useState<UploadProgress>()
+  const current = useRef<AbortController | null>(null)
+  useEffect(() => () => current.current?.abort(), [])
 
   useEffect(() => {
     if (!file) return
@@ -47,13 +66,21 @@ export function Publish({ busy, error, close, publish, clearError }: PublishProp
 
   return (
     <Dialog title="发布客户端版本" busy={busy} close={close}>
-      <form onSubmit={event => {
+      <form onSubmit={async event => {
         event.preventDefault()
-        if (busy || !file || !ready) return
+        if (busy || current.current || !file || !ready) return
         const files = new FormData()
         files.append('manifest', file)
         if (installer && manifest.target !== 'ios') files.append('package', installer)
-        publish(files)
+        const controller = new AbortController()
+        current.current = controller
+        setProgress({ phase: 'transfer', sent: 0 })
+        try {
+          await publish({ kind: 'publish', files, signal: controller.signal, progress: setProgress })
+        } finally {
+          current.current = null
+          setProgress(undefined)
+        }
       }}>
         <p className="dialog-text">每个平台只提供最新版本。请勿上传私钥或私密文件。</p>
         <label htmlFor="manifest">签名清单 <small>JSON</small></label>
@@ -82,11 +109,14 @@ export function Publish({ busy, error, close, publish, clearError }: PublishProp
             }} />
           </>
         )}
+        {progress && <Transfer progress={progress} />}
         <Message type="error">{issue || error}</Message>
         <div className="dialog-actions">
-          <Button onClick={close} disabled={busy}>取消</Button>
+          {busy
+            ? <Button onClick={() => current.current?.abort()} disabled={progress?.phase !== 'transfer'}>停止上传</Button>
+            : <Button onClick={close}>取消</Button>}
           <Button type="submit" variant="primary" disabled={!ready} busy={busy}>
-            {busy ? '正在上传并验证…' : '验证并发布'}
+            {!busy ? '验证并发布' : progress?.phase === 'verify' ? '正在验证…' : '正在上传…'}
           </Button>
         </div>
       </form>

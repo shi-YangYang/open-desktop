@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -144,9 +145,14 @@ func (r *repository) stagePackage(m update.Manifest, src io.Reader) (string, err
 	return f.Name(), nil
 }
 
-func (r *repository) publish(m update.Manifest, tmp string) error {
+func (r *repository) publish(ctx context.Context, m update.Manifest, tmp string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// An upload may have been cancelled after staging, including while
+	// queued behind another metadata change. Do not begin a new commit.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	old, ok := r.byTarget[m.Target]
 	if ok {
 		before, _ := update.Number(old.Manifest.Version)
@@ -237,7 +243,10 @@ func (a *console) upload(w http.ResponseWriter, req *http.Request) {
 		fail(w, 400, "多余的文件或未完成的请求")
 		return
 	}
-	if e = r.publish(m, tmp); errors.Is(e, conflict) {
+	if e = r.publish(req.Context(), m, tmp); errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
+		fail(w, http.StatusRequestTimeout, "上传已中止，请重新提交")
+		return
+	} else if errors.Is(e, conflict) {
 		fail(w, 409, e.Error())
 		return
 	} else if e != nil {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -11,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -62,30 +64,75 @@ func (c *consoleTester) do(method, path, ctype string, body io.Reader, code int)
 	}
 	return raw
 }
-func (c *consoleTester) upload(manifest update.Manifest, pkg []byte, want int) {
-	c.t.Helper()
+func packageForm(t *testing.T, manifest update.Manifest, pkg []byte) (string, *bytes.Buffer) {
+	t.Helper()
 	var body bytes.Buffer
 	wr := multipart.NewWriter(&body)
 	part, e := wr.CreateFormFile("manifest", "release.json")
 	if e != nil {
-		c.t.Fatal(e)
+		t.Fatal(e)
 	}
 	if e = json.NewEncoder(part).Encode(manifest); e != nil {
-		c.t.Fatal(e)
+		t.Fatal(e)
 	}
 	if pkg != nil {
 		part, e = wr.CreateFormFile("package", "client"+update.Extension(manifest.Target))
 		if e != nil {
-			c.t.Fatal(e)
+			t.Fatal(e)
 		}
 		if _, e = part.Write(pkg); e != nil {
-			c.t.Fatal(e)
+			t.Fatal(e)
 		}
 	}
 	if e = wr.Close(); e != nil {
-		c.t.Fatal(e)
+		t.Fatal(e)
 	}
-	c.do("POST", "/v1/admin/releases", wr.FormDataContentType(), &body, want)
+	return wr.FormDataContentType(), &body
+}
+
+func (c *consoleTester) upload(manifest update.Manifest, pkg []byte, want int) {
+	c.t.Helper()
+	content, body := packageForm(c.t, manifest, pkg)
+	c.do("POST", "/v1/admin/releases", content, body, want)
+}
+
+func TestAbortedRelease(t *testing.T) {
+	dir := t.TempDir()
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	repo, err := newRepository(dir, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := &console{releases: repo}
+	data := []byte("test package")
+	sum := sha256.Sum256(data)
+	m := update.Manifest{Product: update.Product, Target: "android-arm64", Version: "1.3.0", Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
+	if err = m.Sign(priv); err != nil {
+		t.Fatal(err)
+	}
+	upload := func(ctx context.Context, want int) {
+		t.Helper()
+		content, body := packageForm(t, m, data)
+		req := httptest.NewRequestWithContext(ctx, "POST", "/v1/admin/releases", body)
+		req.Header.Set("Content-Type", content)
+		resp := httptest.NewRecorder()
+		admin.upload(resp, req)
+		if resp.Code != want {
+			t.Fatalf("status %d, want %d", resp.Code, want)
+		}
+	}
+	// Simulate a client that finished sending bytes, then closed before publication.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	upload(ctx, 408)
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 || len(repo.list()) != 0 {
+		t.Fatal("aborted upload leaked files or changed the index")
+	}
+	upload(t.Context(), 204)
+	if len(repo.list()) != 1 {
+		t.Fatal("aborted upload retained the publishing slot")
+	}
 }
 
 func TestAdminAssets(t *testing.T) {

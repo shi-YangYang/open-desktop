@@ -72,12 +72,23 @@ export type Removal =
   | { kind: 'end'; id: string }
   | { kind: 'withdraw'; target: Target; version: string }
 
+export type UploadProgress =
+  | { phase: 'transfer'; sent: number; total?: number }
+  | { phase: 'verify' }
+
+export interface PublishJob {
+  kind: 'publish'
+  files: FormData
+  signal: AbortSignal
+  progress: (state: UploadProgress) => void
+}
+
 export type Command =
   | LoginChange
   | Removal
   | { kind: 'login'; key: string }
   | { kind: 'logout' }
-  | { kind: 'publish'; files: FormData }
+  | PublishJob
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
