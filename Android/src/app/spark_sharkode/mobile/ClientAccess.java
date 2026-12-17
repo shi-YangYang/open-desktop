@@ -17,7 +17,7 @@ import org.json.JSONObject;
 import session.Account;
 import session.Session;
 
-/** The Go account owns the lease. Only the HTTPS origin is remembered on disk. */
+/** The Go account validates the login; the UI only receives its display state. */
 final class ClientAccess {
     final Account account=new Account();
     private final String bundled=Session.bundledRelay();
@@ -36,6 +36,7 @@ final class ClientAccess {
 
     ClientAccess(Main host,LinearLayout root){
         this.host=host;
+        account.setLoginStore(new LoginVault(host));
         settings=host.getSharedPreferences("login",Main.MODE_PRIVATE);
         page=new ScrollView(host);
         page.setFillViewport(true);
@@ -180,7 +181,7 @@ final class ClientAccess {
     void close(){
         closed=true;
         ui.removeCallbacksAndMessages(null);
-        work.execute(()->account.action("logout",""));
+        work.execute(account::close);
         work.shutdown();
     }
 }

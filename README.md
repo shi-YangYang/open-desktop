@@ -116,6 +116,8 @@ export SPARK_SHARKODE_DINGTALK_CLIENT_SECRET
 
 登录有效期为 **24 小时**。客户端运行时每 30 秒发送一次心跳，成功后有效期重置为当时起 24 小时，不累加。例如今天 09:00 登录、16:00 最后一次续期，则明天 16:00 到期。过期不能续期，须重新登录。退出登录、企业策略变更或服务重启都会使原登录失效。登录续期不会延长配对链接的 5 分钟或单次远控的 8 小时有效期。
 
+关闭客户端会停止心跳和远控，不等于退出登录。系统安全存储可用时，重开客户端会向原中转服务验证并续期；离线不能跳过验证。不会自动重新共享桌面。要清除登录，请在「设置」中退出登录。
+
 服务端只持久化开关和 CorpId，文件为 `$SPARK_SHARKODE_RELEASE_DIR/dingtalk-policy.json`。请持久化该目录，并避免把授权回调的查询参数写入访问日志。
 
 **开发联调**：`npm run dev:web` 不继承生产凭据。使用测试应用时，改用 `SPARK_SHARKODE_DEV_PUBLIC_URL`、`SPARK_SHARKODE_DEV_DINGTALK_CLIENT_ID` 和 `SPARK_SHARKODE_DEV_DINGTALK_CLIENT_SECRET`，将测试域名通过 HTTPS 代理到本地开发服务。
