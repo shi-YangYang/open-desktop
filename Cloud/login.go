@@ -14,7 +14,7 @@ import (
 
 const (
 	loginWindow   = 5 * time.Minute
-	leaseWindow   = 2 * time.Minute
+	leaseWindow   = 24 * time.Hour
 	browserCookie = "__Host-spark-ding"
 )
 
@@ -36,8 +36,8 @@ type signIn struct {
 }
 
 type lease struct {
-	expires, until time.Time
-	timer          *time.Timer
+	expires time.Time
+	timer   *time.Timer
 }
 
 func (g *gateway) loginRoutes(mux *http.ServeMux) {
@@ -209,8 +209,9 @@ func (g *gateway) finishLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	token := secret()
 	key := digest(token)
-	l := &lease{until: item.authorizedUntil}
-	l.expires = minExpiry(now, l.until)
+	// DingTalk confirms identity once. The application issues its own
+	// renewable login, independent of the provider token and pairing timeout.
+	l := &lease{expires: now.Add(leaseWindow)}
 	a.leases[key] = l
 	l.timer = time.AfterFunc(time.Until(l.expires), func() {
 		g.mu.Lock()
@@ -219,16 +220,8 @@ func (g *gateway) finishLogin(w http.ResponseWriter, r *http.Request) {
 			g.endLogin(key)
 		}
 	})
-	ttl := time.Until(l.expires).Milliseconds()
 	g.mu.Unlock()
-	respond(w, map[string]any{"token": token, "ttlMs": ttl})
-}
-
-func minExpiry(now, until time.Time) time.Time {
-	if next := now.Add(leaseWindow); next.Before(until) {
-		return next
-	}
-	return until
+	respond(w, map[string]any{"token": token, "ttlMs": leaseWindow.Milliseconds()})
 }
 
 // All functions manipulating leases and their paired devices hold gateway.mu.
@@ -267,11 +260,11 @@ func (g *gateway) heartbeat(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "登录已失效，请重新登录")
 		return
 	}
-	l.expires = minExpiry(now, l.until)
+	// A heartbeat restarts the idle window, it never adds days to the balance.
+	l.expires = now.Add(leaseWindow)
 	l.timer.Reset(time.Until(l.expires))
-	ttl := time.Until(l.expires).Milliseconds()
 	g.mu.Unlock()
-	respond(w, map[string]int64{"ttlMs": ttl})
+	respond(w, map[string]int64{"ttlMs": leaseWindow.Milliseconds()})
 }
 
 func (g *gateway) logoutClient(w http.ResponseWriter, r *http.Request) {

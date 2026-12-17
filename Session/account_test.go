@@ -22,7 +22,7 @@ func TestAccountRenewal(t *testing.T) {
 		case 1:
 			w.WriteHeader(503)
 		case 2:
-			fmt.Fprint(w, `{"ttlMs":120000}`)
+			fmt.Fprint(w, `{"ttlMs":86400000}`)
 		default:
 			w.WriteHeader(401)
 		}
@@ -88,5 +88,20 @@ func TestBundledRelay(t *testing.T) {
 	check("logout", "", "server", false)
 	if calls.Load() != 1 || updateOrigin("https://old.invalid") != server.URL {
 		t.Fatal("expected only the bundled origin for login and updates")
+	}
+}
+
+func TestLoginTTL(t *testing.T) {
+	sent := time.Now()
+	for _, millis := range []int64{-1, 0, 86400001, 1 << 62} {
+		if _, err := (loginReply{TTL: millis}).deadline(sent); err == nil {
+			t.Errorf("invalid lifetime accepted: %d", millis)
+		}
+	}
+	for _, millis := range []int64{120000, 86400000} {
+		deadline, err := (loginReply{TTL: millis}).deadline(sent)
+		if err != nil || deadline.Sub(sent) != time.Duration(millis)*time.Millisecond {
+			t.Errorf("valid lifetime rejected: %d", millis)
+		}
 	}
 }

@@ -13,7 +13,11 @@ import (
 	"time"
 )
 
-const renewEvery = 30 * time.Second
+const (
+	renewEvery  = 30 * time.Second
+	maxLoginTTL = 24 * time.Hour
+	policyTTL   = 2 * time.Minute // guests must still recheck if enterprise login becomes required
+)
 
 // Account belongs to one running app. Only a safe display snapshot crosses
 // the C/Java/UI boundary: no provider, challenge or relay credentials.
@@ -39,6 +43,17 @@ type loginReply struct {
 	Proof   string `json:"proof"`
 	Token   string `json:"token"`
 	TTL     int64  `json:"ttlMs"`
+}
+
+func (reply loginReply) deadline(sent time.Time) (time.Time, error) {
+	if reply.TTL <= 0 || reply.TTL > maxLoginTTL.Milliseconds() {
+		return time.Time{}, invalidResponse
+	}
+	expiry := sent.Add(time.Duration(reply.TTL) * time.Millisecond)
+	if !time.Now().Before(expiry) {
+		return time.Time{}, loginExpired
+	}
+	return expiry, nil
 }
 
 var loginRequired = errors.New("请先完成钉钉登录")
@@ -173,7 +188,7 @@ func (a *Account) connect(ctx context.Context, input string) error {
 	if *response.Enabled {
 		a.phase = "login"
 	} else {
-		a.enter("", time.Now().Add(2*time.Minute))
+		a.enter("", time.Now().Add(policyTTL))
 	}
 	return nil
 }
@@ -236,10 +251,11 @@ func (a *Account) perform(op, input string) (string, error) {
 			}
 			return "", err
 		}
-		if len(result.Token) != 43 || result.TTL <= 0 || result.TTL > 120000 {
+		deadline, err := result.deadline(sent)
+		if err != nil || len(result.Token) != 43 {
 			return "", invalidResponse
 		}
-		a.enter(result.Token, sent.Add(time.Duration(result.TTL)*time.Millisecond))
+		a.enter(result.Token, deadline)
 		return "", nil
 	default:
 		return "", errors.New("登录状态已变化，请重新操作")
@@ -286,12 +302,12 @@ func (a *Account) watch(ctx context.Context, server, token string, deadline time
 			if result.Enabled == nil || *result.Enabled {
 				break
 			}
-			deadline = sent.Add(2 * time.Minute)
+			deadline = sent.Add(policyTTL)
 		} else {
-			if result.TTL <= 0 || result.TTL > 120000 {
+			deadline, err = result.deadline(sent)
+			if err != nil {
 				break
 			}
-			deadline = sent.Add(time.Duration(result.TTL) * time.Millisecond)
 		}
 		a.mu.Lock()
 		if ctx != a.ctx {

@@ -74,7 +74,8 @@ func (d dingProvider) verify(ctx context.Context, code, corpID string) (time.Tim
 		reply.CorpID != corpID || reply.AccessToken == "" || reply.ExpireIn <= 0 {
 		return time.Time{}, denied
 	}
-	return time.Now().Add(time.Duration(min(reply.ExpireIn, 8*60*60)) * time.Second), nil
+	// Only the pending browser confirmation is bound to provider expiry.
+	return time.Now().Add(time.Duration(min(reply.ExpireIn, int64(loginWindow/time.Second))) * time.Second), nil
 }
 
 var validCorpID = regexp.MustCompile(`^[a-zA-Z0-9_-]{4,128}$`)

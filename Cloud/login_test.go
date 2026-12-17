@@ -140,7 +140,7 @@ func (c *loginTest) authorize(code string) string {
 		Token string
 		TTL   int64 `json:"ttlMs"`
 	}
-	if json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Token) != 43 || result.TTL < 110000 || result.TTL > 120000 {
+	if json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Token) != 43 || result.TTL != (24*time.Hour).Milliseconds() {
 		c.t.Fatal("invalid lease")
 	}
 	return result.Token
@@ -203,12 +203,26 @@ func TestLoginFlow(t *testing.T) {
 	c.g.mu.Lock()
 	l := c.g.login.leases[digest(host)]
 	l.expires = time.Now().Add(5 * time.Second)
-	l.until = time.Now().Add(time.Minute)
 	p := c.g.devices[grant.Device]
+	pairExpiry := p.expiry
 	c.g.mu.Unlock()
-	c.call("POST", "/v1/auth/heartbeat", "", host, "", nil, 200)
-	if !l.expires.Equal(l.until) {
-		t.Fatal("renewal did not honor DingTalk expiry")
+	// Simulate an almost expired login and then two immediate successes.
+	// Each replaces the deadline, with no cap from the 2h provider token.
+	for i := 0; i < 2; i++ {
+		before := time.Now()
+		reply := c.call("POST", "/v1/auth/heartbeat", "", host, "", nil, 200)
+		var life struct {
+			TTL int64 `json:"ttlMs"`
+		}
+		if json.Unmarshal(reply.Body.Bytes(), &life) != nil || life.TTL != 86400000 {
+			t.Fatal("heartbeat did not grant one day")
+		}
+		c.g.mu.Lock()
+		deadline, room := l.expires, p.expiry
+		c.g.mu.Unlock()
+		if deadline.Before(before.Add(24*time.Hour)) || deadline.After(time.Now().Add(24*time.Hour)) || !pairExpiry.Equal(room) {
+			t.Fatal("login must slide from now without extending the pairing")
+		}
 	}
 	c.call("POST", "/v1/auth/logout", "", viewer, "", nil, 204)
 	c.call("POST", "/v1/auth/heartbeat", "", viewer, "", nil, 401)
@@ -227,6 +241,12 @@ func TestLoginFlow(t *testing.T) {
 func TestLoginExpiry(t *testing.T) {
 	c := newLoginTest(t)
 	c.enable()
+	stale := c.authorize("granted")
+	c.g.mu.Lock()
+	c.g.login.leases[digest(stale)].expires = time.Now().Add(-time.Second)
+	c.g.mu.Unlock()
+	c.call("POST", "/v1/auth/heartbeat", "", stale, "", nil, 401)
+	c.call("POST", "/v1/enroll/start", "", c.owner, stale, nil, 403)
 	login := c.authorize("granted")
 	c.call("POST", "/v1/enroll/start", "", c.owner, login, nil, 200)
 	c.g.mu.Lock()

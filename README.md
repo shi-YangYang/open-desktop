@@ -114,7 +114,9 @@ export SPARK_SHARKODE_DINGTALK_CLIENT_SECRET
 3. 打开「设置 → 登录管理」，确认回调地址，开启钉钉登录，填写**企业 ID（CorpId）**，保存并确认。CorpId 不是应用的 Client ID。切换登录要求或更换企业会断开现有会话、作废配对链接。
 4. 打开客户端后会自动连接打包时指定的中转服务。按提示在系统浏览器完成钉钉授权，再把浏览器显示的 8 位确认码输入**同一客户端**。确认码仅限本次登录，须在发起登录后 5 分钟内使用。共享端和控制端分别验证，不能用登录代替配对。
 
-客户端每 30 秒续期一次，超过 2 分钟未续期、主动退出或登录到期都会结束关联连接。登录最长不超过钉钉授权有效期或 8 小时，取较短者；重开客户端需重新验证。服务端只持久化开关和 CorpId，文件为 `$SPARK_SHARKODE_RELEASE_DIR/dingtalk-policy.json`。请持久化该目录，并避免把授权回调的查询参数写入访问日志。
+登录有效期为 **24 小时**。客户端运行时每 30 秒发送一次心跳，成功后有效期重置为当时起 24 小时，不累加。例如今天 09:00 登录、16:00 最后一次续期，则明天 16:00 到期。过期不能续期，须重新登录。退出登录、企业策略变更或服务重启都会使原登录失效。登录续期不会延长配对链接的 5 分钟或单次远控的 8 小时有效期。
+
+服务端只持久化开关和 CorpId，文件为 `$SPARK_SHARKODE_RELEASE_DIR/dingtalk-policy.json`。请持久化该目录，并避免把授权回调的查询参数写入访问日志。
 
 **开发联调**：`npm run dev:web` 不继承生产凭据。使用测试应用时，改用 `SPARK_SHARKODE_DEV_PUBLIC_URL`、`SPARK_SHARKODE_DEV_DINGTALK_CLIENT_ID` 和 `SPARK_SHARKODE_DEV_DINGTALK_CLIENT_SECRET`，将测试域名通过 HTTPS 代理到本地开发服务。
 
