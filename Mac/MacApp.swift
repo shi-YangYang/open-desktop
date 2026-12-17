@@ -16,8 +16,12 @@ struct DesktopApp: App {
         Window("spark-sharkode",id:"desktop") {
             AccessGate { account in
                 ClientWorkspace(hasInvitation:!account.invitation.isEmpty)
-            }.frame(minWidth:830,minHeight:580)
+            }
+            .overlay(alignment:.top) { WindowChrome() }
+            .ignoresSafeArea(.container,edges:.top)
+            .frame(minWidth:830,minHeight:580)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width:1020,height:680)
     }
 }

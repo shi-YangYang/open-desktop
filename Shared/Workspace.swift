@@ -72,7 +72,11 @@ struct ClientWorkspace: View {
                     #if os(macOS)
                     case .share: SharePanel(host:host)
                     #endif
-                    case .control: Controller(model:viewer,compact:compact)
+                    case .control:
+                        Controller(model:viewer,compact:compact)
+                            #if os(macOS)
+                            .padding(.top,viewer.active ? 40 : 0)
+                            #endif
                     case .settings: EmptyView()
                     }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
