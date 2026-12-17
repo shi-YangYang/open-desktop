@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -125,6 +124,10 @@ func (c client) check(ctx context.Context, server string) (Report, error) {
 // Stage in the destination directory. No executable content is launched, and
 // a truncated, unsigned or old package never reaches its final filename.
 func (c client) download(ctx context.Context, server string, m Manifest, directory string) (string, error) {
+	return c.save(ctx, server, m, directory, nil)
+}
+
+func (c client) save(ctx context.Context, server string, m Manifest, directory string, progress func(int64)) (string, error) {
 	if err := m.Verify(c.key); err != nil {
 		return "", err
 	}
@@ -136,7 +139,7 @@ func (c client) download(ctx context.Context, server string, m Manifest, directo
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
-	stream := packageStream{ctx: ctx, client: c, server: server, manifest: m}
+	stream := packageStream{ctx: ctx, client: c, server: server, manifest: m, progress: progress}
 	if err := stream.open(); err != nil {
 		return "", err
 	}
@@ -170,7 +173,10 @@ func (c client) download(ctx context.Context, server string, m Manifest, directo
 
 // These two small adapters are shared by the Apple C ABI and Android JNI.
 func CheckJSON(server string) (string, error) {
-	info, e := Check(context.Background(), server)
+	return CheckJSONContext(context.Background(), server)
+}
+func CheckJSONContext(ctx context.Context, server string) (string, error) {
+	info, e := Check(ctx, server)
 	if e != nil {
 		return "", e
 	}
@@ -178,12 +184,5 @@ func CheckJSON(server string) (string, error) {
 	return string(b), e
 }
 func DownloadJSON(server, raw, directory string) (string, error) {
-	if len(raw) > MaxManifest {
-		return "", errors.New("版本清单过长")
-	}
-	m, err := Decode(io.LimitReader(strings.NewReader(raw), MaxManifest+1), PublicKey())
-	if err != nil {
-		return "", err
-	}
-	return Download(context.Background(), server, m, directory)
+	return NewTransfer(context.Background(), server).Run(raw, directory)
 }

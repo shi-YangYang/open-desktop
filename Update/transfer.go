@@ -25,6 +25,7 @@ type packageStream struct {
 	offset    int64
 	attempts  int
 	resumable bool
+	progress  func(int64)
 }
 
 const (
@@ -100,6 +101,9 @@ func (s *packageStream) Read(dst []byte) (int, error) {
 		n, err := s.body.Read(dst)
 		if n > 0 {
 			s.offset += int64(n)
+			if s.progress != nil {
+				s.progress(min(s.offset, s.manifest.Size))
+			}
 			s.idle.Reset(packageIdle)
 		}
 		if err == nil || !s.resumable || s.offset == 0 || s.offset >= s.manifest.Size || s.attempts >= maxResumes || s.ctx.Err() != nil {

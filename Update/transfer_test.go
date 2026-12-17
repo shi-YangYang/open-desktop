@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -54,12 +56,14 @@ func TestInterruptedPackage(t *testing.T) {
 	}))
 	defer srv.Close()
 	c.transport = srv.Client().Transport
-	file, err := c.download(t.Context(), srv.URL, m, t.TempDir())
+	task := c.transfer(t.Context(), srv.URL)
+	manifest, _ := json.Marshal(m)
+	file, err := task.Run(string(manifest), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(file)
-	if err != nil || !bytes.Equal(data, raw) || requests.Load() != 2 {
+	if err != nil || !bytes.Equal(data, raw) || requests.Load() != 2 || task.Received() != int64(len(raw)) || task.Cancel() {
 		t.Fatal("package did not resume intact")
 	}
 	t.Logf("exact HTTPS continuation from offset %d, full %d bytes verified", split, len(data))
@@ -155,6 +159,87 @@ func TestResumeBoundaries(t *testing.T) {
 					t.Fatalf("requests=%d files=%d err=%v", n, len(entries), err)
 				}
 			})
+		})
+	}
+}
+
+func TestCancelTransfer(t *testing.T) {
+	raw := bytes.Repeat([]byte("unsigned synthetic data"), 4096)
+	c, m := transferFixture(t, raw)
+	manifest, _ := json.Marshal(m)
+	const prefix = 12345
+	for _, mode := range []string{"before", "button", "owner"} {
+		t.Run(mode, func(t *testing.T) {
+			released := make(chan struct{})
+			received := make(chan struct{})
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(released)
+				w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+				w.Write(raw[:prefix])
+				w.(http.Flusher).Flush()
+				close(received)
+				<-r.Context().Done()
+			}))
+			defer srv.Close()
+			cfg := c
+			cfg.transport = srv.Client().Transport
+			ctx, logout := context.WithCancel(t.Context())
+			defer logout()
+			job := cfg.transfer(ctx, srv.URL)
+			defer job.Cancel()
+			dir := t.TempDir()
+			if mode == "before" && !job.Cancel() {
+				t.Fatal("cancel before start rejected")
+			}
+			result := make(chan error, 1)
+			go func() {
+				filename, err := job.Run(string(manifest), dir)
+				if filename != "" {
+					t.Error("cancel returned a usable package")
+				}
+				result <- err
+			}()
+			if mode != "before" {
+				select {
+				case <-received:
+				case <-time.After(3 * time.Second):
+					t.Fatal("no request")
+				}
+				deadline := time.Now().Add(time.Second)
+				for job.Received() < prefix && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond)
+				}
+				if job.Received() != prefix {
+					t.Fatal("wrong partial progress", job.Received())
+				}
+				if mode == "button" {
+					if !job.Cancel() || job.Cancel() {
+						t.Fatal("cancellation must have one winner")
+					}
+				} else {
+					logout()
+				}
+				select {
+				case <-released:
+				case <-time.After(2 * time.Second):
+					t.Fatal("server still streaming after cancellation")
+				}
+			}
+			select {
+			case err := <-result:
+				if !errors.Is(err, stopped) {
+					t.Fatal("wrong error", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("cancellation did not finish")
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatal("cancel left a partial package")
+			}
+			if _, err := job.Run(string(manifest), dir); err == nil || job.Cancel() {
+				t.Fatal("single use job restarted")
+			}
+			t.Logf("%s: received=%d, no file retained", mode, job.Received())
 		})
 	}
 }
