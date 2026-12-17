@@ -47,6 +47,7 @@ aside button{background:transparent;color:var(--muted);justify-content:flex-star
 aside button[aria-current]{background:var(--tint);color:var(--blue)}
 aside button:enabled:hover:not([aria-current]){background:#f6f8fd}
 #settings-tab{margin-top:auto}
+#settings-tab[data-update]::after{content:"";margin-left:auto;width:8px;height:8px;border-radius:50%;background:var(--blue)}
 .account{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);margin-top:18px;padding:20px 9px 0;font-size:13px}
 .account .icon{color:var(--green)}
 [data-retrying] .account .icon,[data-retrying] #identity,[data-retrying] #sign-in-status{color:#9c5900}
@@ -173,6 +174,7 @@ section{width:min(100%,670px);margin:auto}
       <div class="card" id="updates">
         <div class="head"><svg class="icon"><use href="#down"/></svg><div><h2>客户端更新</h2><small id="client-version"></small></div></div>
         <label><input type="checkbox" id="auto">启动时检查新版本</label>
+        <small id="preference-error" role="alert" hidden></small>
         <button id="check" class="light">检查更新</button>
         <p id="update-message" role="status"></p>
         <div id="offer" hidden><p id="newnotes"></p>
@@ -282,11 +284,15 @@ function renderAccess(a) {
     $('update-message').textContent='';
     $('auto').checked=false;
     selectPage(false);
-    loadUpdates(a.fixed);
+    loadUpdates();
   }
   if(!ready){
     $('secret').value=''; clearInvite();
-    offered=null; $('offer').hidden=true;
+    updateEpoch++;
+    checkRequest?.abort();
+    checkRequest=null;
+    $('check').disabled=false;
+    resetOffer();
   }
   phase=next;
 }
@@ -359,27 +365,44 @@ fetch('account').then(r=>r.json()).then(a=>{
   else statusNow();
 }).catch(()=>{$('login-error').textContent='本机服务已断开，请重新打开程序。';});
 setInterval(statusNow,1500);
-let offered=null;
+let offered=null,checkRequest=null,updateEpoch=0;
+function resetOffer(){
+  offered=null;
+  $('offer').hidden=true;
+  $('settings-tab').removeAttribute('data-update');
+  $('settings-tab').removeAttribute('aria-label');
+}
 function updating(flag){
   for(const id of ['check','save','install','address','start','auto','logout','share-tab'])$(id).disabled=flag;
 }
-async function updateRequest(op,values){
-  const res=await fetch('updates/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
+async function updateRequest(op,values,signal){
+  const res=await fetch('updates/'+op,{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
   if(!res.ok)throw Error((await res.json().catch(()=>null))?.error||'操作失败，请重试。');
   return res;
 }
 async function check(){
-  offered=null;$('offer').hidden=true;
-  if(!$('address').value.trim()){$('update-message').textContent='请先填写中转服务器地址，无需密钥。';$('address').focus();return;}
-  updating(true);$('update-message').textContent='正在检查…';
+  if(phase!=='ready'||checkRequest)return;
+  const request=new AbortController();
+  checkRequest=request;
+  resetOffer();
+  $('check').disabled=true;
+  $('update-message').textContent='正在检查…';
   try{
-    const res=await updateRequest('check',{server:$('address').value.trim(),remember:$('auto').checked});
+    const res=await updateRequest('check',{},request.signal);
     const {release}=await res.json();
+    if(request!==checkRequest)return;
     offered=release;
     $('update-message').textContent=release?'可更新至 v'+release.version+' · '+(release.size/1048576).toFixed(1)+' MiB':'当前已是最新版本。';
-    if(release){$('newnotes').textContent=release.notes;$('offer').hidden=false;}
-  }catch(e){$('update-message').textContent=e.message;}
-  finally{updating(false);}
+    if(release){
+      $('newnotes').textContent=release.notes;
+      $('offer').hidden=false;
+      $('settings-tab').setAttribute('data-update','');
+      $('settings-tab').setAttribute('aria-label','设置，有新版本');
+    }
+  }catch(e){if(request===checkRequest)$('update-message').textContent=e.message;}
+  finally{
+    if(request===checkRequest){checkRequest=null;$('check').disabled=false;}
+  }
 }
 async function download(action){
   if(!offered)return;
@@ -396,13 +419,36 @@ async function download(action){
   }catch(e){$('update-message').textContent=e.message;}
   finally{updating(false);}
 }
-$('address').oninput=()=>{offered=null;$('offer').hidden=true;$('update-message').textContent='';};
-$('check').onclick=check;$('install').onclick=()=>download('install');$('save').onclick=()=>download('save');
-function loadUpdates(fixed){fetch('updates').then(r=>r.json()).then(config=>{
-  $('client-version').textContent='当前版本 v'+config.current;
-  if(config.server && (config.server===$('address').value || fixed) && phase==='ready' && !$('pair').hidden){
-    $('auto').checked=true;check();
-  }
-}).catch(()=>{$('client-version').textContent='客户端更新';});}
+$('check').onclick=check;
+$('install').onclick=()=>download('install');
+$('save').onclick=()=>download('save');
+$('auto').onchange=async()=>{
+  const box=$('auto'),enabled=box.checked,stamp=updateEpoch;
+  box.disabled=true;
+  $('preference-error').hidden=true;
+  try{
+    await updateRequest('auto',{enabled});
+  }catch(e){
+    if(stamp!==updateEpoch)return;
+    box.checked=!enabled;
+    $('preference-error').textContent=e.message;
+    $('preference-error').hidden=false;
+  }finally{if(stamp===updateEpoch)box.disabled=false;}
+};
+async function loadUpdates(){
+  const stamp=++updateEpoch;
+  $('auto').disabled=true;
+  $('preference-error').hidden=true;
+  try{
+    const response=await fetch('updates');
+    if(!response.ok)throw Error();
+    const config=await response.json();
+    if(stamp!==updateEpoch)return;
+    $('client-version').textContent='当前版本 v'+config.current;
+    $('auto').checked=!!config.automatic;
+    if(config.automatic&&phase==='ready')check();
+  }catch{if(stamp===updateEpoch)$('client-version').textContent='客户端更新';}
+  finally{if(stamp===updateEpoch)$('auto').disabled=false;}
+}
 </script>
 </html>

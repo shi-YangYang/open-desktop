@@ -7,17 +7,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"spark-sharkode/Session"
 	"spark-sharkode/Update"
 )
 
 type updater struct {
 	server    string
 	offer     *update.Manifest
-	busy      bool
+	checking  bool // background metadata lookup must never block sharing
+	busy      bool // exclusive package transfer / installation
 	installed string
 }
 
@@ -57,44 +56,60 @@ func writeUpdate(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
-func (p *panel) checkUpdate(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Server   string
-		Remember bool
-	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&input) != nil {
-		w.WriteHeader(400)
+func (p *panel) saveAutoCheck(w http.ResponseWriter, r *http.Request) {
+	var input struct{ Enabled *bool }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&input) != nil || input.Enabled == nil {
+		writeUpdate(w, 400, object{"error": "请选择是否自动检查更新"})
 		return
 	}
-	if fixed := session.BundledRelay(); fixed != "" {
-		input.Server = fixed
+	pref := ""
+	if *input.Enabled {
+		state := p.accountState("status", "")
+		server, err := update.Server(state.Server)
+		if state.Phase != "ready" || err != nil {
+			writeUpdate(w, 401, object{"error": "请重新登录后再设置"})
+			return
+		}
+		pref = server
 	}
-	server, err := update.Server(input.Server)
-	if err != nil {
-		writeUpdate(w, 400, object{"error": err.Error()})
+	if saveUpdateServer(pref) != nil {
+		writeUpdate(w, 500, object{"error": "无法保存自动提醒设置"})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *panel) checkUpdate(w http.ResponseWriter, r *http.Request) {
+	// The panel has no independent update server. Always use the active
+	// account's relay, even while the startup check is in the background.
+	state := p.accountState("status", "")
+	server, err := update.Server(state.Server)
+	if state.Phase != "ready" || err != nil {
+		writeUpdate(w, 401, object{"error": "请先登录"})
 		return
 	}
 	p.mu.Lock()
-	if p.update.busy || p.update.installed != "" {
+	if p.update.busy || p.update.checking || p.update.installed != "" {
 		p.mu.Unlock()
-		w.WriteHeader(409)
+		writeUpdate(w, 409, object{"error": "已有更新任务进行中"})
 		return
 	}
 	p.update.offer = nil
-	p.update.busy = true
+	p.update.checking = true
 	p.mu.Unlock()
-	defer p.finishUpdate()
+	defer func() {
+		p.mu.Lock()
+		p.update.checking = false
+		p.mu.Unlock()
+	}()
 	result, err := update.Check(r.Context(), server)
 	if err != nil {
 		writeUpdate(w, 400, object{"error": err.Error()})
 		return
 	}
-	pref := ""
-	if input.Remember {
-		pref = server
-	}
-	if saveUpdateServer(pref) != nil {
-		writeUpdate(w, 500, object{"error": "无法保存自动提醒设置"})
+	current := p.accountState("status", "")
+	if r.Context().Err() != nil || current.Phase != "ready" || current.Server != server {
+		writeUpdate(w, 409, object{"error": "登录状态已变更，请重新检查更新"})
 		return
 	}
 	p.mu.Lock()
@@ -156,7 +171,7 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	m, server := p.update.offer, p.update.server
-	if m == nil || p.update.busy || p.link != nil || p.opening || p.update.installed != "" || input.Version != m.Version || input.Signature != m.Signature {
+	if m == nil || p.update.busy || p.update.checking || p.link != nil || p.opening || p.update.installed != "" || input.Version != m.Version || input.Signature != m.Signature {
 		p.mu.Unlock()
 		writeUpdate(w, 409, object{"error": "请先停止共享，并重新检查更新。"})
 		return
@@ -164,6 +179,17 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 	p.update.busy = true
 	p.mu.Unlock()
 	defer p.finishUpdate()
+	stillCurrent := func() bool {
+		account := p.accountState("status", "")
+		if account.Phase != "ready" || server != account.Server {
+			writeUpdate(w, 409, object{"error": "登录状态已变更，请重新检查更新"})
+			return false
+		}
+		return r.Context().Err() == nil
+	}
+	if !stillCurrent() {
+		return
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Minute))
 	exe, e := os.Executable()
 	if e != nil {
@@ -184,13 +210,13 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 		writeUpdate(w, 400, object{"error": "不是对应的 Windows 客户端"})
 		return
 	}
+	if !stillCurrent() {
+		return
+	}
 	if input.Action == "save" {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="`+m.Filename()+`"`)
 		http.ServeFile(w, r, path)
-		return
-	}
-	if r.Context().Err() != nil {
 		return
 	}
 	if e = replacePortable(exe, path); e != nil {
@@ -202,6 +228,8 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 	p.mu.Unlock()
 	writeUpdate(w, 200, object{"installed": m.Version})
 }
-func updateConfig(w http.ResponseWriter, _ *http.Request) {
-	writeUpdate(w, 200, object{"current": update.Version, "server": strings.TrimSpace(readUpdateServer())})
+func (p *panel) updateConfig(w http.ResponseWriter, _ *http.Request) {
+	state := p.accountState("status", "")
+	pref := readUpdateServer()
+	writeUpdate(w, 200, object{"current": update.Version, "automatic": pref != "" && (state.Fixed || state.Server == pref)})
 }
