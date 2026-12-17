@@ -39,7 +39,9 @@ button.wide{width:100%;min-height:46px}
 .orbit::after{content:"⇄";display:grid;place-items:center;border-radius:15px;background:white;color:var(--blue);font:bold 28px/1 sans-serif;width:51px;height:51px;position:absolute;right:0;bottom:15px;box-shadow:0 7px 14px #335ef526}
 #access{align-self:center;justify-self:center;width:min(82%,360px);display:grid;gap:16px;padding:46px 0}
 #access input{margin-top:0}
-#login-error,#error{color:var(--red);user-select:text}
+#login-error,#error,#preference-error{color:var(--red);user-select:text}
+#local-service{display:none;padding:10px 18px;color:#804900;background:#fff4dd;border-radius:10px}
+[data-offline] #local-service{display:block}
 #login-error:empty,#error:empty,#update-message:empty{display:none}
 aside{display:flex;flex-direction:column;padding:24px 15px;background:white;border-right:1px solid var(--line)}
 aside .brand{margin:0 7px 32px}
@@ -142,6 +144,7 @@ section{width:min(100%,670px);margin:auto}
   </aside>
   <main>
     <h1 id="page-title">共享本机</h1>
+    <p id="local-service" role="status">本机服务暂时无响应，正在重试。若持续断开，请重新打开程序。</p>
     <section id="sharing">
       <div class="card">
         <div class="head">
@@ -304,7 +307,7 @@ async function accountAction(op,value='') {
     const response=await fetch('account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,value})});
     if(!response.ok)throw Error();
     renderAccess(await response.json());
-  }catch{$('login-error').textContent='本机服务已断开，请重新打开程序。';}
+  }catch{serviceUnavailable();}
   finally{
     authBusy=false;
     for(const id of ['continue','restart','change','logout']) $(id).disabled=false;
@@ -319,13 +322,31 @@ $('access').onsubmit=event=>{
 };
 $('restart').onclick=()=>accountAction('cancel');
 $('change').onclick=$('logout').onclick=()=>accountAction('logout');
+// Routine ticks never supersede a slow response. User actions can request
+// an immediate refresh, discarding any snapshot taken before the action.
+let pendingStatus=null;
+function serviceUnavailable(){
+  document.body.setAttribute('data-offline','');
+  clearInvite();
+  $('state').removeAttribute('data-live');
+  $('state').textContent='无法确认共享状态';
+  if(phase!=='ready')$('login-error').textContent='本机服务暂时无响应，正在重试。';
+}
 async function statusNow() {
-  const version = ++revision, started=Date.now();
+  if(authBusy)return;
+  const version=++revision, started=Date.now();
+  pendingStatus?.abort();
+  const request=pendingStatus=new AbortController();
+  const timer=setTimeout(()=>request.abort(),5000);
   try {
-    const response = await fetch('status', {cache:'no-store'});
+    const response=await fetch('status',{cache:'no-store',signal:request.signal});
     if (!response.ok) throw Error();
     const data = await response.json();
     if (version !== revision || authBusy) return;
+    if(document.body.hasAttribute('data-offline')){
+      document.body.removeAttribute('data-offline');
+      if(data.account.phase!=='ready')$('login-error').textContent=data.account.error||'';
+    }
     renderAccess(data.account);
     if(phase!=='ready')return;
     $('logout').hidden=data.active || (data.account.fixed&&!data.account.authenticated);
@@ -342,19 +363,35 @@ async function statusNow() {
     $('active').hidden = !data.active;
     showInvite(data,started);
   } catch {
-    if(version!==revision)return;
-    clearInvite();
-    $('error').textContent='本机服务已断开，请重新打开程序。';
+    if(version===revision&&!authBusy)serviceUnavailable();
+  } finally {
+    clearTimeout(timer);
+    if(request===pendingStatus)pendingStatus=null;
   }
 }
-$('pair').onsubmit = async event => {
+async function changeShare(op,body){
+  const button=$(op);
+  if(button.disabled)return;
+  button.disabled=true;
+  $('error').textContent='';
+  try{
+    const response=await fetch(op,{method:'POST',headers:{'Content-Type':'application/json'},body});
+    // A rejected key or invalid server is explained in the next status.
+    if(!response.ok&&!(op==='start'&&response.status===400))throw Error();
+  }catch{
+    $('error').textContent=op==='stop'?'未能确认停止共享，请重试或关闭程序。':'未能确认开启共享，请查看当前状态。';
+  }finally{
+    await statusNow();
+    button.disabled=false;
+  }
+}
+$('pair').onsubmit=event=>{
   event.preventDefault();
   const body=JSON.stringify({server:$('address').value,key:$('secret').value});
-  $('secret').value=''; $('start').disabled=true; $('error').textContent='';
-  try {await fetch('start',{method:'POST',headers:{'Content-Type':'application/json'},body});}
-  finally {$('start').disabled=false; await statusNow();}
+  $('secret').value='';
+  changeShare('start',body);
 };
-$('stop').onclick=async()=>{await fetch('stop',{method:'POST'});await statusNow();};
+$('stop').onclick=()=>changeShare('stop');
 $('copy').onclick=async()=>{if(!invitation||Date.now()>=invitationUntil){clearInvite();return;}
   try{await navigator.clipboard.writeText(invitation);$('copy').textContent='已复制';}
   catch{$('error').textContent='无法复制，请在控制端扫码配对。';}};
@@ -363,8 +400,8 @@ fetch('account').then(r=>r.json()).then(a=>{
   renderAccess(a);
   if(a.phase==='server'&&a.server&&!a.error)accountAction('connect',a.server);
   else statusNow();
-}).catch(()=>{$('login-error').textContent='本机服务已断开，请重新打开程序。';});
-setInterval(statusNow,1500);
+}).catch(serviceUnavailable);
+setInterval(()=>{if(!pendingStatus)statusNow();},1500);
 let offered=null,checkRequest=null,updateEpoch=0;
 function resetOffer(){
   offered=null;
