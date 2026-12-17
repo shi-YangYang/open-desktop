@@ -27,14 +27,21 @@ func result(l *session.Link, err error) C.SparkResult {
 	return C.SparkResult{handle: C.uintptr_t(cgo.NewHandle(l))}
 }
 
+var account = session.NewAccount()
+
+//export SparkAccount
+func SparkAccount(action, input *C.char) *C.char {
+	return C.CString(account.Action(C.GoString(action), C.GoString(input)))
+}
+
 //export SparkHost
 func SparkHost(address, key *C.char) C.SparkResult {
-	return result(session.OpenHost(C.GoString(address), C.GoString(key)))
+	return result(account.OpenHost(C.GoString(address), C.GoString(key)))
 }
 
 //export SparkViewer
 func SparkViewer(link *C.char, only C.int) C.SparkResult {
-	return result(session.OpenViewer(C.GoString(link), only != 0))
+	return result(account.OpenViewer(C.GoString(link), only != 0))
 }
 
 //export SparkInvite

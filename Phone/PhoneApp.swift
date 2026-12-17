@@ -5,7 +5,14 @@ import AVFoundation
 @main
 struct PhoneApp: App {
     var body: some Scene {
-        WindowGroup { Controller() }
+        WindowGroup {
+            AccessGate { account in
+                VStack {
+                    HStack {Spacer(); Button("切换服务器") {account.signOut()} }.padding(.horizontal)
+                    Controller()
+                }
+            }
+        }
     }
 }
 

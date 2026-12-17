@@ -14,7 +14,7 @@ struct DesktopApp: App {
     @NSApplicationDelegateAdaptor(Lifecycle.self) private var delegate
     var body: some Scene {
         Window("spark-sharkode",id:"desktop") {
-            Home().frame(minWidth:640,minHeight:520)
+            AccessGate { _ in Home() }.frame(minWidth:760,minHeight:540)
         }
         .defaultSize(width:820,height:620)
     }
@@ -23,6 +23,7 @@ struct DesktopApp: App {
 struct Home: View {
     @StateObject private var host = Host()
     @State private var controller = false
+    @EnvironmentObject private var account: AccessModel
 
     var body: some View {
         VStack(spacing:0) {
@@ -34,12 +35,14 @@ struct Home: View {
                     Text("共享这台 Mac").tag(false)
                     Text("控制电脑").tag(true)
                 }.pickerStyle(.segmented).labelsHidden().frame(width:230).disabled(host.active)
+                Button("切换服务器") { account.signOut() }.disabled(host.active)
             }
             .padding(16)
             Divider()
             if controller { Controller() }
             else { SharePanel(host:host) }
         }
+        .onAppear { controller = !account.invitation.isEmpty }
         .onDisappear {host.stop()}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in host.stop() }
     }
@@ -47,7 +50,8 @@ struct Home: View {
 
 struct SharePanel: View {
     @ObservedObject var host: Host
-    @AppStorage("spark-sharkode.server") private var address = ""
+    @EnvironmentObject private var account: AccessModel
+    private var address:String { account.server }
     @State private var key = ""
 
     var body: some View {
@@ -60,7 +64,7 @@ struct SharePanel: View {
                     .foregroundStyle(.secondary)
                 VStack(alignment:.leading,spacing:8) {
                     Text("中转地址")
-                    TextField("https://desk.example.org",text:$address)
+                    Text(address).textSelection(.enabled)
                     Text("中转密钥").padding(.top,8)
                     SecureField("仅本次使用",text:$key)
                 }.textFieldStyle(.roundedBorder).controlSize(.large)

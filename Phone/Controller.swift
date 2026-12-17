@@ -161,6 +161,7 @@ final class Viewer: ObservableObject {
 
 struct Controller: View {
     @StateObject private var model = Viewer()
+    @EnvironmentObject private var account: AccessModel
     @State private var link = ""
     @State private var relayOnly = false
     @State private var text = ""
@@ -231,6 +232,12 @@ struct Controller: View {
             }
         }
         .padding(14)
+        .onAppear {
+            if !account.invitation.isEmpty {
+                link = account.invitation
+                account.invitation = ""
+            }
+        }
         .onDisappear { if model.active {model.disconnect()} }
         #if os(iOS)
         .onChange(of:scene) { _,phase in
