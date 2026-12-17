@@ -7,10 +7,7 @@ struct PhoneApp: App {
     var body: some Scene {
         WindowGroup {
             AccessGate { account in
-                VStack {
-                    HStack {Spacer(); Button("切换服务器") {account.signOut()} }.padding(.horizontal)
-                    Controller()
-                }
+                ClientWorkspace(hasInvitation:!account.invitation.isEmpty)
             }
         }
     }

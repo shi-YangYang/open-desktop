@@ -1,0 +1,213 @@
+import SwiftUI
+
+private enum Destination: String, CaseIterable {
+    #if os(macOS)
+    case share = "共享本机"
+    #endif
+    case control = "远程控制"
+    case settings = "设置"
+
+    var symbol: String {
+        switch self {
+        #if os(macOS)
+        case .share: return "display"
+        #endif
+        case .control: return "cursorarrow.rays"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+struct ClientWorkspace: View {
+    @EnvironmentObject private var account: AccessModel
+    @StateObject private var viewer = Viewer()
+    @State private var page: Destination
+    #if os(macOS)
+    @StateObject private var host = Host()
+    #else
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    init(hasInvitation: Bool) {
+        #if os(macOS)
+        _page = State(initialValue:hasInvitation ? .control : .share)
+        #else
+        _page = State(initialValue:.control)
+        #endif
+    }
+
+    private var compact: Bool {
+        #if os(macOS)
+        false
+        #else
+        sizeClass == .compact
+        #endif
+    }
+    private var locked: Bool {
+        #if os(macOS)
+        host.active || viewer.active
+        #else
+        viewer.active
+        #endif
+    }
+
+    var body: some View {
+        HStack(spacing:0) {
+            if !viewer.active { sidebar }
+            VStack(alignment:.leading,spacing:0) {
+                if !viewer.active {
+                    Text(page.rawValue)
+                        .font(.system(size:compact ? 21 : 24,weight:.bold))
+                        .padding(.horizontal,compact ? 16 : 34).padding(.top,compact ? 20 : 28)
+                }
+                ZStack {
+                    // Keep auto-check mounted, without displaying an update button
+                    // outside Settings or interrupting a remote session.
+                    PreferencesPane(compact:compact)
+                        .opacity(page == .settings ? 1 : 0)
+                        .accessibilityHidden(page != .settings)
+                        .allowsHitTesting(page == .settings)
+                        .disabled(page != .settings)
+                    switch page {
+                    #if os(macOS)
+                    case .share: SharePanel(host:host)
+                    #endif
+                    case .control: Controller(model:viewer,compact:compact)
+                    case .settings: EmptyView()
+                    }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+        }
+        .foregroundStyle(SparkStyle.ink)
+        .background(SparkStyle.canvas)
+        .onDisappear {
+            viewer.disconnect()
+            #if os(macOS)
+            host.stop()
+            #endif
+        }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in
+            viewer.disconnect()
+            host.stop()
+        }
+        #endif
+    }
+
+    private var sidebar: some View {
+        VStack(spacing:8) {
+            HStack {
+                if compact { SparkMark() } else { SparkBrand() }
+                if !compact { Spacer() }
+            }
+            .padding(.leading,compact ? 0 : 7)
+            .padding(.bottom,compact ? 15 : 32)
+            ForEach(Destination.allCases,id:\.self) { target in
+                if target == .settings { Spacer(minLength:12) }
+                let selected = page == target
+                Button { page = target } label: {
+                    let layout = compact ? AnyLayout(VStackLayout(spacing:5)) : AnyLayout(HStackLayout(spacing:13))
+                    layout {
+                        Image(systemName:target.symbol).font(.system(size:18,weight:.medium)).frame(width:22)
+                        Text(compact && target == .control ? "控制" : target.rawValue)
+                            .font(.system(size:compact ? 12 : 15,weight:selected ? .semibold : .medium))
+                        if !compact { Spacer() }
+                    }
+                    .padding(.horizontal,compact ? 0 : 15)
+                    .frame(maxWidth:.infinity,minHeight:compact ? 60 : 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(NavigationStyle(selected:selected))
+                .disabled(locked && !selected)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            if !compact {
+                Divider().padding(.vertical,10)
+                HStack(spacing:10) {
+                    Image(systemName:account.state.authenticated ? "person.crop.circle.badge.checkmark" : "network")
+                        .font(.system(size:18)).foregroundStyle(SparkStyle.green)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(account.state.authenticated ? "钉钉已登录" : "已连接服务").font(.system(size:13,weight:.semibold))
+                        Text(account.server.dropFirst(8)).font(.system(size:12)).foregroundStyle(SparkStyle.muted)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength:0)
+                }.padding(.horizontal,9)
+            }
+        }
+        .padding(.horizontal,compact ? 6 : 15)
+        .padding(.top,compact ? 16 : 24).padding(.bottom,compact ? 14 : 26)
+        .frame(width:compact ? 64 : 218)
+        .background(.white)
+        .overlay(alignment:.trailing) { SparkStyle.line.frame(width:1) }
+    }
+}
+
+private struct NavigationStyle: ButtonStyle {
+    let selected: Bool
+    @Environment(\.isEnabled) var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(selected ? SparkStyle.blue : SparkStyle.muted)
+            .background(selected || configuration.isPressed ? SparkStyle.rail : .clear,in:RoundedRectangle(cornerRadius:12))
+            .opacity(enabled ? 1 : 0.52)
+    }
+}
+
+struct FeatureCard<Content: View>: View {
+    let compact: Bool
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        VStack(alignment:.leading,spacing:compact ? 15 : 20) {
+            content()
+        }
+        .padding(compact ? 16 : 30)
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .background(.white,in:RoundedRectangle(cornerRadius:20))
+        .overlay(RoundedRectangle(cornerRadius:20).stroke(SparkStyle.line.opacity(0.7)).allowsHitTesting(false))
+        .shadow(color:SparkStyle.ink.opacity(0.035),radius:16,y:6)
+    }
+}
+
+struct PanelTitle: View {
+    let icon: String
+    let title: String
+    let detail: String
+    var live = false
+    var body: some View {
+        HStack(spacing:13) {
+            Image(systemName:icon).font(.system(size:21,weight:.medium))
+                .foregroundStyle(live ? SparkStyle.green : SparkStyle.blue)
+                .frame(width:48,height:48)
+                .background(live ? SparkStyle.green.opacity(0.1) : SparkStyle.rail,in:RoundedRectangle(cornerRadius:14))
+            VStack(alignment:.leading,spacing:5) {
+                Text(title).font(.system(size:18,weight:.semibold))
+                Text(detail).font(.system(size:13)).foregroundStyle(live ? SparkStyle.green : SparkStyle.muted)
+                    .fixedSize(horizontal:false,vertical:true)
+            }
+        }
+    }
+}
+
+private struct PreferencesPane: View {
+    @EnvironmentObject private var account: AccessModel
+    let compact: Bool
+    var body: some View {
+        ScrollView {
+            VStack(spacing:16) {
+                FeatureCard(compact:compact) {
+                    PanelTitle(icon:"person.badge.shield.checkmark",title:"登录与服务",
+                               detail:account.state.authenticated ? "已通过钉钉验证" : "未要求企业登录")
+                    Text(account.server).font(.callout.monospaced()).foregroundStyle(SparkStyle.muted)
+                        .textSelection(.enabled)
+                    Button(account.state.authenticated ? "退出登录" : "切换服务器") { account.signOut() }
+                        .buttonStyle(.bordered).disabled(account.busy)
+                }
+                FeatureCard(compact:compact) {
+                    PanelTitle(icon:"arrow.down.circle",title:"客户端更新",detail:"spark-sharkode")
+                    UpdateControl(suggested:account.server)
+                }
+            }.padding(compact ? 14 : 30).frame(maxWidth:730).frame(maxWidth:.infinity)
+        }
+    }
+}

@@ -160,7 +160,8 @@ final class Viewer: ObservableObject {
 }
 
 struct Controller: View {
-    @StateObject private var model = Viewer()
+    @ObservedObject var model: Viewer
+    let compact: Bool
     @EnvironmentObject private var account: AccessModel
     @State private var link = ""
     @State private var relayOnly = false
@@ -199,17 +200,23 @@ struct Controller: View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:10))
                 inputBar.disabled(model.image == nil)
             } else {
-                Spacer()
-                VStack(alignment:.leading,spacing:16) {
-                    Label("连接电脑",systemImage:"rectangle.connected.to.line.below").font(.title.bold())
-                    Text("在被控电脑上开启共享，使用本次生成的配对链接。").foregroundStyle(.secondary)
-                    SecureField("spark-sharkode://…",text:$link).textFieldStyle(.roundedBorder)
-                    Toggle("仅使用中转",isOn:$relayOnly)
-                    HStack {
-                        Button("连接") { connect() }.disabled(link.isEmpty).buttonStyle(.borderedProminent)
+                ScrollView {
+                    FeatureCard(compact:compact) {
+                        PanelTitle(icon:"rectangle.connected.to.line.below",title:"连接电脑",detail:"使用被控电脑生成的一次性配对链接。")
+                        Divider()
+                        VStack(alignment:.leading,spacing:10) {
+                            Text("配对链接").font(.headline)
+                            SecureField("spark-sharkode://…",text:$link).sparkInput()
+                                .onSubmit { if !link.isEmpty {connect()} }
+                        }
+                        Toggle("仅使用中转",isOn:$relayOnly).toggleStyle(.switch)
+                        Text(relayOnly ? "画面和操作通过中转服务传输。" : "优先尝试 P2P 直连，无法直连时自动使用中转。")
+                            .foregroundStyle(SparkStyle.muted).font(.callout).fixedSize(horizontal:false,vertical:true)
+                        Button("开始远控") { connect() }.disabled(link.isEmpty).buttonStyle(SparkButtonStyle())
                         #if os(iOS)
                         if Scanner.supported {
                             Button("扫描二维码",systemImage:"qrcode.viewfinder"){scanning=true}
+                                .frame(maxWidth:.infinity)
                                 .sheet(isPresented:$scanning) {
                                     Scanner { value in
                                         scanning = false
@@ -219,10 +226,8 @@ struct Controller: View {
                                 }
                         }
                         #endif
-                    }.controlSize(.large)
-                    UpdateControl()
-                }.frame(maxWidth:460)
-                Spacer()
+                    }.padding(compact ? 14 : 30).frame(maxWidth:730).frame(maxWidth:.infinity)
+                }
             }
             if !model.error.isEmpty {
                 HStack {
@@ -231,7 +236,7 @@ struct Controller: View {
                 }
             }
         }
-        .padding(14)
+        .padding(model.active ? 14 : 0)
         .onAppear {
             if !account.invitation.isEmpty {
                 link = account.invitation

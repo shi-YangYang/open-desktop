@@ -10,13 +10,19 @@ enum SparkStyle {
     static let line = Color(red:0.872,green:0.9,blue:0.95)
 }
 
-struct SparkBrand: View {
+struct SparkMark: View {
     var body: some View {
-        HStack(spacing:9) {
             ZStack {
                 RoundedRectangle(cornerRadius:11).fill(LinearGradient(colors:[Color(red:0.25,green:0.58,blue:1),SparkStyle.blue],startPoint:.topLeading,endPoint:.bottomTrailing))
                 Image(systemName:"bolt.fill").font(.system(size:21,weight:.bold)).foregroundStyle(.white)
             }.frame(width:36,height:36)
+    }
+}
+
+struct SparkBrand: View {
+    var body: some View {
+        HStack(spacing:9) {
+            SparkMark()
             Text("spark-sharkode").font(.system(size:16,weight:.bold,design:.rounded)).foregroundStyle(SparkStyle.ink)
         }.fixedSize()
     }
