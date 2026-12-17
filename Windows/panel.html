@@ -18,12 +18,25 @@ img:not([hidden]){display:block;margin:auto;max-width:100%}#error{color:#ba2735}
 #newnotes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto}
 #update-message{margin:6px 0;color:#415877}
 </style>
-<main>
+<main id="gate">
+<header>spark-sharkode / Windows</header>
+<form id="access">
+<h1 id="headline">连接服务</h1>
+<p id="hint">请输入 HTTPS 中转地址。</p>
+<input id="origin" aria-label="中转服务器" type="url" placeholder="https://desk.example.org" autocomplete="off">
+<input id="pin" aria-label="登录确认码" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="8 位确认码" maxlength="8" hidden>
+<button type="submit" id="continue">继续</button>
+<button type="button" id="restart" hidden>重新授权</button>
+<button type="button" id="change" hidden>切换服务器</button>
+<p id="login-error" role="alert"></p>
+</form>
+</main>
+<main id="desktop" hidden>
 <header>spark-sharkode / Windows</header>
 <h1 id="state">尚未共享</h1>
 <form id="pair">
 <p>使用自己的中转服务器连接。配对成功后，控制端可查看画面和操作键鼠。</p>
-<label>中转地址<input id="address" type="url" placeholder="https://desk.example.org" required></label>
+<label>中转地址<input id="address" type="url" readonly required></label>
 <label>中转密钥<input id="secret" type="password" autocomplete="off" minlength="32" required></label>
 <button id="start">开启共享</button>
 </form>
@@ -33,6 +46,7 @@ img:not([hidden]){display:block;margin:auto;max-width:100%}#error{color:#ba2735}
 <p><button id="stop">停止共享</button></p>
 </section>
 <p id="error" role="alert"></p>
+<button id="logout">切换服务器</button>
 <section id="updates" hidden>
 <header><span id="client-version"></span><button class="light" id="check">检查更新</button></header>
 <label><input type="checkbox" id="auto">记住上方地址，启动时检查新版本</label>
@@ -44,14 +58,68 @@ img:not([hidden]){display:block;margin:auto;max-width:100%}#error{color:#ba2735}
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let invitation = '', revision = 0;
+let invitation = '', revision = 0, phase = '', authBusy = false;
+function renderAccess(a) {
+  if (a.phase===phase && !authBusy) return;
+  const next=a.phase, ready=next==='ready';
+  $('gate').hidden=ready;
+  $('desktop').hidden=!ready;
+  $('login-error').textContent=a.error||'';
+  $('origin').hidden=next!=='server';
+  $('origin').required=next==='server';
+  $('origin').disabled=next!=='server';
+  if(a.server || phase==='ready') $('origin').value=a.server;
+  $('pin').value='';
+  $('pin').hidden=next!=='confirm';
+  $('pin').required=next==='confirm';
+  $('change').hidden=next==='server';
+  $('restart').hidden=next!=='confirm';
+  $('headline').textContent=next==='login'?'钉钉登录':next==='confirm'?'确认登录':'连接服务';
+  $('hint').textContent=next==='login'?'使用所属企业的钉钉账号登录。':next==='confirm'?'完成钉钉授权后，输入浏览器显示的 8 位确认码。':'请输入 HTTPS 中转地址。';
+  $('continue').textContent=next==='login'?'使用钉钉登录':next==='confirm'?'确认登录':'继续';
+  if(ready && phase!=='ready'){
+    $('address').value=a.server;
+    loadUpdates();
+  }
+  if(!ready){
+    $('secret').value=''; invitation=''; $('qr').removeAttribute('src');
+    offered=null; $('offer').hidden=true;
+  }
+  phase=next;
+}
+async function accountAction(op,value='') {
+  if(authBusy)return;
+  authBusy=true; ++revision;
+  for(const id of ['continue','restart','change','logout']) $(id).disabled=true;
+  try{
+    const response=await fetch('account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,value})});
+    if(!response.ok)throw Error();
+    renderAccess(await response.json());
+  }catch{$('login-error').textContent='本机服务已断开，请重新打开程序。';}
+  finally{
+    authBusy=false;
+    for(const id of ['continue','restart','change','logout']) $(id).disabled=false;
+    await statusNow();
+  }
+}
+$('access').onsubmit=event=>{
+  event.preventDefault();
+  const input=phase==='server'?$('origin').value.trim():$('pin').value.trim();
+  $('pin').value='';
+  accountAction(phase==='server'?'connect':phase,input);
+};
+$('restart').onclick=()=>accountAction('cancel');
+$('change').onclick=$('logout').onclick=()=>accountAction('logout');
 async function statusNow() {
   const version = ++revision;
   try {
     const response = await fetch('status', {cache:'no-store'});
     if (!response.ok) throw Error();
     const data = await response.json();
-    if (version !== revision) return;
+    if (version !== revision || authBusy) return;
+    renderAccess(data.account);
+    if(phase!=='ready')return;
+    $('logout').hidden=data.active;
     $('state').textContent = data.status;
     $('pair').hidden = data.active || !!data.installed;
     $('updates').hidden = data.active;
@@ -77,7 +145,12 @@ $('pair').onsubmit = async event => {
 $('stop').onclick=async()=>{await fetch('stop',{method:'POST'});await statusNow();};
 $('copy').onclick=async()=>{if(invitation) await navigator.clipboard.writeText(invitation);};
 window.addEventListener('pagehide',()=>navigator.sendBeacon('stop',''));
-statusNow();setInterval(statusNow,1500);
+fetch('account').then(r=>r.json()).then(a=>{
+  renderAccess(a);
+  if(a.phase==='server'&&a.server&&!a.error)accountAction('connect',a.server);
+  else statusNow();
+}).catch(()=>{$('login-error').textContent='本机服务已断开，请重新打开程序。';});
+setInterval(statusNow,1500);
 let offered=null;
 function updating(flag){
   for(const id of ['check','save','install','address','start','auto'])$(id).disabled=flag;
@@ -117,11 +190,11 @@ async function download(action){
 }
 $('address').oninput=()=>{offered=null;$('offer').hidden=true;$('update-message').textContent='';};
 $('check').onclick=check;$('install').onclick=()=>download('install');$('save').onclick=()=>download('save');
-fetch('updates').then(r=>r.json()).then(config=>{
+function loadUpdates(){fetch('updates').then(r=>r.json()).then(config=>{
   $('client-version').textContent='当前版本 v'+config.current;
-  if(config.server&&!$('address').value&&!$('pair').hidden){
+  if(config.server===$('address').value && phase==='ready'){
     $('address').value=config.server;$('auto').checked=true;check();
   }
-}).catch(()=>{$('client-version').textContent='客户端更新';});
+}).catch(()=>{$('client-version').textContent='客户端更新';});}
 </script>
 </html>

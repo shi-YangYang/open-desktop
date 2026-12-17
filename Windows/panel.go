@@ -19,17 +19,19 @@ var page []byte
 // Only the local, randomly addressed control panel may start a session. No key
 // is saved. Starting, closing the tab or pressing Stop invalidates old work.
 type panel struct {
-	update     updater
-	mu         sync.Mutex
-	desktop    desktop
-	last       time.Time
-	status     string
-	generation int
-	opening    bool
-	link       *session.Link
-	cancel     context.CancelFunc
-	done       chan struct{}
-	invite, qr string
+	account     *session.Account
+	openBrowser func(string) error
+	update      updater
+	mu          sync.Mutex
+	desktop     desktop
+	last        time.Time
+	status      string
+	generation  int
+	opening     bool
+	link        *session.Link
+	cancel      context.CancelFunc
+	done        chan struct{}
+	invite, qr  string
 }
 
 func (p *panel) stop() {
@@ -68,7 +70,7 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 	p.opening = true
 	p.status = "正在连接中转服务器…"
 	p.mu.Unlock()
-	link, err := session.OpenHost(input.Server, input.Key)
+	link, err := p.account.OpenHost(input.Server, input.Key)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.generation != id || r.Context().Err() != nil {
@@ -121,6 +123,7 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 
 func (p *panel) handler(addr, route string) http.Handler {
 	mux := http.NewServeMux()
+	p.accountRoutes(mux, route)
 	mux.HandleFunc("GET "+route+"{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -130,15 +133,15 @@ func (p *panel) handler(addr, route string) http.Handler {
 	mux.HandleFunc("GET "+route+"status", func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.last = time.Now()
-		status := object{"active": p.opening || p.link != nil, "status": p.status, "link": p.invite, "qr": p.qr, "installed": p.update.installed}
+		status := object{"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status, "link": p.invite, "qr": p.qr, "installed": p.update.installed}
 		p.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(status)
 	})
-	mux.HandleFunc("GET "+route+"updates", updateConfig)
-	mux.HandleFunc("POST "+route+"updates/check", p.checkUpdate)
-	mux.HandleFunc("POST "+route+"updates/install", p.installUpdate)
-	mux.HandleFunc("POST "+route+"start", p.open)
+	mux.HandleFunc("GET "+route+"updates", p.signedIn(updateConfig))
+	mux.HandleFunc("POST "+route+"updates/check", p.signedIn(p.checkUpdate))
+	mux.HandleFunc("POST "+route+"updates/install", p.signedIn(p.installUpdate))
+	mux.HandleFunc("POST "+route+"start", p.signedIn(p.open))
 	mux.HandleFunc("POST "+route+"stop", func(w http.ResponseWriter, r *http.Request) { p.stop(); w.WriteHeader(204) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != addr || r.Method == "POST" && r.Header.Get("Origin") != "http://"+addr {
