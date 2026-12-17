@@ -308,3 +308,29 @@ func TestAdminEndsActiveRoom(t *testing.T) {
 	}
 	t.Log("262144 + 43 relay bytes counted; admin revoked one grant, both sockets closed; remaining sessions 0")
 }
+
+func TestAdminLoginDeadline(t *testing.T) {
+	c := newLoginTest(t)
+	start := time.Now()
+	auth := c.call("POST", "/v1/admin/login", "", c.admin, "", nil, 204)
+	issued := time.Now()
+	cookie := auth.Result().Cookies()[0]
+	var last time.Time
+	for i := 0; i < 2; i++ {
+		raw := c.call("GET", "/v1/admin/overview", "", "", "", cookie, 200)
+		var snapshot struct{ Now, AdminExpiresAt time.Time }
+		if err := json.Unmarshal(raw.Body.Bytes(), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		end := snapshot.AdminExpiresAt
+		if end.Before(start.Add(30*time.Minute)) || end.After(issued.Add(30*time.Minute)) || !snapshot.Now.Before(end) {
+			t.Fatal("wrong administrator deadline")
+		}
+		if i > 0 && !last.Equal(end) {
+			t.Fatal("overview extended administrator login")
+		}
+		last = end
+	}
+	c.call("POST", "/v1/admin/logout", "", "", "", cookie, 204)
+	c.call("GET", "/v1/admin/overview", "", "", "", cookie, 401)
+}

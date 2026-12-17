@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -91,6 +92,11 @@ func localOrigin(host string) bool {
 	u, e := url.Parse("http://" + host)
 	return e == nil && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
 }
+
+// Pass only the current request's fixed expiry to the overview. Polling
+// the console must never extend an administrator login.
+type adminExpiryKey struct{}
+
 func (a *console) protect(next http.HandlerFunc, requireLogin bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -116,6 +122,7 @@ func (a *console) protect(next http.HandlerFunc, requireLogin bool) http.Handler
 				fail(w, 401, "登录已过期，请重新登录")
 				return
 			}
+			r = r.WithContext(context.WithValue(r.Context(), adminExpiryKey{}, until.UTC()))
 		}
 		next(w, r)
 	}
@@ -173,11 +180,13 @@ func (a *console) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *console) overview(w http.ResponseWriter, r *http.Request) {
+	expires, _ := r.Context().Value(adminExpiryKey{}).(time.Time)
 	sessions, toViewer, toHost := a.owner.sessionSnapshot()
 	fp := sha256.Sum256(a.releases.key)
 	respond(w, map[string]any{
-		"dingtalk": a.owner.loginOverview(),
-		"sessions": sessions, "started": a.started.UTC(), "now": time.Now().UTC(),
+		"adminExpiresAt": expires,
+		"dingtalk":       a.owner.loginOverview(),
+		"sessions":       sessions, "started": a.started.UTC(), "now": time.Now().UTC(),
 		"toViewer": toViewer, "toHost": toHost, "releases": a.releases.list(),
 		"keyID": fmt.Sprintf("%x", fp[:8]), "version": update.Version,
 	})
