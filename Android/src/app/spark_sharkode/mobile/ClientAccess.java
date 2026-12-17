@@ -28,7 +28,7 @@ final class ClientAccess {
     private final EditText field;
     private final Button submit,retry,switchServer,scan;
     private String phase="server",invitation="",server="";
-    private boolean busy,closed;
+    private boolean busy,closed,authenticated;
     private final Runnable poll=()->run("status","");
 
     ClientAccess(Main host,LinearLayout root){
@@ -40,25 +40,34 @@ final class ClientAccess {
         int pad=host.dp(18);
         form.setPadding(pad,pad,pad,pad);
         form.setGravity(Gravity.CENTER_VERTICAL);
-        form.addView(host.label("spark-sharkode",18));
-        heading=host.label("连接服务",28);
-        form.addView(heading);
-        detail=host.label("",15);
-        form.addView(detail);
+        ClientStyle style=new ClientStyle(host);
+        form.addView(style.brand());
+        LinearLayout card=style.card();
+        style.append(form,card,24);
+        heading=style.title("连接服务",25);
+        card.addView(heading);
+        detail=style.detail("");
+        card.addView(detail);
         field=host.input("https://desk.example.org");
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        form.addView(field);
+        style.field(field);
+        style.append(card,field,12);
         submit=host.button("继续",v->submit());
-        form.addView(submit);
+        style.button(submit,true);
+        style.append(card,submit,18);
         scan=host.button("扫描配对码",v->host.scan());
-        form.addView(scan);
+        style.button(scan,false);
+        style.append(card,scan,10);
         retry=host.button("重新授权",v->run("cancel",""));
-        form.addView(retry);
+        style.button(retry,false);
+        style.append(card,retry,10);
         switchServer=host.button("切换服务器",v->logout());
-        form.addView(switchServer);
+        style.button(switchServer,false);
+        style.append(card,switchServer,10);
         message=host.label("",14);
         message.setTextColor(0xffb12c40);
-        form.addView(message);
+        message.setVisibility(View.GONE);
+        card.addView(message);
         page.addView(form);
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         server=settings.getString("server","");
@@ -68,13 +77,17 @@ final class ClientAccess {
 
     boolean ready(){return "ready".equals(phase);}
     String server(){return server;}
+    boolean authenticated(){return authenticated;}
     void logout(){run("logout","");}
     void scanned(String value){
         if(!"server".equals(phase)||busy||value==null)return;
         field.setText(value);
         submit();
     }
-    void error(String reason){message.setText(reason);}
+    void error(String reason){
+        message.setText(reason);
+        message.setVisibility(reason.isEmpty()?View.GONE:View.VISIBLE);
+    }
 
     private void show(){
         boolean first=phase.equals("server"),code=phase.equals("confirm");
@@ -109,7 +122,7 @@ final class ClientAccess {
         busy=true;
         ui.removeCallbacks(poll);
         if(!action.equals("status")){
-            message.setText("正在处理…");
+            error("正在处理…");
             for(View v:new View[]{field,submit,retry,switchServer,scan})v.setEnabled(false);
         }
         work.execute(()->{
@@ -125,9 +138,10 @@ final class ClientAccess {
         boolean wasReady=ready();
         try{
             JSONObject state=new JSONObject(raw);
+            authenticated=state.optBoolean("authenticated");
             phase=state.getString("phase");
             server=state.getString("server");
-            message.setText(state.optString("error"));
+            error(state.optString("error"));
             if(action.equals("logout")){
                 settings.edit().remove("server").apply();
                 invitation="";
@@ -136,15 +150,17 @@ final class ClientAccess {
             }
             if(!ready()){
                 if(wasReady)invitation="";
+                String previous=field.getText().toString();
                 show();
+                if(action.equals("connect") && phase.equals("server") && invitation.isEmpty())field.setText(previous);
                 String url=state.optString("url");
                 if(!url.isEmpty()){
                     try{host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
-                    catch(ActivityNotFoundException missing){message.setText("未找到浏览器，请安装浏览器后重新授权。");}
+                    catch(ActivityNotFoundException missing){error("未找到浏览器，请安装浏览器后重新授权。");}
                 }
             }
         }catch(Exception e){
-            phase="server";show();message.setText("无法读取登录状态，请重新连接。");
+            phase="server";show();error("无法读取登录状态，请重新连接。");
         }
         page.setVisibility(ready()?View.GONE:View.VISIBLE);
         if(wasReady!=ready()){

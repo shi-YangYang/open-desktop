@@ -25,7 +25,7 @@ final class ClientUpdates {
     private final SharedPreferences settings;
     private final ExecutorService tasks=Executors.newSingleThreadExecutor();
     private final Button entry;
-    private final String version;
+    private final String version,suggested;
     private AlertDialog dialog;
     private EditText server;
     private CheckBox remember;
@@ -36,7 +36,8 @@ final class ClientUpdates {
     private int attempt;
     private boolean working,ready;
 
-    ClientUpdates(Main host,Button button){
+    ClientUpdates(Main host,Button button,String suggested){
+        this.suggested=suggested;
         activity=host;
         settings=host.getSharedPreferences("updates",Context.MODE_PRIVATE);
         entry=button;
@@ -74,7 +75,7 @@ final class ClientUpdates {
         server.setSingleLine();
         server.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         server.setHint("https://中转服务器域名");
-        server.setText(checkedServer==null?settings.getString("server",""):checkedServer);
+        server.setText(checkedServer==null?settings.getString("server",suggested):checkedServer);
         body.addView(server);
         remember=new CheckBox(activity);
         remember.setText("记住地址，启动时检查更新");

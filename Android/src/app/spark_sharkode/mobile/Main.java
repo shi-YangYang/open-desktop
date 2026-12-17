@@ -46,6 +46,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private ClientUpdates updates;
     private ClientAccess access;
     private Button update;
+    private ClientWorkspace workspace;
 
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     LinearLayout column(){
@@ -66,31 +67,26 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
         LinearLayout root=column();
-        root.setBackgroundColor(0xfff4f7fa);
+        root.setBackgroundColor(ClientStyle.CANVAS);
+        getWindow().setStatusBarColor(ClientStyle.CANVAS);
+        getWindow().setNavigationBarColor(ClientStyle.CANVAS);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         root.setOnApplyWindowInsetsListener((view,b)->{
-            view.setPadding(b.getSystemWindowInsetLeft()+dp(10),b.getSystemWindowInsetTop()+dp(8),
-                b.getSystemWindowInsetRight()+dp(10),b.getSystemWindowInsetBottom()+dp(8));
+            view.setPadding(b.getSystemWindowInsetLeft(),b.getSystemWindowInsetTop(),
+                b.getSystemWindowInsetRight(),b.getSystemWindowInsetBottom());
             return b;
         });
-        lobby=column();lobby.setGravity(Gravity.CENTER_VERTICAL);
-        lobby.addView(label("spark-sharkode",26));
-        lobby.addView(label("连接电脑",22));
-        lobby.addView(label("请在电脑端开启共享，然后扫码或粘贴一次性配对链接。",15));
         code=input("spark-sharkode://…");
         code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        lobby.addView(code);
-        relay=new Switch(this);relay.setText("仅使用中转");lobby.addView(relay);
-        LinearLayout actions=new LinearLayout(this);
-        actions.addView(button("连接",v->connect()));
-        actions.addView(button("扫描二维码",v->scan()));
-        lobby.addView(actions);
+        relay=new Switch(this);
         update=button("检查更新",null);
-        lobby.addView(button("切换服务器",v->access.logout()));
-        lobby.addView(update);
-        notice=label("",14);lobby.addView(notice);
+        notice=label("",14);
+        workspace=new ClientWorkspace(this,code,relay,notice,update,this::connect,this::scan,()->access.logout());
+        lobby=workspace.root;
         root.addView(lobby,new LinearLayout.LayoutParams(-1,0,1));
 
         remote=column();remote.setVisibility(View.GONE);
+        remote.setPadding(dp(10),dp(8),dp(10),dp(8));
         LinearLayout bar=new LinearLayout(this);
         bar.addView(button("画面",v->choose()));
         status=label("",13);status.setMaxLines(2);
@@ -135,7 +131,8 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         code.setText(ready?invitation:"");
         lobby.setVisibility(ready?View.VISIBLE:View.GONE);
         if(updates!=null)updates.close();
-        updates=ready?new ClientUpdates(this,update):null;
+        workspace.account(access.server(),access.authenticated());
+        updates=ready?new ClientUpdates(this,update,access.server()):null;
     }
 
     void scan(){
@@ -370,6 +367,10 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
     @Override public void onSurfaceTextureUpdated(SurfaceTexture t){}
+    @Override public void onConfigurationChanged(android.content.res.Configuration next){
+        super.onConfigurationChanged(next);
+        if(workspace!=null)workspace.resize();
+    }
     @Override protected void onResume(){super.onResume();if(access!=null)access.resume();}
     @Override protected void onStop(){if(connecting)disconnect("已断开，请重新配对。");super.onStop();}
     @Override protected void onDestroy(){if(access!=null)access.close();if(updates!=null)updates.close();writer.shutdownNow();reader.shutdownNow();super.onDestroy();}
