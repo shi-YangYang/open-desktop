@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { bytes, platforms, type Manifest, type PublishJob, type UploadProgress } from '../model'
+import { bytes, platforms, type Manifest, type Release, type PublishJob, type UploadProgress } from '../model'
+import { versionIssue } from './preflight'
 import { Button, Dialog, Message, type DialogProps } from '../ui'
 
 // Validate only what is needed for the preview and file picker. The server
@@ -17,6 +18,7 @@ async function preview(file: File): Promise<Manifest> {
 }
 
 interface PublishProps extends DialogProps {
+  releases: Release[]
   publish: (job: PublishJob) => Promise<void>
   clearError: () => void
 }
@@ -37,7 +39,7 @@ function Transfer({ progress }: { progress: UploadProgress }) {
   )
 }
 
-export function Publish({ busy, error, close, publish, clearError }: PublishProps) {
+export function Publish({ busy, error, close, publish, clearError, releases }: PublishProps) {
   const [file, setFile] = useState<File>()
   const [manifest, setManifest] = useState<Manifest>()
   const [installer, setInstaller] = useState<File>()
@@ -57,8 +59,10 @@ export function Publish({ busy, error, close, publish, clearError }: PublishProp
   }, [file])
 
   const platform = manifest && platforms[manifest.target]
-  let issue = invalid ? '请选择发布工具生成的签名 JSON 清单（最大 16 KiB）。' : ''
-  if (installer && manifest && platform) {
+  const previous = releases.find(item => item.manifest.target === manifest?.target)
+  const conflict = manifest ? versionIssue(manifest, previous) : ''
+  let issue = invalid ? '请选择发布工具生成的签名 JSON 清单（最大 16 KiB）。' : conflict
+  if (!issue && installer && manifest && platform) {
     if (!installer.name.toLowerCase().endsWith(platform.ext)) issue = '请选择 ' + platform.ext + ' 格式的安装包。'
     else if (installer.size !== manifest.size) issue = '安装包大小与清单不符，请重新选择。'
   }
@@ -97,13 +101,14 @@ export function Publish({ busy, error, close, publish, clearError }: PublishProp
           <div className="preview">
             <strong>{platform.name} · {platform.arch} · v{manifest.version}</strong>
             <p>{platform.ext ? bytes(manifest.size) : manifest.store}</p>
+            {previous && <p>{previous.live ? '当前在架' : '上次发布（已下架）'}：v{previous.manifest.version}</p>}
             {manifest.notes && <p>{manifest.notes}</p>}
           </div>
         )}
         {platform?.ext && (
           <>
             <label htmlFor="installer">安装包 <small>{platform.ext} · 最大 256 MiB</small></label>
-            <input type="file" id="installer" required disabled={busy} accept={platform.ext} onChange={e => {
+            <input type="file" id="installer" required disabled={busy || !!conflict} accept={platform.ext} onChange={e => {
               setInstaller(e.target.files?.[0])
               clearError()
             }} />

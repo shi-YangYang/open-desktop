@@ -140,7 +140,7 @@ function Workspace({ admin, view }: { admin: Admin; view: View }) {
       </main>
       {notice && <div className="toast"><Message type="success">{notice}</Message></div>}
       {dialog && (dialog.kind === 'publish'
-        ? <Publish {...dialogProps} clearError={clearError} publish={apply} />
+        ? <Publish {...dialogProps} releases={data.releases} clearError={clearError} publish={apply} />
         : dialog.kind === 'dingtalk'
           ? <ConfirmLogin {...dialogProps} action={dialog}
               changed={dialog.revision !== data.dingtalk.revision} proceed={() => apply(dialog)} />
