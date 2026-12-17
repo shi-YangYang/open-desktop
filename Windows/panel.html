@@ -1,63 +1,177 @@
 <!doctype html>
 <html lang="zh-CN">
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>spark-sharkode</title>
 <style>
-:root{font:16px/1.6 system-ui,sans-serif;color:#122139;background:#eef2f8}body{margin:0;min-height:100vh;display:grid;place-items:center}
-main{width:min(430px,85vw);padding:32px;border:1px solid #dce2ed;background:white;box-shadow:0 16px 48px #20396010;border-radius:22px}
-header{font-weight:700;color:#295cba}h1{font-size:26px;margin:16px 0 4px}p{color:#52617c}label{display:block;font-weight:600}
-input,button{font:inherit;padding:11px 14px;border:1px solid #ced7e6;border-radius:10px}input{box-sizing:border-box;width:100%;margin:5px 0 18px}
-button{border:0;color:white;background:#205ccc;font-weight:600;cursor:pointer}button:disabled{opacity:.55}#stop{background:#bd303f}
-img:not([hidden]){display:block;margin:auto;max-width:100%}#error{color:#ba2735}small{display:block;color:#718098;margin-top:24px}
-#updates{border-top:1px solid #dce2ed;margin-top:20px;padding-top:12px;font-size:14px}
-#updates header{display:flex;align-items:center;justify-content:space-between}
-#updates button{font-size:14px;padding:7px 12px}
-#updates .light{background:#edf2fd;color:#2850a3}
-#updates input{width:auto;margin:4px;vertical-align:middle}
-#updates label{font-weight:400;color:#53677f}
-#newnotes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto}
-#update-message{margin:6px 0;color:#415877}
+:root{color-scheme:light;--blue:#335ef5;--ink:#17243b;--muted:#5e6e89;--line:#dfe6f3;--tint:#edf2ff;--green:#078960;--red:#c52b43;font:15px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:#f6f8fd}
+*{box-sizing:border-box}
+body,p,h1,h2,h3{margin:0}
+[hidden]{display:none!important}
+body{min-height:100vh;user-select:none}
+h1{font-size:25px;line-height:1.35}
+h2{font-size:18px}
+p,small{color:var(--muted);font-size:14px}
+label{display:block;font-size:14px;font-weight:600}
+small{display:block;font-weight:400}
+input,button{font:inherit}
+input{width:100%;padding:11px 14px;margin-top:8px;background:white;color:var(--ink);border:1px solid var(--line);border-radius:11px;user-select:text}
+input::placeholder{color:#8a97ae}
+input:focus{outline:3px solid #335ef51a;border-color:var(--blue)}
+button{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:43px;padding:9px 18px;border:0;border-radius:11px;font-weight:600;cursor:pointer;background:var(--blue);color:white}
+button:enabled:hover{filter:brightness(.95)}
+button:disabled{cursor:default;opacity:.5}
+button:focus-visible{outline:3px solid #7592ff;outline-offset:2px}
+button.light{color:var(--blue);background:var(--tint)}
+button.text{background:transparent;color:var(--blue);font-size:14px;padding-inline:0}
+button.wide{width:100%;min-height:46px}
+.icon{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.brand{display:flex;align-items:center;gap:10px;font:700 17px "Segoe UI",sans-serif;letter-spacing:-.4px}
+.brand::before{content:"";width:36px;height:36px;background:linear-gradient(145deg,#409cfb,var(--blue));border-radius:11px}
+.brand svg{position:absolute;width:24px;height:24px;margin-left:6px;fill:white}
+#gate,#desktop{display:grid;min-height:100vh;grid-template-columns:220px minmax(0,1fr)}
+#gate{grid-template-columns:minmax(245px,32%) minmax(0,1fr);background:white}
+.intro{background:var(--tint);display:flex;align-items:stretch;flex-direction:column;padding:34px}
+.intro-body{margin:auto 0;padding:40px 0 70px}
+.intro-body h1{font-size:28px;margin:38px 0 8px}
+.orbit{margin:0 auto;position:relative;width:166px;height:166px;border:1px solid #d2dfff;border-radius:50%;display:grid;place-items:center;box-shadow:0 0 0 20px var(--tint),0 0 0 21px #d2dfff}
+.orbit .icon{width:139px;height:98px;color:white;border-radius:21px;transform:rotate(-10deg);padding:18px;background:linear-gradient(150deg,var(--blue),#47a2ff);box-shadow:0 12px 30px #335ef53d}
+.orbit::after{content:"⇄";display:grid;place-items:center;border-radius:15px;background:white;color:var(--blue);font:bold 28px/1 sans-serif;width:51px;height:51px;position:absolute;right:0;bottom:15px;box-shadow:0 7px 14px #335ef526}
+#access{align-self:center;justify-self:center;width:min(82%,360px);display:grid;gap:16px;padding:46px 0}
+#access input{margin-top:0}
+#login-error,#error{color:var(--red);user-select:text}
+#login-error:empty,#error:empty,#update-message:empty{display:none}
+aside{display:flex;flex-direction:column;padding:24px 15px;background:white;border-right:1px solid var(--line)}
+aside .brand{margin:0 7px 32px}
+aside button{background:transparent;color:var(--muted);justify-content:flex-start;gap:13px;min-height:46px;padding:10px 15px}
+aside button[aria-current]{background:var(--tint);color:var(--blue)}
+aside button:enabled:hover:not([aria-current]){background:#f6f8fd}
+#settings-tab{margin-top:auto}
+.account{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);margin-top:18px;padding:20px 9px 0;font-size:13px}
+.account .icon{color:var(--green)}
+#server-host{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;max-width:136px}
+main{min-width:0;padding:28px 32px 38px}
+main>h1{margin-bottom:26px}
+section{width:min(100%,670px);margin:auto}
+.card{display:grid;gap:20px;padding:28px;border-radius:20px;border:1px solid #e6ecf6;background:white;box-shadow:0 6px 21px #1d397508;min-width:0}
+.card+.card{margin-top:16px}
+.head{display:flex;align-items:center;gap:14px}
+.head .icon{background:var(--tint);color:var(--blue);width:48px;height:48px;padding:12px;border-radius:14px}
+.head small{margin-top:3px}
+#state{user-select:text}
+#state[data-live]{color:var(--green)}
+#pair,#active{display:grid;gap:20px;border-top:1px solid var(--line);padding-top:20px}
+#invite{display:flex;align-items:center;gap:25px}
+#invite img{width:182px;height:182px;object-fit:contain;border:1px solid var(--line);border-radius:12px}
+#invite p{margin:8px 0 14px}
+#stop{background:var(--red)}
+#endpoint,#newnotes{overflow-wrap:anywhere;user-select:text;color:var(--muted)}
+#endpoint{font:14px Consolas,monospace}
+#logout,#check{justify-self:start}
+#updates label{display:flex;align-items:center;gap:8px;font-weight:400}
+#auto{margin:0;accent-color:var(--blue);width:17px;height:17px}
+#newnotes{white-space:pre-wrap;max-height:160px;overflow:auto;margin-bottom:14px}
+@media(max-width:760px){
+  #desktop{grid-template-columns:155px minmax(0,1fr)}
+  aside{padding-inline:8px}
+  .brand{font-size:13px;gap:5px}
+  .account .icon{display:none}
+  main{padding-inline:18px}.card{padding:20px}
+  #invite{flex-direction:column}
+  #gate{display:block;padding-top:54px}
+  .intro{padding:16px 8%;background:white}.intro-body{display:none}
+  #access{margin:auto;padding-top:26px}
+}
 </style>
-<main id="gate">
-<header>spark-sharkode / Windows</header>
-<form id="access">
-<h1 id="headline">连接服务</h1>
-<p id="hint">请输入 HTTPS 中转地址。</p>
-<input id="origin" aria-label="中转服务器" type="url" placeholder="https://desk.example.org" autocomplete="off">
-<input id="pin" aria-label="登录确认码" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="8 位确认码" maxlength="8" hidden>
-<button type="submit" id="continue">继续</button>
-<button type="button" id="restart" hidden>重新授权</button>
-<button type="button" id="change" hidden>切换服务器</button>
-<p id="login-error" role="alert"></p>
-</form>
-</main>
-<main id="desktop" hidden>
-<header>spark-sharkode / Windows</header>
-<h1 id="state">尚未共享</h1>
-<form id="pair">
-<p>使用自己的中转服务器连接。配对成功后，控制端可查看画面和操作键鼠。</p>
-<label>中转地址<input id="address" type="url" readonly required></label>
-<label>中转密钥<input id="secret" type="password" autocomplete="off" minlength="32" required></label>
-<button id="start">开启共享</button>
-</form>
-<section id="active" hidden>
-<div id="invite" hidden><img id="qr" alt="一次性配对码" width="240"><p>在控制端扫码或粘贴配对链接，请勿转发。</p>
-<button id="copy">复制配对链接</button></div>
-<p><button id="stop">停止共享</button></p>
-</section>
-<p id="error" role="alert"></p>
-<button id="logout">切换服务器</button>
-<section id="updates" hidden>
-<header><span id="client-version"></span><button class="light" id="check">检查更新</button></header>
-<label><input type="checkbox" id="auto">记住上方地址，启动时检查新版本</label>
-<p id="update-message" role="status"></p>
-<div id="offer" hidden><p id="newnotes"></p>
-<button id="install">下载并更新</button> <button id="save" class="light">另存新版</button>
-</div></section>
-<small>请保留此页面。关闭本页或程序将停止共享。</small>
-</main>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 4 14h7l-1 9 10-13h-7z"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><rect x="2.4" y="3.5" width="19.2" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><path d="m9 4 1-2h4l1 2 2 1 2-.3 2.3 3.6L20 10v4l1.3 1.7-2.3 3.6-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2.3-3.6L4 14v-4L2.7 8.3 5 4.7 7 5z"/><circle cx="12" cy="12" r="3.6"/></symbol>
+  <symbol id="badge" viewBox="0 0 24 24"><path d="m12 2 9 4v5q0 7-9 11-9-4-9-11V6zM8 12l3 3 5-6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v11m-5-5 5 5 5-5"/></symbol>
+</svg>
+<div id="gate">
+  <div class="intro">
+    <div class="brand"><svg><use href="#bolt"/></svg>spark-sharkode</div>
+    <div class="intro-body">
+      <div class="orbit"><svg class="icon"><use href="#monitor"/></svg></div>
+      <h1>远程桌面</h1><p>安全连接你的设备</p>
+    </div>
+  </div>
+  <form id="access">
+    <h1 id="headline">连接服务</h1>
+    <p id="hint">请输入 HTTPS 中转地址。</p>
+    <input id="origin" aria-label="中转服务器" type="url" placeholder="https://desk.example.org" autocomplete="off">
+    <input id="pin" aria-label="登录确认码" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="8 位确认码" maxlength="8" hidden>
+    <button type="submit" id="continue">继续</button>
+    <button type="button" class="light" id="restart" hidden>重新授权</button>
+    <button type="button" class="text" id="change" hidden>切换服务器</button>
+    <p id="login-error" role="alert"></p>
+  </form>
+</div>
+<div id="desktop" hidden>
+  <aside>
+    <div class="brand"><svg><use href="#bolt"/></svg>spark-sharkode</div>
+    <button id="share-tab" aria-current="page"><svg class="icon"><use href="#monitor"/></svg>共享本机</button>
+    <button id="settings-tab"><svg class="icon"><use href="#gear"/></svg>设置</button>
+    <div class="account">
+      <svg class="icon"><use href="#badge"/></svg>
+      <div><strong id="identity"></strong><small id="server-host"></small></div>
+    </div>
+  </aside>
+  <main>
+    <h1 id="page-title">共享本机</h1>
+    <section id="sharing">
+      <div class="card">
+        <div class="head">
+          <svg class="icon"><use href="#monitor"/></svg>
+          <div><h2>这台 Windows 电脑</h2><small id="state">尚未共享</small></div>
+        </div>
+        <form id="pair">
+          <input id="address" type="hidden">
+          <label>中转密钥<input id="secret" type="password" placeholder="输入中转密钥，仅本次使用" autocomplete="off" minlength="32" required></label>
+          <p>配对成功后，对方可查看画面并操作键鼠。</p>
+          <button class="wide" id="start">开启共享</button>
+        </form>
+        <div id="active" hidden>
+          <div id="invite" hidden>
+            <img id="qr" alt="一次性配对码" width="182" height="182">
+            <div><h3>用控制端扫码配对</h3><p>也可以粘贴一次性链接。链接包含密钥，请勿转发。</p><button id="copy" class="light">复制配对链接</button></div>
+          </div>
+          <button id="stop" class="wide">停止共享</button>
+        </div>
+        <p id="error" role="alert"></p>
+      </div>
+    </section>
+    <section id="settings" hidden>
+      <div class="card">
+        <div class="head"><svg class="icon"><use href="#badge"/></svg><div><h2>登录与服务</h2><small id="sign-in-status"></small></div></div>
+        <div id="endpoint"></div>
+        <button id="logout" class="light">切换服务器</button>
+      </div>
+      <div class="card" id="updates">
+        <div class="head"><svg class="icon"><use href="#down"/></svg><div><h2>客户端更新</h2><small id="client-version"></small></div></div>
+        <label><input type="checkbox" id="auto">记住地址，启动时检查新版本</label>
+        <button id="check" class="light">检查更新</button>
+        <p id="update-message" role="status"></p>
+        <div id="offer" hidden><p id="newnotes"></p>
+          <button id="install">下载并更新</button> <button id="save" class="light">另存新版</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
 <script>
 const $ = id => document.getElementById(id);
+function selectPage(settings){
+  $('settings').hidden=!settings;
+  $('sharing').hidden=settings;
+  $('page-title').textContent=settings?'设置':'共享本机';
+  $(settings?'settings-tab':'share-tab').setAttribute('aria-current','page');
+  $(settings?'share-tab':'settings-tab').removeAttribute('aria-current');
+}
+$('settings-tab').onclick=()=>selectPage(true);
+$('share-tab').onclick=()=>selectPage(false);
 let invitation = '', revision = 0, phase = '', authBusy = false;
 function renderAccess(a) {
   if (a.phase===phase && !authBusy) return;
@@ -79,6 +193,14 @@ function renderAccess(a) {
   $('continue').textContent=next==='login'?'使用钉钉登录':next==='confirm'?'确认登录':'继续';
   if(ready && phase!=='ready'){
     $('address').value=a.server;
+    $('endpoint').textContent=a.server;
+    $('server-host').textContent=a.server.slice(8);
+    $('identity').textContent=a.authenticated?'钉钉已登录':'已连接服务';
+    $('sign-in-status').textContent=a.authenticated?'已通过钉钉验证':'未要求企业登录';
+    $('logout').textContent=a.authenticated?'退出登录':'切换服务器';
+    $('update-message').textContent='';
+    $('auto').checked=false;
+    selectPage(false);
     loadUpdates();
   }
   if(!ready){
@@ -120,6 +242,9 @@ async function statusNow() {
     renderAccess(data.account);
     if(phase!=='ready')return;
     $('logout').hidden=data.active;
+    $('settings-tab').disabled=data.active || !!data.installed;
+    if(data.active || data.installed)selectPage(false);
+    $('state').toggleAttribute('data-live',data.active);
     $('state').textContent = data.status;
     $('pair').hidden = data.active || !!data.installed;
     $('updates').hidden = data.active;
@@ -129,6 +254,7 @@ async function statusNow() {
     }
     $('active').hidden = !data.active;
     $('invite').hidden = !data.link;
+    if(invitation!==data.link)$('copy').textContent='复制配对链接';
     invitation = data.link;
     if (data.qr) $('qr').src = data.qr;
     else $('qr').removeAttribute('src');
@@ -143,7 +269,9 @@ $('pair').onsubmit = async event => {
   finally {$('start').disabled=false; await statusNow();}
 };
 $('stop').onclick=async()=>{await fetch('stop',{method:'POST'});await statusNow();};
-$('copy').onclick=async()=>{if(invitation) await navigator.clipboard.writeText(invitation);};
+$('copy').onclick=async()=>{if(!invitation)return;
+  try{await navigator.clipboard.writeText(invitation);$('copy').textContent='已复制';}
+  catch{$('error').textContent='无法复制，请在控制端扫码配对。';}};
 window.addEventListener('pagehide',()=>navigator.sendBeacon('stop',''));
 fetch('account').then(r=>r.json()).then(a=>{
   renderAccess(a);
@@ -153,7 +281,7 @@ fetch('account').then(r=>r.json()).then(a=>{
 setInterval(statusNow,1500);
 let offered=null;
 function updating(flag){
-  for(const id of ['check','save','install','address','start','auto'])$(id).disabled=flag;
+  for(const id of ['check','save','install','address','start','auto','logout','share-tab'])$(id).disabled=flag;
 }
 async function updateRequest(op,values){
   const res=await fetch('updates/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
@@ -192,7 +320,7 @@ $('address').oninput=()=>{offered=null;$('offer').hidden=true;$('update-message'
 $('check').onclick=check;$('install').onclick=()=>download('install');$('save').onclick=()=>download('save');
 function loadUpdates(){fetch('updates').then(r=>r.json()).then(config=>{
   $('client-version').textContent='当前版本 v'+config.current;
-  if(config.server===$('address').value && phase==='ready'){
+  if(config.server===$('address').value && phase==='ready' && !$('pair').hidden){
     $('address').value=config.server;$('auto').checked=true;check();
   }
 }).catch(()=>{$('client-version').textContent='客户端更新';});}
