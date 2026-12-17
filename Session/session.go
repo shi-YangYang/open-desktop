@@ -56,9 +56,9 @@ func start(endpoint string, g grant, key [32]byte, invite string, relayOnly bool
 	return l
 }
 
-// PendingInvite stops exposing a single-use link as soon as the claim
+// pendingInvite stops exposing a single-use link as soon as the claim
 // completes, even if the peer is still negotiating the connection.
-func (l *Link) PendingInvite() (string, int) {
+func (l *Link) pendingInvite() (string, int) {
 	if p := l.invite.Load(); p != nil && l.ctx.Err() == nil {
 		if left := time.Until(p.deadline); left > 0 {
 			return p.value, int((left + time.Second - 1) / time.Second)
@@ -68,8 +68,14 @@ func (l *Link) PendingInvite() (string, int) {
 }
 
 func (l *Link) Invite() string {
-	value, _ := l.PendingInvite()
+	value, _ := l.pendingInvite()
 	return value
+}
+
+// Keep the public bridge compatible with gomobile's single-value ABI.
+func (l *Link) InviteSeconds() int {
+	_, seconds := l.pendingInvite()
+	return seconds
 }
 
 func (l *Link) Next() *Event {

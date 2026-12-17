@@ -52,8 +52,7 @@ func SparkInvite(n C.uintptr_t) *C.char { return C.CString(lookup(n).Invite()) }
 
 //export SparkInviteSeconds
 func SparkInviteSeconds(n C.uintptr_t) C.int {
-	_, seconds := lookup(n).PendingInvite()
-	return C.int(seconds)
+	return C.int(lookup(n).InviteSeconds())
 }
 
 //export SparkNext

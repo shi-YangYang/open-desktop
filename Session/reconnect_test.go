@@ -26,11 +26,11 @@ func TestOfflineBudget(t *testing.T) {
 		})}
 		l := start("https://relay.example.invalid", grant{}, [32]byte{}, "invite", true)
 		defer l.cancel()
-		if value, seconds := l.PendingInvite(); value != "invite" || seconds != 300 {
+		if value, seconds := l.Invite(), l.InviteSeconds(); value != "invite" || seconds != 300 {
 			t.Fatal("missing countdown")
 		}
 		time.Sleep(299 * time.Second)
-		if _, seconds := l.PendingInvite(); seconds != 1 {
+		if seconds := l.InviteSeconds(); seconds != 1 {
 			t.Fatal("countdown did not follow the original deadline")
 		}
 		time.Sleep(2 * time.Second)

@@ -132,10 +132,10 @@ func (p *panel) handler(addr, route string) http.Handler {
 		p.last = time.Now()
 		invite, seconds := "", 0
 		if p.link != nil {
-			invite, seconds = p.link.PendingInvite()
+			invite, seconds = p.link.Invite(), p.link.InviteSeconds()
 		}
 		if seconds == 0 {
-			p.qr = ""
+			invite, p.qr = "", ""
 		}
 		status := object{
 			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
