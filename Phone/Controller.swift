@@ -5,7 +5,15 @@ import ImageIO
 final class Viewer: ObservableObject {
     static let main = WindowTarget(id:"$main-display",app:"主显示器",title:"")
     @Published private(set) var targets = [main]
-    @Published private(set) var selected = main.id
+    @Published private(set) var selected = main
+    @Published private(set) var pictureIssue = ""
+    private var resumeAfterList = false
+
+    // Window identifiers can be reused. Never switch to a different window
+    // or to the whole desktop if a previous source is no longer listed.
+    var canRetry: Bool {
+        online && targets.contains { $0.id == selected.id && $0.app == selected.app && $0.title == selected.title }
+    }
     @Published private(set) var image: CGImage?
     @Published private(set) var active = false
     @Published private(set) var online = false
@@ -34,18 +42,30 @@ final class Viewer: ObservableObject {
                     switch event.kind {
                     case "connected":
                         online = true
-                        status = "正在获取画面…"
-                        try await link.send("select",selected)
-                        try await link.send("list")
+                        error = ""
+                        resumeAfterList = selected.id != Self.main.id
+                        status = resumeAfterList ? "正在确认原画面…" : "正在获取画面…"
+                        if !resumeAfterList { try? await link.send("select", selected.id) }
+                        try? await link.send("list")
                     case "offline":
                         clearFrame()
                         online = false
+                        resumeAfterList = false
+                        pictureIssue = ""
+                        targets = [Self.main]
                         status = event.body
                     case "ended": disconnect(event.body);return
-                    case "targets": targets = [Self.main] + (try event.decode([WindowTarget].self))
+                    case "targets":
+                        var ids: Set<String> = [Self.main.id]
+                        let fresh = try event.decode([WindowTarget].self)
+                        targets = [Self.main] + fresh.filter { !$0.id.isEmpty && ids.insert($0.id).inserted }
+                        if resumeAfterList {
+                            if canRetry { select(selected) }
+                            else { pausePicture("原窗口已关闭或发生变化，请从“画面”重新选择。") }
+                        }
                     case "receipt":
                         if let reason = try event.decode(Receipt.self).reason {error = reason}
-                    case "problem": error = event.body
+                    case "problem": pausePicture(event.body)
                     case "frame","directFrame":
                         await display(event,from:link)
                     default: break
@@ -59,13 +79,13 @@ final class Viewer: ObservableObject {
     }
 
     private func display(_ event:NetworkEvent,from link:Transport) async {
+        let epoch = selection
         do {
             let info = try event.decode(FrameInfo.self)
-            guard info.source == selected else {
+            guard online, pictureIssue.isEmpty, !resumeAfterList, info.source == selected.id else {
                 try await link.send("seen",info.id.uuidString)
                 return
             }
-            let epoch = selection
             let picture:CGImage?
             if info.codec == "avc" {
                 let sample = DesktopFrame(id:info.id,jpeg:Data(),target:info.source,
@@ -91,25 +111,38 @@ final class Viewer: ObservableObject {
             }
             try await link.send("seen",info.id.uuidString)
         } catch {
-            guard socket === link,!Task.isCancelled else {return}
-            decoder = WindowVideoDecoder()
-            current = nil
+            guard socket === link, epoch == selection, !Task.isCancelled else {return}
+            clearFrame()
             status = "正在恢复画面…"
             try? await link.send("refresh")
         }
     }
 
+    private func pausePicture(_ reason: String) {
+        clearFrame()
+        resumeAfterList = false
+        pictureIssue = reason.isEmpty ? "请选择可用的显示器或窗口。" : reason
+        status = "画面已暂停"
+    }
     func refresh() {
-        guard let socket else {return}
+        guard online,let socket else {return}
         Task {try? await socket.send("list")}
     }
-    func select(_ id:String) {
-        guard online,let socket else {return}
+    func select(_ target: WindowTarget) {
+        guard online, let socket, targets.contains(where: {
+            $0.id == target.id && $0.app == target.app && $0.title == target.title
+        }) else { return }
         clearFrame()
-        selected = id
+        resumeAfterList = false
+        pictureIssue = ""
+        selected = target
         status = "正在切换画面…"
         error = ""
-        Task {try? await socket.send("select",id)}
+        let epoch = selection
+        Task {
+            guard epoch == selection, self.socket === socket else { return }
+            try? await socket.send("select",target.id)
+        }
     }
     func send(_ gesture:Gesture) {
         guard let frame = current, let link = socket, online else {return}
@@ -154,7 +187,9 @@ final class Viewer: ObservableObject {
         online = false
         status = ""
         error = reason
-        selected = Self.main.id
+        selected = Self.main
+        resumeAfterList = false
+        pictureIssue = ""
         targets = [Self.main]
     }
 }
@@ -179,7 +214,7 @@ struct Controller: View {
                 HStack {
                     Menu {
                         ForEach(model.targets) { target in
-                            Button { model.select(target.id) } label: {
+                            Button { model.select(target) } label: {
                                 Label(target.title.isEmpty ? target.app : "\(target.app) · \(target.title)",
                                       systemImage:target.isDisplay ? "display" : "macwindow")
                             }
@@ -195,7 +230,18 @@ struct Controller: View {
                 }
                 ZStack {
                     Color.black
-                    if let image = model.image { canvas(image) }
+                    if !model.pictureIssue.isEmpty {
+                        VStack(spacing:12) {
+                            Image(systemName:"display.trianglebadge.exclamationmark").font(.title2)
+                            Text(model.pictureIssue).font(.callout).multilineTextAlignment(.center).lineLimit(4)
+                            HStack {
+                                if model.canRetry {
+                                    Button("重试画面") { model.select(model.selected) }.buttonStyle(.borderedProminent)
+                                }
+                                Button("刷新列表") { model.refresh() }.buttonStyle(.bordered)
+                            }
+                        }.foregroundStyle(.white).tint(.blue).padding()
+                    } else if let image = model.image { canvas(image) }
                     else { ProgressView().tint(.white) }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:10))
                 inputBar.disabled(model.image == nil)
