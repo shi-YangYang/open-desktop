@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	maxVideo = 3_400_000
-	maxBody  = 64*1024 - 128
+	maxVideo     = 3_400_000
+	maxSendCache = 512 << 10
+	maxBody      = 64*1024 - 128
 )
 
 var badPacket = errors.New("无效的远程桌面数据")
@@ -56,6 +57,7 @@ type wire struct {
 	maxRead int
 	conn    *websocket.Conn
 	sendMu  sync.Mutex
+	sendBuf []byte // owned by the synchronous writer under sendMu
 	tx, rx  direction
 }
 
@@ -155,12 +157,15 @@ func (w *wire) handshake(l *Link, id, role, other string) error {
 // One small header followed by raw AVCC/JPEG. Seal in-place, no Base64 or
 // nested serialization of pictures. Only control messages carry JSON.
 func pack(kind, body string, data []byte) []byte {
-	return packet(0, kind, body, data)
+	return packet(nil, 0, kind, body, data)
 }
 
-func packet(prefix int, kind, body string, data []byte) []byte {
-	n := 5 + len(kind) + len(body) + len(data)
-	b := make([]byte, prefix+5, prefix+n+16)
+func packet(buf []byte, prefix int, kind, body string, data []byte) []byte {
+	need := prefix + 5 + len(kind) + len(body) + len(data) + 16
+	if cap(buf) < need {
+		buf = make([]byte, need)
+	}
+	b := buf[:prefix+5]
 	b[prefix] = byte(len(kind))
 	binary.BigEndian.PutUint32(b[prefix+1:], uint32(len(body)))
 	b = append(b, kind...)
@@ -182,12 +187,17 @@ func unpack(b []byte) (*Event, error) {
 	return e, nil
 }
 func (w *wire) send(kind, body string, data []byte) error {
-	b := packet(4, kind, body, data)
-	binary.BigEndian.PutUint32(b, uint32(len(b)-4+w.tx.box.Overhead()))
 	w.sendMu.Lock()
 	defer w.sendMu.Unlock()
+	// The caller and the receive queue retain their own bytes. Only reuse
+	// the encrypted send buffer, never the input or a delivered Event.
+	b := packet(w.sendBuf, 4, kind, body, data)
+	binary.BigEndian.PutUint32(b, uint32(len(b)-4+w.tx.box.Overhead()))
 	sealed := w.tx.box.Seal(b[4:4], w.tx.nonce(), b[4:], b[:4])
 	b = b[:4+len(sealed)]
+	if cap(b) <= maxSendCache {
+		w.sendBuf = b[:0]
+	}
 	w.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	return w.conn.WriteMessage(websocket.BinaryMessage, b)
 }
