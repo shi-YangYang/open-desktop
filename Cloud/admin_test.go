@@ -199,6 +199,9 @@ func TestReleaseLifecycle(t *testing.T) {
 	c.upload(bad, payload, 400)
 	c.upload(m, []byte("mismatch!"), 400)
 	c.upload(m, payload, 204)
+	// Neither a duplicate nor a downgrade needs to transfer its package.
+	// The same signed manifest is accepted again only after withdrawal.
+	c.upload(m, nil, 409)
 	if m2, e := update.Decode(bytes.NewReader(c.do("GET", path, "", nil, 200)), pub); e != nil || m2 != m {
 		t.Fatal("published metadata")
 	}
@@ -212,6 +215,7 @@ func TestReleaseLifecycle(t *testing.T) {
 	previous := m
 	previous.Version = "1.1.9"
 	previous.Sign(priv)
+	c.upload(previous, nil, 409)
 	c.upload(previous, payload, 409)
 	c.do("POST", "/v1/admin/releases/android-arm64/1.1.9/withdraw", "", nil, 409)
 	if b := c.do("GET", path+"/"+m.SHA256, "", nil, 200); !bytes.Equal(b, payload) {

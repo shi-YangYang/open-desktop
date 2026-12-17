@@ -145,6 +145,18 @@ func (r *repository) stagePackage(m update.Manifest, src io.Reader) (string, err
 	return f.Name(), nil
 }
 
+// Called with r.mu held. A withdrawn version can be re-listed only
+// with its original signed manifest. Recheck after staging as well.
+func (r *repository) conflicts(m update.Manifest) bool {
+	old, ok := r.byTarget[m.Target]
+	if !ok {
+		return false
+	}
+	before, _ := update.Number(old.Manifest.Version)
+	after, _ := update.Number(m.Version)
+	return before > after || before == after && (old.Live || old.Manifest != m)
+}
+
 func (r *repository) publish(ctx context.Context, m update.Manifest, tmp string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -153,14 +165,10 @@ func (r *repository) publish(ctx context.Context, m update.Manifest, tmp string)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	old, ok := r.byTarget[m.Target]
-	if ok {
-		before, _ := update.Number(old.Manifest.Version)
-		after, _ := update.Number(m.Version)
-		if before > after || before == after && (old.Live || old.Manifest != m) {
-			return conflict
-		}
+	if r.conflicts(m) {
+		return conflict
 	}
+	old, ok := r.byTarget[m.Target]
 	if m.Size > 0 {
 		if err := os.Rename(tmp, r.object(m)); err != nil {
 			return err
@@ -219,6 +227,15 @@ func (a *console) upload(w http.ResponseWriter, req *http.Request) {
 	m, e := update.Decode(meta, r.key)
 	if e != nil {
 		fail(w, 400, e.Error())
+		return
+	}
+	// Reject known conflicts after checking the signature, before opening
+	// a temporary file or streaming potentially hundreds of MiB to disk.
+	r.mu.RLock()
+	blocked := r.conflicts(m)
+	r.mu.RUnlock()
+	if blocked {
+		fail(w, http.StatusConflict, conflict.Error())
 		return
 	}
 	tmp := ""
