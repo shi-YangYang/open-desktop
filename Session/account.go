@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	renewEvery  = 30 * time.Second
+	renewEvery  = 5 * time.Minute
+	policyEvery = 30 * time.Second
 	maxLoginTTL = 24 * time.Hour
 	policyTTL   = 2 * time.Minute // guests must still recheck if enterprise login becomes required
 )
@@ -29,6 +30,7 @@ type Account struct {
 	ctx                   context.Context
 	cancel                context.CancelFunc
 	expires               time.Time
+	retrying              bool
 }
 
 // Set by the client build scripts, not by the end user's environment.
@@ -59,6 +61,7 @@ func (reply loginReply) deadline(sent time.Time) (time.Time, error) {
 
 var loginRequired = errors.New("请先完成钉钉登录")
 var loginExpired = errors.New("登录已失效，请重新连接")
+var busy = errors.New("登录请求较多，请稍后再试")
 var unavailable = errors.New("无法验证中转服务，请检查 HTTPS 地址和网络")
 var invalidResponse = errors.New("中转服务未返回有效的登录信息，请检查服务版本")
 
@@ -101,8 +104,8 @@ func authCall(ctx context.Context, server, path, token, pin string) (loginReply,
 	case 409:
 		return result, errors.New("钉钉登录配置已变更或不完整，请重新连接服务")
 	case 429:
-		return result, errors.New("登录请求较多，请稍后再试")
-	case 502, 503, 504:
+		return result, busy
+	case 408, 500, 502, 503, 504:
 		return result, unavailable
 	case 200:
 		if json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&result) == nil {
@@ -130,6 +133,7 @@ func (a *Account) reset(reason string) {
 	a.proof, a.token = "", ""
 	a.cancel, a.ctx = nil, nil
 	a.expires = time.Time{}
+	a.retrying = false
 }
 
 func (a *Account) checkExpiry() {
@@ -148,7 +152,7 @@ func (a *Account) snapshot(browser string, err error) string {
 	}
 	b, _ := json.Marshal(map[string]any{
 		"phase": a.phase, "server": a.server, "authenticated": a.token != "",
-		"url": browser, "error": message,
+		"url": browser, "error": message, "retrying": a.retrying,
 	})
 	return string(b)
 }
@@ -285,17 +289,31 @@ func (a *Account) enter(token string, deadline time.Time) {
 	a.phase, a.token, a.proof, a.reason = "ready", token, "", ""
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.expires = deadline
+	a.retrying = false
 	go a.watch(a.ctx, a.server, token, deadline, renewEvery)
 }
 
-// Missed heartbeats may be retried only inside the previously confirmed
-// window. The server independently closes pairings on expiry or policy change.
+// Guests poll policy separately: their 2-minute access window is not a
+// DingTalk login. Keep older relays with short login leases usable too.
+func renewDelay(token string, lifetime, interval time.Duration) time.Duration {
+	if token == "" || lifetime < 2*interval {
+		return min(interval, policyEvery, max(time.Second, lifetime/2))
+	}
+	return interval
+}
+
+// A temporary outage cannot extend a login. Retry while the last confirmed
+// lease is valid, without bunching up heartbeats after sleep or a slow reply.
 func (a *Account) watch(ctx context.Context, server, token string, deadline time.Time, interval time.Duration) {
+	start := time.Now()
+	period := renewDelay(token, deadline.Sub(start), interval)
+	next := start.Add(period)
+	var retry time.Duration
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(min(interval, time.Until(deadline))):
+		case <-time.After(min(time.Until(next), time.Until(deadline))):
 		}
 		sent := time.Now()
 		if !sent.Before(deadline) {
@@ -311,7 +329,16 @@ func (a *Account) watch(ctx context.Context, server, token string, deadline time
 		if ctx.Err() != nil {
 			return
 		}
-		if errors.Is(err, unavailable) {
+		if errors.Is(err, unavailable) || errors.Is(err, busy) {
+			a.mu.Lock()
+			if ctx != a.ctx {
+				a.mu.Unlock()
+				return
+			}
+			a.retrying = true
+			a.mu.Unlock()
+			retry = min(period, max(15*time.Second, retry*2))
+			next = time.Now().Add(retry)
 			continue
 		}
 		if err != nil {
@@ -334,7 +361,11 @@ func (a *Account) watch(ctx context.Context, server, token string, deadline time
 			return
 		}
 		a.expires = deadline
+		a.retrying = false
 		a.mu.Unlock()
+		retry = 0
+		period = renewDelay(token, deadline.Sub(sent), interval)
+		next = sent.Add(period)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

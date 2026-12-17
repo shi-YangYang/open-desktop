@@ -45,7 +45,7 @@ export function LoginPolicy({ data, review }: { data: DingTalk; review: (action:
             </div>
           : <Message type="warning">启用前，请在中转服务配置钉钉应用的 Client ID、Client Secret 和 HTTPS 访问地址。</Message>}
         <div className="policy-actions">
-          <small>每 30 秒心跳一次。每次成功后，登录有效期从当时起延长至 24 小时。</small>
+          <small>每 5 分钟续期一次。登录在最后一次成功续期的 24 小时后到期。</small>
           <Button type="submit" variant="primary" disabled={!valid || unchanged}>保存设置</Button>
         </div>
       </form>
