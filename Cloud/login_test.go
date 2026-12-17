@@ -103,8 +103,11 @@ func (c *loginTest) enable() {
 func (c *loginTest) authorize(code string) string {
 	c.t.Helper()
 	w := c.call("POST", "/v1/auth/dingtalk/start", "", "", "", nil, 200)
-	var start struct{ URL, Proof string }
-	if json.Unmarshal(w.Body.Bytes(), &start) != nil || len(start.Proof) != 43 || strings.Contains(start.URL, start.Proof) {
+	var start struct {
+		URL, Proof string
+		TTL        int64 `json:"ttlMs"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &start) != nil || len(start.Proof) != 43 || start.TTL != loginWindow.Milliseconds() || strings.Contains(start.URL, start.Proof) {
 		c.t.Fatal("invalid sign-in request")
 	}
 	u, err := url.Parse(start.URL)

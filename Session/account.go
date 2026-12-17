@@ -14,10 +14,11 @@ import (
 )
 
 const (
-	renewEvery  = 5 * time.Minute
-	policyEvery = 30 * time.Second
-	maxLoginTTL = 24 * time.Hour
-	policyTTL   = 2 * time.Minute // guests must still recheck if enterprise login becomes required
+	renewEvery      = 5 * time.Minute
+	policyEvery     = 30 * time.Second
+	maxLoginTTL     = 24 * time.Hour
+	maxConfirmation = 5 * time.Minute
+	policyTTL       = 2 * time.Minute // guests must still recheck if enterprise login becomes required
 )
 
 // Account belongs to one running app. Display snapshots contain no provider,
@@ -60,6 +61,7 @@ func (reply loginReply) deadline(sent time.Time) (time.Time, error) {
 }
 
 var loginRequired = errors.New("请先完成钉钉登录")
+var confirmationExpired = errors.New("本次确认已失效，请重新授权")
 var loginExpired = errors.New("登录已失效，请重新连接")
 var policyChanged = errors.New("钉钉登录配置已变更或不完整，请重新连接服务")
 var busy = errors.New("登录请求较多，请稍后再试")
@@ -100,7 +102,7 @@ func authCall(ctx context.Context, server, path, token, pin string) (loginReply,
 		return result, loginExpired
 	case 400:
 		if path == "dingtalk/finish" {
-			return result, errors.New("确认码不正确，请重试")
+			return result, errors.New("请先在浏览器完成授权，再核对 8 位确认码")
 		}
 	case 409:
 		return result, policyChanged
@@ -154,8 +156,15 @@ func (a *Account) expireAccess() {
 }
 
 func (a *Account) checkExpiry() {
-	if a.phase == "ready" && !time.Now().Before(a.expires) {
+	if time.Now().Before(a.expires) {
+		return
+	}
+	switch a.phase {
+	case "ready":
 		a.expireAccess()
+	case "confirm":
+		a.reset(confirmationExpired.Error())
+		a.phase = "login"
 	}
 }
 
@@ -167,13 +176,18 @@ func (a *Account) snapshot(browser string, err error) string {
 	if err != nil {
 		message = err.Error()
 	}
-	var expiresAt int64
+	var expiresAt, confirmExpiresAt int64
 	if a.token != "" {
 		expiresAt = a.expires.Unix()
+	} else if a.phase == "confirm" {
+		confirmExpiresAt = a.expires.Unix()
+	} else {
+		browser = ""
 	}
 	b, _ := json.Marshal(map[string]any{
 		"phase": a.phase, "server": a.server, "authenticated": a.token != "",
 		"url": browser, "error": message, "retrying": a.retrying, "expiresAt": expiresAt,
+		"confirmExpiresAt": confirmExpiresAt,
 	})
 	return string(b)
 }
@@ -232,6 +246,13 @@ func (a *Account) connect(ctx context.Context, input string, resume bool) error 
 
 func (a *Account) perform(op, input string) (string, error) {
 	a.mu.Lock()
+	if op == "confirm" && a.phase == "confirm" {
+		a.checkExpiry()
+		if a.phase != "confirm" {
+			a.mu.Unlock()
+			return "", confirmationExpired
+		}
+	}
 	phase, server, proof, token := a.phase, a.server, a.proof, a.token
 	if op == "logout" || (op == "cancel" && phase == "confirm") {
 		a.reset("")
@@ -263,6 +284,7 @@ func (a *Account) perform(op, input string) (string, error) {
 	case op == "connect" && phase == "server":
 		return "", a.connect(ctx, input, true)
 	case op == "login" && phase == "login":
+		sent := time.Now()
 		result, err := authCall(ctx, server, "dingtalk/start", "", "")
 		if errors.Is(err, policyChanged) {
 			// A managed build has no server switch. Let the reconnect button
@@ -279,8 +301,20 @@ func (a *Account) perform(op, input string) (string, error) {
 			dest.Path != "/v1/auth/dingtalk/authorize" || dest.Fragment != "" || len(dest.Query().Get("request")) != 43 || len(result.Proof) != 43 {
 			return "", errors.New("授权地址与中转服务不一致，请检查 HTTPS 访问地址")
 		}
+		// Older relays did not report a TTL. The confirmation window starts
+		// with this request, never when the user comes back from the browser.
+		if result.TTL == 0 {
+			result.TTL = maxConfirmation.Milliseconds()
+		}
+		if result.TTL < 0 || result.TTL > maxConfirmation.Milliseconds() {
+			return "", invalidResponse
+		}
+		deadline := sent.Add(time.Duration(result.TTL) * time.Millisecond)
+		if !time.Now().Before(deadline) {
+			return "", confirmationExpired
+		}
 		a.mu.Lock()
-		a.proof, a.phase = result.Proof, "confirm"
+		a.proof, a.phase, a.reason, a.expires = result.Proof, "confirm", "", deadline
 		a.mu.Unlock()
 		return result.URL, nil
 	case op == "confirm" && phase == "confirm":
@@ -292,8 +326,10 @@ func (a *Account) perform(op, input string) (string, error) {
 		if err != nil {
 			if errors.Is(err, loginExpired) {
 				a.mu.Lock()
-				a.phase, a.proof = "login", ""
+				a.reset(confirmationExpired.Error())
+				a.phase = "login"
 				a.mu.Unlock()
+				return "", confirmationExpired
 			}
 			return "", err
 		}

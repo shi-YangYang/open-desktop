@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -141,4 +142,48 @@ func TestLivePolicySwitch(t *testing.T) {
 			t.Fatal("policy change at sign-in must allow retry against the same relay")
 		}
 	})
+}
+
+func TestConfirmationDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name, field, op string
+		window          time.Duration
+	}{
+		{"shorter", `,"ttlMs":90000`, "status", 90 * time.Second},
+		{"legacy", "", "confirm", 5 * time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				before := httpClient
+				defer func() { httpClient = before }()
+				a := NewAccount()
+				defer a.Close()
+				a.server, a.phase = "https://fixture.invalid", "login"
+				began := time.Now()
+				httpClient = &http.Client{Transport: heartbeatStub(func(r *http.Request) *http.Response {
+					if r.URL.Path != "/v1/auth/dingtalk/start" {
+						t.Fatal("stale confirmation reached the network")
+					}
+					time.Sleep(2 * time.Second)
+					data := fmt.Sprintf(`{"url":"%s/v1/auth/dingtalk/authorize?request=%s","proof":%q%s}`, a.server, strings.Repeat("x", 43), strings.Repeat("y", 43), tt.field)
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}
+				})}
+				var view struct {
+					Phase, URL, Error           string
+					ConfirmExpiresAt, ExpiresAt int64
+				}
+				if json.Unmarshal([]byte(a.Action("login", "")), &view) != nil || view.Phase != "confirm" || view.URL == "" || view.ExpiresAt != 0 || view.ConfirmExpiresAt != began.Add(tt.window).Unix() {
+					t.Fatal("wrong display deadline")
+				}
+				time.Sleep(tt.window - 2*time.Second - time.Millisecond)
+				if a.Action("status", "") == "" || a.phase != "confirm" {
+					t.Fatal("request ended early")
+				}
+				time.Sleep(time.Millisecond)
+				if json.Unmarshal([]byte(a.Action(tt.op, "")), &view) != nil || view.Phase != "login" || view.URL != "" || view.ConfirmExpiresAt != 0 || view.Error != confirmationExpired.Error() || a.proof != "" {
+					t.Fatal("expired confirmation must return to the login page")
+				}
+			})
+		})
+	}
 }

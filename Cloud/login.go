@@ -79,7 +79,10 @@ func (g *gateway) startLogin(w http.ResponseWriter, r *http.Request) {
 	g.mu.Unlock()
 	// The proof stays in the native app. A forwarded browser URL alone cannot
 	// sign in a different computer: the browser displays a one-use confirmation.
-	respond(w, map[string]string{"url": a.provider.origin + "/v1/auth/dingtalk/authorize?request=" + launch, "proof": proof})
+	respond(w, map[string]any{
+		"url":   a.provider.origin + "/v1/auth/dingtalk/authorize?request=" + launch,
+		"proof": proof, "ttlMs": loginWindow.Milliseconds(),
+	})
 }
 
 func loginCookie(value string, age int) *http.Cookie {
@@ -110,7 +113,7 @@ var successPage = template.Must(template.New("complete").Parse(`<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>钉钉验证 · spark-sharkode</title>
 <style>body{font:16px/1.6 system-ui;margin:0;background:#f4f7fc;color:#192742}main{margin:12vh auto;padding:28px;max-width:360px}h1{font-size:23px}b{display:block;background:white;border:1px solid #d8e1f4;border-radius:16px;padding:18px;text-align:center;letter-spacing:.13em;font-size:32px;color:#1664ed;user-select:all}</style>
-<main>spark-sharkode<h1>钉钉身份已确认</h1><b>{{.}}</b><p>回到发起登录的客户端，输入以上确认码。请勿将它转发给任何人。</p></main></html>`))
+<main>spark-sharkode<h1>钉钉身份已确认</h1><b>{{.}}</b><p>请在发起登录后 5 分钟内，回到原客户端输入确认码。请勿转发。</p></main></html>`))
 
 func (g *gateway) callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -187,15 +190,24 @@ func (g *gateway) finishLogin(w http.ResponseWriter, r *http.Request) {
 	a := &g.login
 	item := a.pending[id]
 	now := time.Now()
-	if item == nil || !now.Before(item.deadline) || !now.Before(item.authorizedUntil) {
+	if item != nil && now.Before(item.deadline) && item.authorizedUntil.IsZero() {
 		g.mu.Unlock()
-		fail(w, 410, "登录未完成或已过期，请重新登录")
+		fail(w, 400, "请先在浏览器完成钉钉授权")
+		return
+	}
+	if item == nil || !now.Before(item.deadline) || !now.Before(item.authorizedUntil) {
+		delete(a.pending, id)
+		g.mu.Unlock()
+		fail(w, 410, "本次确认已失效，请重新授权")
 		return
 	}
 	if !matches(item.pin, in.PIN) {
 		item.attempts++
 		if item.attempts >= 5 {
 			delete(a.pending, id)
+			g.mu.Unlock()
+			fail(w, 410, "本次确认已失效，请重新授权")
+			return
 		}
 		g.mu.Unlock()
 		fail(w, 400, "确认码不正确")
