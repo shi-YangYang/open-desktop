@@ -54,9 +54,14 @@ export async function service({ run, launch, out, buildOnly, web, port }) {
     }
     env.SPARK_SHARKODE_ADDR = `127.0.0.1:${port}`
     env.SPARK_SHARKODE_KEY = key('relay')
+    env.SPARK_SHARKODE_RELEASE_DIR = resolve(out, 'releases')
     if (web) {
       env.SPARK_SHARKODE_ADMIN_KEY = key('admin')
-      env.SPARK_SHARKODE_RELEASE_DIR = resolve(out, 'releases')
+      // Only explicitly configured test app credentials reach the dev relay.
+      for (const name of ['PUBLIC_URL', 'DINGTALK_CLIENT_ID', 'DINGTALK_CLIENT_SECRET']) {
+        const value = process.env[`SPARK_SHARKODE_DEV_${name}`]
+        if (value) env[`SPARK_SHARKODE_${name}`] = value
+      }
     }
     console.log(`本地地址：http://${env.SPARK_SHARKODE_ADDR}${web ? '/admin/' : '/health'}（Ctrl+C 停止）`)
     await launch(file, env)
