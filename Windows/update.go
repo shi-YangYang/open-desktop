@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"debug/buildinfo"
 	"encoding/json"
 	"errors"
@@ -9,12 +10,14 @@ import (
 	"path/filepath"
 	"time"
 
+	"spark-sharkode/Session"
 	"spark-sharkode/Update"
 )
 
 type updater struct {
 	server    string
 	offer     *update.Manifest
+	transfer  *session.DownloadTask
 	checking  bool // background metadata lookup must never block sharing
 	busy      bool // exclusive package transfer / installation
 	installed string
@@ -122,7 +125,24 @@ func (p *panel) finishUpdate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.update.busy = false
+	p.update.transfer = nil
 	p.last = time.Now()
+}
+
+func (p *panel) cancelUpdate(w http.ResponseWriter, r *http.Request) {
+	var input struct{ Signature string }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&input) != nil || input.Signature == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	p.mu.Lock()
+	task, offer := p.update.transfer, p.update.offer
+	p.mu.Unlock()
+	if task == nil || offer == nil || input.Signature != offer.Signature || !task.Cancel() {
+		writeUpdate(w, http.StatusConflict, object{"error": "当前没有可停止的下载，请等待操作结果。"})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Keep a local backup of the running portable client. Nothing is executed on
@@ -200,7 +220,26 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 	if input.Action == "save" {
 		directory = os.TempDir()
 	}
-	path, e := update.Download(r.Context(), server, *m, directory)
+	task, e := p.account.NewDownload()
+	if e != nil {
+		writeUpdate(w, 409, object{"error": "登录状态已变更，请重新检查更新"})
+		return
+	}
+	defer task.Cancel()
+	if !stillCurrent() {
+		return
+	}
+	stop := context.AfterFunc(r.Context(), func() { task.Cancel() })
+	defer stop()
+	manifest, e := json.Marshal(m)
+	if e != nil {
+		writeUpdate(w, 400, object{"error": "请重新检查更新"})
+		return
+	}
+	p.mu.Lock()
+	p.update.transfer = task
+	p.mu.Unlock()
+	path, e := task.Start(string(manifest), directory)
 	if e != nil {
 		writeUpdate(w, 400, object{"error": e.Error()})
 		return

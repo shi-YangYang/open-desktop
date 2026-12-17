@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"spark-sharkode/Update"
 )
 
 func TestPanelRequiresLogin(t *testing.T) {
@@ -29,7 +31,7 @@ func TestPanelRequiresLogin(t *testing.T) {
 		}
 		return w
 	}
-	for _, op := range []string{"start", "updates/auto", "updates/check", "updates/install"} {
+	for _, op := range []string{"start", "updates/auto", "updates/check", "updates/install", "updates/cancel"} {
 		check("POST", op, "{}", http.StatusUnauthorized)
 	}
 	for _, op := range []string{"account", "status"} {
@@ -105,5 +107,15 @@ func TestStartupCheckDoesNotBlockSharing(t *testing.T) {
 	release()
 	if <-result != 200 || readUpdateServer() != "" {
 		t.Fatal("late check overwrote the user's choice")
+	}
+	task, err := p.account.NewDownload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer task.Cancel()
+	p.update.transfer = task
+	p.update.offer = &update.Manifest{Signature: "fixture"}
+	if post("updates/cancel", `{"signature":"stale"}`) != 409 || post("updates/cancel", `{"signature":"fixture"}`) != 204 || task.Cancel() {
+		t.Fatal("cancellation must match the active offer and apply only once")
 	}
 }

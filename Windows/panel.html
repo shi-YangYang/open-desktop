@@ -76,6 +76,9 @@ section{width:min(100%,670px);margin:auto}
 #logout,#check{justify-self:start}
 #updates label{display:flex;align-items:center;gap:8px;font-weight:400}
 #auto{margin:0;accent-color:var(--blue);width:17px;height:17px}
+#transfer{display:grid;gap:10px}
+#transfer progress{width:100%;height:9px;accent-color:var(--blue)}
+#stop-download{justify-self:start}
 #newnotes{white-space:pre-wrap;max-height:160px;overflow:auto;margin-bottom:14px}
 @media(max-width:760px){
   #desktop{grid-template-columns:155px minmax(0,1fr)}
@@ -180,6 +183,10 @@ section{width:min(100%,670px);margin:auto}
         <small id="preference-error" role="alert" hidden></small>
         <button id="check" class="light">检查更新</button>
         <p id="update-message" role="status"></p>
+        <div id="transfer" hidden>
+          <progress id="download-bar" aria-label="安装包下载进度" max="100"></progress>
+          <button id="stop-download" class="light">停止下载</button>
+        </div>
         <div id="offer" hidden><p id="newnotes"></p>
           <button id="install">下载并更新</button> <button id="save" class="light">另存新版</button>
         </div>
@@ -366,6 +373,7 @@ async function statusNow() {
     }
     $('active').hidden = !data.active;
     showInvite(data,started);
+    showDownload(data.download);
   } catch {
     if(version===revision&&!authBusy)serviceUnavailable();
   } finally {
@@ -445,20 +453,57 @@ async function check(){
     if(request===checkRequest){checkRequest=null;$('check').disabled=false;}
   }
 }
+let transfer=null;
+function showDownload(data){
+  if(!transfer||transfer.stopping||!data||!(data.size>0))return;
+  const percent=Math.min(100,Math.floor(data.received*100/data.size));
+  const mib=n=>(n/1048576).toFixed(1);
+  $('download-bar').value=percent;
+  $('update-message').textContent=percent<100
+    ?'正在下载 '+percent+'% · '+mib(data.received)+' / '+mib(data.size)+' MiB'
+    :'正在校验安装包…';
+}
+$('stop-download').onclick=async()=>{
+  const current=transfer;
+  if(!current||current.stopping)return;
+  current.stopping=true;
+  $('stop-download').disabled=true;
+  $('update-message').textContent='正在停止下载…';
+  try{await updateRequest('cancel',{signature:current.release.signature});}
+  catch(e){
+    if(transfer!==current)return;
+    current.stopping=false;
+    $('stop-download').disabled=false;
+    $('update-message').textContent=e.message;
+  }
+};
 async function download(action){
-  if(!offered)return;
-  if(action==='install'&&!confirm('更新至 v'+offered.version+'？将备份并替换当前程序，重新启动后生效。'))return;
-  updating(true);$('update-message').textContent='正在下载并校验签名…';
+  if(!offered||transfer)return;
+  const release=offered,stamp=updateEpoch;
+  if(action==='install'&&!confirm('更新至 v'+release.version+'？将备份并替换当前程序，重新启动后生效。'))return;
+  transfer={release,stopping:false};
+  updating(true);
+  $('transfer').hidden=false;
+  $('download-bar').removeAttribute('value');
+  $('stop-download').disabled=false;
+  $('update-message').textContent='正在准备下载…';
   try{
-    const res=await updateRequest('install',{version:offered.version,signature:offered.signature,action});
+    const res=await updateRequest('install',{version:release.version,signature:release.signature,action});
+    if(stamp!==updateEpoch)return;
     if(action==='save'){
-      const url=URL.createObjectURL(await res.blob()),a=document.createElement('a');
-      a.href=url;a.download='spark-sharkode-'+offered.version+'-windows-amd64.exe';a.click();
+      const blob=await res.blob();
+      if(stamp!==updateEpoch)return;
+      const url=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=url;a.download='spark-sharkode-'+release.version+'-windows-amd64.exe';a.click();
       setTimeout(()=>URL.revokeObjectURL(url),30000);
       $('update-message').textContent='校验通过，请保存新版并关闭旧程序。';
     }else{await statusNow();}
-  }catch(e){$('update-message').textContent=e.message;}
-  finally{updating(false);}
+  }catch(e){if(stamp===updateEpoch)$('update-message').textContent=e.message;}
+  finally{
+    transfer=null;
+    $('transfer').hidden=true;
+    updating(false);
+  }
 }
 $('check').onclick=check;
 $('install').onclick=()=>download('install');

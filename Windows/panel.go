@@ -137,8 +137,13 @@ func (p *panel) handler(addr, route string) http.Handler {
 		if seconds == 0 {
 			invite, p.qr = "", ""
 		}
+		var download object
+		if task, offer := p.update.transfer, p.update.offer; task != nil && offer != nil {
+			download = object{"received": task.Received(), "size": offer.Size}
+		}
 		status := object{
-			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
+			"download": download,
+			"account":  p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
 			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
 		}
 		p.mu.Unlock()
@@ -149,6 +154,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 	mux.HandleFunc("POST "+route+"updates/auto", p.signedIn(p.saveAutoCheck))
 	mux.HandleFunc("POST "+route+"updates/check", p.signedIn(p.checkUpdate))
 	mux.HandleFunc("POST "+route+"updates/install", p.signedIn(p.installUpdate))
+	mux.HandleFunc("POST "+route+"updates/cancel", p.signedIn(p.cancelUpdate))
 	mux.HandleFunc("POST "+route+"start", p.signedIn(p.open))
 	mux.HandleFunc("POST "+route+"stop", func(w http.ResponseWriter, r *http.Request) { p.stop(); w.WriteHeader(204) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
