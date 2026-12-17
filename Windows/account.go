@@ -15,6 +15,8 @@ type accountView struct {
 	Phase         string `json:"phase"`
 	Server        string `json:"server"`
 	Authenticated bool   `json:"authenticated"`
+	Retrying      bool   `json:"retrying"`
+	ExpiresAt     int64  `json:"expiresAt"`
 	Error         string `json:"error"`
 	URL           string `json:"url,omitempty"`
 }

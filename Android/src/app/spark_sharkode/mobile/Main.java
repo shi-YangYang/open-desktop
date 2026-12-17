@@ -126,6 +126,10 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         setContentView(root);
     }
 
+    void loginHealth(long expiresAt,boolean retrying){
+        workspace.loginHealth(expiresAt,retrying);
+    }
+
     void signedIn(boolean ready,String invitation){
         if(!ready)disconnect("");
         code.setText(ready?invitation:"");
@@ -372,6 +376,6 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         if(workspace!=null)workspace.resize();
     }
     @Override protected void onResume(){super.onResume();if(access!=null)access.resume();}
-    @Override protected void onStop(){if(connecting)disconnect("已断开，请重新配对。");super.onStop();}
+    @Override protected void onStop(){if(access!=null)access.pause();if(connecting)disconnect("已断开，请重新配对。");super.onStop();}
     @Override protected void onDestroy(){if(access!=null)access.close();if(updates!=null)updates.close();writer.shutdownNow();reader.shutdownNow();super.onDestroy();}
 }

@@ -6,6 +6,8 @@ final class AccessModel: ObservableObject {
         var phase = "server"
         var server = ""
         var authenticated = false
+        var retrying = false
+        var expiresAt: Int64 = 0
         var url = ""
         var error = ""
     }

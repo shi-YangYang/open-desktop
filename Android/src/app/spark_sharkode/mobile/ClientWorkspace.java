@@ -10,7 +10,7 @@ final class ClientWorkspace {
     private final Main host;
     private final ClientStyle ui;
     private final LinearLayout rail,brand,control,settings,connectTab,settingsTab;
-    private final TextView title,identity,endpoint;
+    private final TextView title,identity,endpoint,health;
     private final Button logout;
     private final ScrollView scroll;
 
@@ -73,6 +73,9 @@ final class ClientWorkspace {
         login.addView(ui.title("登录与服务",18));
         identity=ui.detail("");
         login.addView(identity);
+        health=ui.detail("");
+        health.setVisibility(View.GONE);
+        login.addView(health);
         endpoint=ui.detail("");
         endpoint.setTextIsSelectable(true);
         login.addView(endpoint);
@@ -150,6 +153,17 @@ final class ClientWorkspace {
             ((TextView)tab.getChildAt(1)).setTextColor(active?ClientStyle.BLUE:ClientStyle.MUTED);
         }
         scroll.scrollTo(0,0);
+    }
+
+    void loginHealth(long expiresAt,boolean retrying){
+        String message="";
+        if(expiresAt>0){
+            message="登录有效至 "+android.text.format.DateFormat.format("M月d日 HH:mm",expiresAt*1000L);
+        }
+        if(retrying)message=expiresAt>0?"续期暂未成功，正在重试\n"+message:"连接服务中断，正在重试";
+        health.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
+        health.setTextColor(retrying?0xff9c5900:ClientStyle.MUTED);
+        health.setText(message);
     }
 
     void account(String server,boolean signed){

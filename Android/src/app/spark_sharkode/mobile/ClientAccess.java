@@ -31,7 +31,8 @@ final class ClientAccess {
     private final EditText field;
     private final Button submit,retry,switchServer,scan;
     private String phase="server",invitation="",server="";
-    private boolean busy,closed,authenticated;
+    private boolean busy,closed,authenticated,paused,retrying;
+    private long expiresAt;
     private final Runnable poll=()->run("status","");
 
     ClientAccess(Main host,LinearLayout root){
@@ -143,6 +144,13 @@ final class ClientAccess {
         try{
             JSONObject state=new JSONObject(raw);
             authenticated=state.optBoolean("authenticated");
+            long expiry=state.optLong("expiresAt");
+            boolean pending=state.optBoolean("retrying");
+            if(!wasReady||expiresAt!=expiry||retrying!=pending){
+                expiresAt=expiry;
+                retrying=pending;
+                host.loginHealth(expiresAt,retrying);
+            }
             phase=state.getString("phase");
             server=state.getString("server");
             error(state.optString("error"));
@@ -171,10 +179,16 @@ final class ClientAccess {
             host.signedIn(ready(),invitation);
             invitation="";
         }
-        if(ready())ui.postDelayed(poll,2000);
+        if(ready()&&!paused)ui.postDelayed(poll,2000);
+    }
+
+    void pause(){
+        paused=true;
+        ui.removeCallbacks(poll);
     }
 
     void resume(){
+        paused=false;
         if(ready()&&!busy)run("status","");
     }
 

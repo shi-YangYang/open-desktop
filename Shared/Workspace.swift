@@ -128,10 +128,11 @@ struct ClientWorkspace: View {
             if !compact {
                 Divider().padding(.vertical,10)
                 HStack(spacing:10) {
-                    Image(systemName:account.state.authenticated ? "person.crop.circle.badge.checkmark" : "network")
-                        .font(.system(size:18)).foregroundStyle(SparkStyle.green)
+                    Image(systemName:account.state.retrying ? "wifi.exclamationmark" :
+                            account.state.authenticated ? "person.crop.circle.badge.checkmark" : "network")
+                        .font(.system(size:18)).foregroundStyle(account.state.retrying ? .orange : SparkStyle.green)
                     VStack(alignment:.leading,spacing:4) {
-                        Text(account.state.authenticated ? "钉钉已登录" : "已连接服务").font(.system(size:13,weight:.semibold))
+                        Text(account.state.retrying ? "正在重试" : account.state.authenticated ? "钉钉已登录" : "已连接服务").font(.system(size:13,weight:.semibold))
                         Text(account.server.dropFirst(8)).font(.system(size:12)).foregroundStyle(SparkStyle.muted)
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -202,6 +203,15 @@ private struct PreferencesPane: View {
                 FeatureCard(compact:compact) {
                     PanelTitle(icon:"person.badge.shield.checkmark",title:"登录与服务",
                                detail:account.state.authenticated ? "已通过钉钉验证" : "未要求企业登录")
+                    if account.state.retrying {
+                        Label(account.state.authenticated ? "续期暂未成功，正在重试" : "连接服务中断，正在重试",
+                              systemImage:"wifi.exclamationmark").font(.callout).foregroundStyle(.orange)
+                    }
+                    if account.state.authenticated && account.state.expiresAt > 0 {
+                        let date = Date(timeIntervalSince1970:TimeInterval(account.state.expiresAt))
+                        Label("登录有效至 " + date.formatted(.dateTime.month().day().hour().minute()),
+                              systemImage:"clock").font(.callout).foregroundStyle(SparkStyle.muted)
+                    }
                     Text(account.server).font(.callout.monospaced()).foregroundStyle(SparkStyle.muted)
                         .textSelection(.enabled)
                     if account.state.authenticated || !account.fixed {

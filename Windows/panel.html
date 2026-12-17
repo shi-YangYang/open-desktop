@@ -49,6 +49,7 @@ aside button:enabled:hover:not([aria-current]){background:#f6f8fd}
 #settings-tab{margin-top:auto}
 .account{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);margin-top:18px;padding:20px 9px 0;font-size:13px}
 .account .icon{color:var(--green)}
+[data-retrying] .account .icon,[data-retrying] #identity,[data-retrying] #sign-in-status{color:#9c5900}
 #server-host{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;max-width:136px}
 main{min-width:0;padding:28px 32px 38px}
 main>h1{margin-bottom:26px}
@@ -163,6 +164,7 @@ section{width:min(100%,670px);margin:auto}
     <section id="settings" hidden>
       <div class="card">
         <div class="head"><svg class="icon"><use href="#badge"/></svg><div><h2>登录与服务</h2><small id="sign-in-status"></small></div></div>
+        <small id="valid-until" hidden></small>
         <div id="endpoint"></div>
         <button id="logout" class="light">切换服务器</button>
       </div>
@@ -198,7 +200,23 @@ function selectPage(settings){
 $('settings-tab').onclick=()=>selectPage(true);
 $('share-tab').onclick=()=>selectPage(false);
 let invitation = '', revision = 0, phase = '', authBusy = false;
+const expiryFormat=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+let lastLoginView='';
+function renderLoginHealth(a) {
+  const id=[a.authenticated,a.retrying,a.expiresAt].join(':');
+  if(id===lastLoginView)return;
+  lastLoginView=id;
+  $('desktop').toggleAttribute('data-retrying',!!a.retrying);
+  $('identity').textContent=a.retrying?'正在重试':a.authenticated?'钉钉已登录':'已连接服务';
+  $('sign-in-status').textContent=a.retrying
+    ?(a.authenticated?'续期暂未成功，正在重试':'连接服务中断，正在重试')
+    :(a.authenticated?'已通过钉钉验证':'未要求企业登录');
+  const valid=a.authenticated&&a.expiresAt>0;
+  $('valid-until').hidden=!valid;
+  $('valid-until').textContent=valid?'登录有效至 '+expiryFormat.format(a.expiresAt*1000):'';
+}
 function renderAccess(a) {
+  if(a.phase==='ready')renderLoginHealth(a);
   if (a.phase===phase && !authBusy) return;
   const next=a.phase, ready=next==='ready';
   $('gate').hidden=ready;
@@ -222,8 +240,6 @@ function renderAccess(a) {
     $('address').value=a.server;
     $('endpoint').textContent=a.server;
     $('server-host').textContent=a.server.slice(8);
-    $('identity').textContent=a.authenticated?'钉钉已登录':'已连接服务';
-    $('sign-in-status').textContent=a.authenticated?'已通过钉钉验证':'未要求企业登录';
     $('logout').hidden=!!a.fixed&&!a.authenticated;
     $('logout').textContent=a.authenticated?'退出登录':'切换服务器';
     $('update-message').textContent='';
