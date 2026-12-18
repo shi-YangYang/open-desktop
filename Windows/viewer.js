@@ -47,9 +47,9 @@ class LocalViewport {
 // and a static desktop must not be diagnosed as a bad network by its FPS.
 class SessionTrend {
   samples=[];
-  add({rtt,fps,kbps},time){
+  add({rtt,fps,kbps,elapsedSec,receivedBytes},time){
     if(![rtt,fps,kbps].every(Number.isSafeInteger)||rtt< -1||fps<0||kbps<0)return false;
-    this.samples.push({rtt,fps,kbps,time});
+    this.samples.push({rtt,fps,kbps,time,elapsedSec,receivedBytes});
     while(this.samples.length>64||time-this.samples[0].time>=60000)this.samples.shift();
     return true;
   }
@@ -72,6 +72,15 @@ class SessionTrend {
       valid:times.length,p95:times[Math.ceil(times.length*.95)-1],
       ceiling:Math.max(100,Math.ceil((times.at(-1)||0)/50)*50),fps:avg('fps'),kbps:avg('kbps')};
   }
+}
+
+function usageLabel({elapsedSec:sec,receivedBytes:bytes}={}){
+  if(![sec,bytes].every(n=>Number.isSafeInteger(n)&&n>=0))return '';
+  const time=[Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(n=>String(n).padStart(2,'0')).join(':');
+  const units=['B','KB','MB','GB','TB'];
+  let index=0;
+  while(bytes>=1000&&index<units.length-1){bytes/=1000;index++;}
+  return '本次连接 '+time+' · 已接收 '+bytes.toFixed(index?2:0)+' '+units[index];
 }
 
 class TrendPanel {
@@ -117,6 +126,9 @@ class TrendPanel {
     el('.p95').textContent=s?.p95==null?'—':s.p95+' ms';
     el('.avg-fps').textContent=s?s.fps+' FPS':'—';
     el('.avg-speed').textContent=s?speed(s.kbps):'—';
+    const usage=el('.usage');
+    usage.textContent=usageLabel(s?.last);
+    usage.hidden=!usage.textContent;
     let previous,path='';
     for(const point of s?.series||[]){
       if(point.rtt<0){previous=null;continue;}

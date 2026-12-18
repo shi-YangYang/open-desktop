@@ -157,6 +157,7 @@ section{width:min(100%,670px);margin:auto}
 .trend dt{font-size:13px;color:var(--muted)}
 .trend dd{margin:3px 0 0;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
 .trend p,.trend small{font-size:13px}
+.trend .usage{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);background:var(--tint);border-radius:9px;padding:10px}
 #control-error:empty{display:none}
 #device-tab[data-waiting]::after{content:"";width:9px;height:9px;background:var(--red);margin-left:auto;border-radius:50%}
 #device-list,.remember{display:grid;gap:12px}
@@ -371,7 +372,8 @@ section{width:min(100%,670px);margin:auto}
               <div><dt>平均上报帧率</dt><dd class="avg-fps"></dd></div>
               <div><dt>平均接收</dt><dd class="avg-speed"></dd></div>
             </dl>
-            <p>延迟是操作通道的往返时间，不是画面延迟。画面静止时帧率可降低，接收速率包含附加通道。</p>
+            <p class="usage" hidden></p>
+            <p>延迟是操作通道的往返时间，不是画面延迟。静止时帧率可降低。接收量只计画面和附加通道，不等于计费流量。</p>
           </dialog>
         </article>
       </template>
