@@ -55,8 +55,8 @@ func TestFullHDFeedbackWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var w window
 		w.reset()
-		if w.rate < 4_000_000 {
-			t.Fatal("insufficient initial Full HD budget")
+		if w.rate < 3_000_000 || w.rate > relayMaxRate || relayMaxRate > 3_600_000 {
+			t.Fatal("unexpected automatic full HD budget")
 		}
 		start := time.Now()
 		for i := range 360 {
@@ -79,6 +79,47 @@ func TestFullHDFeedbackWindow(t *testing.T) {
 			t.Fatal("unbounded recovery", w.rate)
 		}
 	})
+}
+
+func TestCaptureWaitFollowsAck(t *testing.T) {
+	for _, event := range []string{"ack", "select", "timeout", "close"} {
+		t.Run(event, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				l := new(Link)
+				c := &connection{ctx: ctx}
+				l.active.Store(c)
+				c.flow.reset()
+				if !l.WaitForFrame(16) || !c.flow.reserve("big", 148<<10, true, false, time.Now()) || l.WantsFrame() {
+					t.Fatal("window")
+				}
+				began := time.Now()
+				time.AfterFunc(3*time.Millisecond, func() {
+					switch event {
+					case "ack":
+						c.flow.seen("big", time.Now())
+					case "select":
+						c.flow.refresh()
+					case "close":
+						cancel()
+					case "timeout":
+						c.flow.seen("unrelated", time.Now())
+					}
+				})
+				if l.WaitForFrame(16) != (event == "ack") {
+					t.Fatal("wrong wakeup", event)
+				}
+				want := 3 * time.Millisecond
+				if event == "timeout" {
+					want = 16 * time.Millisecond
+				}
+				if time.Since(began) != want {
+					t.Fatal("unexpected wait time", time.Since(began))
+				}
+			})
+		})
+	}
 }
 
 func TestRelayBackpressureExit(t *testing.T) {

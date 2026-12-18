@@ -485,14 +485,38 @@ func (l *Link) Bitrate() int {
 	}
 	return c.flow.rate
 }
-func (l *Link) WantsFrame() bool {
+func (l *Link) WantsFrame() bool { return l.WaitForFrame(0) }
+
+// WaitForFrame wakes on the ACK that frees a capture slot. Never hold the
+// encoder, input channel or a mutex during the wait. Keep the bridge argument
+// in milliseconds for mobile callers. A route/selection change cancels it.
+func (l *Link) WaitForFrame(milliseconds int) bool {
 	c := l.active.Load()
 	if c == nil {
 		return false
 	}
-	c.flow.Lock()
-	defer c.flow.Unlock()
-	return !c.flow.suspended && !c.flow.blocked(time.Now())
+	w := &c.flow
+	w.Lock()
+	defer w.Unlock()
+	epoch := w.epoch
+	deadline := time.Now().Add(time.Duration(min(milliseconds, 50)) * time.Millisecond)
+	for !w.suspended && epoch == w.epoch && c.ctx.Err() == nil {
+		if !w.blocked(time.Now()) {
+			return true
+		}
+		if milliseconds <= 0 || !time.Now().Before(deadline) {
+			return false
+		}
+		wake := w.waitLocked()
+		w.Unlock()
+		select {
+		case <-wake:
+		case <-c.ctx.Done():
+		case <-time.After(time.Until(deadline)):
+		}
+		w.Lock()
+	}
+	return false
 }
 func (l *Link) NeedsKeyframe() bool {
 	c := l.active.Load()

@@ -10,9 +10,9 @@ import (
 // The automatic stream starts at Full HD. Adjust encoder quality to the
 // measured path rather than repeatedly changing resolution under the decoder.
 const (
-	relayStartRate = 4_200_000
-	relayMaxRate   = 5_400_000
-	relayStep      = 600_000
+	relayStartRate = 3_200_000
+	relayMaxRate   = 3_600_000
+	relayStep      = 400_000
 	relayMaxFPS    = 60
 )
 
@@ -45,6 +45,13 @@ func (w *window) reset() {
 	w.rate = relayStartRate
 	w.changed = time.Time{}
 	w.healthySince = time.Time{}
+}
+
+func (w *window) waitLocked() <-chan struct{} {
+	if w.wakeup == nil {
+		w.wakeup = make(chan struct{})
+	}
+	return w.wakeup
 }
 
 func (w *window) wakeLocked() {
@@ -122,10 +129,7 @@ func (w *window) reserveAVC(ctx context.Context, id string, n int, key bool) boo
 			limit = hard
 		}
 		for w.blocked(now) && now.Before(limit) {
-			if w.wakeup == nil {
-				w.wakeup = make(chan struct{})
-			}
-			wake := w.wakeup
+			wake := w.waitLocked()
 			w.Unlock()
 			select {
 			case <-wake:
