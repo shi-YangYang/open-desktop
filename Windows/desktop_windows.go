@@ -143,6 +143,9 @@ var enumerate = syscall.NewCallback(func(hwnd, param uintptr) uintptr {
 })
 
 func (*winDesktop) windows() []windowTarget {
+	if captureDesktopAccess() != nil {
+		return []windowTarget{}
+	}
 	list := catalog{entries: []windowTarget{}}
 	user.NewProc("EnumWindows").Call(enumerate, uintptr(unsafe.Pointer(&list)))
 	var screens []windowTarget
@@ -154,6 +157,9 @@ func (*winDesktop) windows() []windowTarget {
 	return append(screens, list.entries...)
 }
 func (d *winDesktop) reveal(id string) error {
+	if err := captureDesktopAccess(); err != nil {
+		return err
+	}
 	_, raw, ok := strings.Cut(id, "/")
 	v, err := strconv.ParseUint(raw, 16, 64)
 	if !ok || err != nil {

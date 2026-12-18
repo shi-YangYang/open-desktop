@@ -59,6 +59,10 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 		var err error
 		switch input.Op {
 		case "arm":
+			if !p.desktopReady() {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
 			p.mu.Lock()
 			if p.busy() || p.confirmDevice == nil || input.Hours != 1 && input.Hours != 8 && input.Hours != 24 {
 				p.mu.Unlock()
@@ -72,7 +76,7 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 			// A web message, remote click during a session, or server response
 			// must never silently arm a device.
 			deadline := time.Now().Add(15 * time.Second)
-			confirmed := p.confirmDevice(input.ID, input.Hours) && time.Now().Before(deadline)
+			confirmed := p.confirmDevice(input.ID, input.Hours) && time.Now().Before(deadline) && p.desktopReady()
 			p.mu.Lock()
 			confirmed = confirmed && p.generation == generation && r.Context().Err() == nil
 			p.mu.Unlock()

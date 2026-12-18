@@ -37,12 +37,42 @@ type panel struct {
 	audio         audioHub
 	privacy       privacyScreen
 	virtual       virtualService
+	interactive   func() error
 	confirmDevice func(string, int) bool
 	confirming    bool
 	link          *session.Link
 	cancel        context.CancelFunc
 	done          chan struct{}
 	qr            string
+}
+
+// Check before native confirmation and again before opening a share.
+// Continue checking while a tab is paused: there may be no capture calls.
+func (p *panel) desktopReady() bool {
+	if p.interactive == nil || p.interactive() == nil {
+		return true
+	}
+	p.mu.Lock()
+	active := p.link != nil || p.opening || p.confirming
+	p.account.ClearApprovals()
+	p.mu.Unlock()
+	if active {
+		p.stop()
+	}
+	return false
+}
+
+func (p *panel) watchDesktop(ctx context.Context) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			p.desktopReady()
+		}
+	}
 }
 
 func (p *panel) stop() {
@@ -87,6 +117,10 @@ func (p *panel) busy() bool {
 }
 
 func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, trusted bool, options shareOptions, open func() (*session.Link, error)) {
+	if !p.desktopReady() {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
 	p.mu.Lock()
 	if p.busy() {
 		p.mu.Unlock()
@@ -99,6 +133,13 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 	p.status = "正在连接中转服务器…"
 	p.mu.Unlock()
 	link, err := open()
+	if !p.desktopReady() {
+		if link != nil {
+			link.Close()
+		}
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.generation != id || r.Context().Err() != nil {

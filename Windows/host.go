@@ -135,7 +135,8 @@ func (h *host) control(a action) receipt {
 
 func (h *host) selectTarget(ctx context.Context, l *session.Link, target string, status func(string)) error {
 	h.reset()
-	if !isDisplay(target) {
+	allowControl := l.Allows("control")
+	if allowControl && !isDisplay(target) {
 		if err := h.desktop.reveal(target); err != nil {
 			return err
 		}
@@ -149,7 +150,11 @@ func (h *host) selectTarget(ctx context.Context, l *session.Link, target string,
 	h.frames = map[string]screenContext{}
 	h.receipts = map[string]receipt{}
 	h.mu.Unlock()
-	status("正在共享桌面和键鼠")
+	if allowControl {
+		status("正在共享桌面和键鼠")
+	} else {
+		status("正在共享画面 · 仅查看，键鼠已禁用")
+	}
 	go func() {
 		defer close(done)
 		if err := h.stream(ctx, l, epoch, target); err != nil && ctx.Err() == nil {
@@ -299,7 +304,7 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 			}
 		case "action":
 			var input action
-			if json.Unmarshal([]byte(e.Body), &input) != nil || l.Bitrate() == 0 || ctx.Err() != nil {
+			if !l.Allows("control") || json.Unmarshal([]byte(e.Body), &input) != nil || l.Bitrate() == 0 || ctx.Err() != nil {
 				continue
 			}
 			response, _ := json.Marshal(h.control(input))
