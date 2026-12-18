@@ -25,7 +25,10 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         new ArrayBlockingQueue<>(32));
     private volatile Link link;
     private volatile DeviceCall request;
-    private boolean readOnly;
+    private boolean readOnly,inputPaused;
+    // Separate from the picture revision: a pause must not stop frame ACKs.
+    private volatile int inputRevision;
+    private String pictureLabel="";
     private HorizontalScrollView keys;
     private LinearLayout text;
     private volatile Surface surface;
@@ -43,7 +46,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private boolean online,resumeAfterList;
     private LinearLayout problem;
     private TextView reason;
-    private Button retry,source,quality,sound,external;
+    private Button retry,source,quality,sound,external,pauseInput;
     private final RemoteAudio audio=new RemoteAudio();
     private ClipboardSync clipboard;
     private FileSharing files;
@@ -78,6 +81,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         quality=button("画质",v->settings.show(host,()->send("aux",settings.encode())));
         quality.setVisibility(View.GONE);
         bar.addView(quality);
+        pauseInput=button("暂停键鼠",v->toggleInputPause());
+        bar.addView(pauseInput);
         sound=button("声音",v->toggleSound());
         sound.setVisibility(View.GONE);bar.addView(sound);
         clipboard=new ClipboardSync(host,bar,this::auxiliary);
@@ -122,7 +127,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         row.addView(mouse);
         external=button("外接键盘",v->{
             if(stage.hasFocus()){releaseKeyboard();return;}
-            if(current==null||readOnly)return;
+            if(!canInput())return;
             keyboard.clearFocus();
             host.getSystemService(android.view.inputmethod.InputMethodManager.class)
                     .hideSoftInputFromWindow(stage.getWindowToken(),0);
@@ -135,7 +140,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
             if(!on)releaseKeyboard();
         });
         stage.setOnKeyListener((v,code,event)->{
-            if(!visible||current==null||readOnly||!host.hasWindowFocus())return false;
+            if(!canInput()||!host.hasWindowFocus())return false;
             String chord=HardwareKeys.chord(event);
             if(chord==null)return false;
             if(event.getAction()==KeyEvent.ACTION_DOWN)action("manualKey",chord);
@@ -158,6 +163,38 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
             if(!value.isEmpty()&&action("manualText",value))keyboard.setText("");
         }));
         remote.addView(text);
+        updateInput();
+    }
+
+    private boolean canInput(){
+        return visible&&online&&!closed&&!readOnly&&!inputPaused&&current!=null;
+    }
+    private void toggleInputPause(){
+        if(!visible||!online||closed||readOnly)return;
+        inputRevision++;
+        inputPaused=!inputPaused;
+        touchInstance=null;
+        releaseKeyboard();
+        if(inputPaused){
+            keyboard.setText("");
+            keyboard.clearFocus();
+            host.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(stage.getWindowToken(),0);
+        }
+        updateInput();
+    }
+    private void updateInput(){
+        pauseInput.setVisibility(online&&!readOnly?View.VISIBLE:View.GONE);
+        pauseInput.setText(inputPaused?"恢复键鼠":"暂停键鼠");
+        int show=online&&!readOnly&&!inputPaused?View.VISIBLE:View.GONE;
+        keys.setVisibility(show);
+        text.setVisibility(show);
+        keyboard.setEnabled(canInput());
+        if(current!=null)showPictureStatus();
+    }
+    private void showPictureStatus(){
+        String label=(readOnly?"仅查看 · ":inputPaused?"键鼠已暂停 · ":"")+pictureLabel;
+        if(!label.contentEquals(status.getText()))status.setText(label);
     }
 
     void open(String text,String name,boolean only){
@@ -235,9 +272,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
                     binding=false;
                     ui(epoch,()->{
                         readOnly=restricted;
-                        keys.setVisibility(readOnly?View.GONE:View.VISIBLE);
-                        text.setVisibility(readOnly?View.GONE:View.VISIBLE);
                         connected();
+                        updateInput();
                         if(remember)workspace.devices.bind(currentLink,name);
                     });
                 }else if(kind.equals("offline")){
@@ -344,10 +380,10 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
             still.setVisibility(View.GONE);video.setAlpha(1f);
         }
         current=next.frame;imageWidth=w;imageHeight=h;
-        if(!readOnly&&!keyboard.isEnabled())keyboard.setEnabled(true);
+        if(canInput()&&!keyboard.isEnabled())keyboard.setEnabled(true);
         fit();
-        String label=(readOnly?"仅查看 · ":"")+(next.direct?"直连":"中转")+" · "+w+" × "+h;
-        if(!label.contentEquals(status.getText()))status.setText(label);
+        pictureLabel=(next.direct?"直连":"中转")+" · "+w+" × "+h;
+        showPictureStatus();
         send("shown",current.optString("id"));
     }
     private void fit(){
@@ -390,6 +426,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         problem.setVisibility(View.GONE);
         choices=new PictureSource[]{PictureSource.MAIN};
         clearFrame();
+        updateInput();
     }
     private void listed(PictureSource[] items){
         if(!online)return;
@@ -435,7 +472,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private boolean send(String kind,String body){
         Link active=link;
         if(active==null)return false;
-        int epoch=generation,r=revision;
+        int epoch=generation,r=revision,keysAtSend=inputRevision;
         boolean persistent="suspend".equals(kind)||("list".equals(kind)&&!body.isEmpty())||
             ("aux".equals(kind)&&(body.equals("{\"type\":\"clipState\",\"enabled\":false}")||
                                   body.equals("{\"type\":\"sound\",\"enabled\":false}")));
@@ -444,6 +481,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
                 if(active!=link||generation!=epoch)return;
                 // Keep permission revocations ordered across fast tab changes.
                 if(r!=revision&&!persistent)return;
+                if("action".equals(kind)&&keysAtSend!=inputRevision)return;
                 try{active.send(kind,body,null);}
                 catch(Exception error){if("action".equals(kind))ui(epoch,()->message("未确认操作，请查看画面后再试。"));}
             });
@@ -454,7 +492,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         }
     }
     private boolean action(String name,Object... values){
-        if(!visible||readOnly||current==null)return false;
+        if(!canInput())return false;
         try{
             JSONObject args=new JSONObject();
             for(int i=0;i<values.length;i++)args.put("_"+i,values[i]);
@@ -466,7 +504,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     }
 
     private boolean touch(View v,MotionEvent e){
-        if(current==null||picture.isEmpty())return false;
+        if(!canInput()||picture.isEmpty())return false;
         float x=Math.max(0,Math.min(1,(e.getX()-picture.left)/picture.width()));
         float y=Math.max(0,Math.min(1,(e.getY()-picture.top)/picture.height()));
         if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
