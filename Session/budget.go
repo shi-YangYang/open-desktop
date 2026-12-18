@@ -7,14 +7,13 @@ import (
 	"time"
 )
 
-// Begin at the automatic Full HD ceiling so that a healthy connection
-// needs no mid-stream encoder restart. Adjust quality to the
-// measured path rather than repeatedly changing resolution under the decoder.
+// Keep the capture geometry stable. Adjust the coded byte budget to
+// observed delivery pressure, not to the first slow independent frame.
 const (
-	relayMaxRate   = 3_000_000
+	relayMaxRate   = 1_700_000
 	relayStartRate = relayMaxRate
-	relayStep      = 400_000
-	relayMaxFPS    = 64
+	relayStep      = 150_000
+	relayMaxFPS    = 72
 )
 
 // Count from the very first send (even if the viewer never acknowledges).
@@ -23,6 +22,7 @@ type flight struct {
 	id      string
 	sent    time.Time
 	size    int
+	avc     bool
 	avcSync bool
 }
 type window struct {
@@ -35,6 +35,7 @@ type window struct {
 	healthySince, changed time.Time
 	ackTime               time.Duration
 	slowACKs              int
+	pressure              relayPressure
 	wakeup                chan struct{}
 	epoch                 uint64
 }
@@ -46,7 +47,6 @@ func (w *window) reset() {
 	w.direct = false
 	w.rate = relayStartRate
 	w.changed = time.Time{}
-	w.healthySince = time.Time{}
 }
 
 func (w *window) waitLocked() <-chan struct{} {
@@ -71,6 +71,8 @@ func (w *window) discardLocked() {
 	w.keyNeeded = true
 	w.slowACKs = 0
 	w.ackTime = 0
+	w.pressure = relayPressure{}
+	w.healthySince = time.Time{}
 	w.wakeLocked()
 }
 
@@ -99,10 +101,10 @@ func (w *window) blocked(now time.Time, nextBytes int) bool {
 	if w.direct {
 		return len(w.pending) >= 12 || w.bytes >= 384<<10 || w.age(now) >= 300*time.Millisecond
 	}
-	// Four frames until an actual ACK arrives. A 180 ms round trip at 60 Hz
-	// needs eleven slots. Bound both the time and bytes in flight, including
+	// Four frames until an actual ACK arrives. A 180 ms round trip at 72 Hz
+	// needs thirteen slots. Bound both the time and bytes in flight, including
 	// when a single slow IDR temporarily increases the measured delay.
-	depth := min(12, max(4, int((w.ackTime*relayMaxFPS+time.Second-1)/time.Second)+1))
+	depth := min(14, max(4, int((w.ackTime*relayMaxFPS+time.Second-1)/time.Second)+1))
 	bdp := int(int64(w.rate) * int64(w.ackTime) / int64(8*time.Second))
 	bytes := min(224<<10, max(96<<10, bdp+24<<10))
 	// An occasional sync picture can fill the byte window on a healthy
@@ -174,7 +176,7 @@ func (w *window) reserveLocked(id string, n int, key, direct bool, now time.Time
 		return false
 	}
 	w.keyNeeded = false
-	w.pending = append(w.pending, flight{id: id, sent: now, size: n, avcSync: avc && key})
+	w.pending = append(w.pending, flight{id: id, sent: now, size: n, avc: avc, avcSync: avc && key})
 	w.bytes += n
 	return true
 }
@@ -187,7 +189,11 @@ func (w *window) seen(id string, now time.Time) {
 		}
 		if !w.direct {
 			rtt := now.Sub(p.sent)
-			w.observe(rtt, p.size, now)
+			if p.avc {
+				w.observeAVC(p, now)
+			} else {
+				w.observe(rtt, p.size, now)
+			}
 			// React quickly to a delayed keyframe, then retire the extra
 			// allowance over several healthy acknowledgments.
 			sample := min(300*time.Millisecond, max(0, rtt))
