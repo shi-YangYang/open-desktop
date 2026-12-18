@@ -316,6 +316,9 @@ struct Controller: View {
     @State private var text = ""
     @State private var scanning = false
     @State private var mode = Mode.click
+    #if os(macOS)
+    @State private var viewport = LocalViewport()
+    #endif
     @Environment(\.scenePhase) private var scene
 
     private enum Mode: String, CaseIterable {
@@ -370,13 +373,15 @@ struct Controller: View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:10))
                 #if os(macOS)
                 HStack {
+                    DesktopZoomTools(viewport:$viewport,browsing:model.readOnly || model.inputPaused)
+                        .disabled(model.image == nil)
+                    Spacer()
                     if model.readOnly {
                         Label("仅查看 · 已禁用键鼠", systemImage:"eye")
                     } else {
                         if model.inputPaused {
                             Label("键鼠已暂停", systemImage:"pause.circle").foregroundStyle(.secondary)
                         }
-                        Spacer()
                         Button(model.inputPaused ? "恢复键鼠" : "暂停键鼠",
                                systemImage:model.inputPaused ? "play" : "pause") {
                             text = ""
@@ -441,6 +446,10 @@ struct Controller: View {
             }
         }
         .onDisappear { if model.active {model.disconnect()} }
+        #if os(macOS)
+        .onChange(of:model.selected) {_,_ in viewport=LocalViewport()}
+        .onChange(of:model.active) {_,active in if !active {viewport=LocalViewport()} }
+        #endif
         #if os(iOS)
         .onChange(of:scene) { _,phase in
             if phase == .background,model.active {text="";model.disconnect("已在后台断开，请重新配对。")}
@@ -506,7 +515,25 @@ struct Controller: View {
         text = ""
     }
 
+    private func finishDrag(_ x:CGFloat,_ y:CGFloat,_ endX:CGFloat,_ endY:CGFloat) {
+        switch mode {
+        case .click: model.send(.click(x,y))
+        case .secondary: model.send(.secondaryClick(x,y))
+        case .double: model.send(.padDouble(x,y))
+        case .drag: model.send(.padDrag(x,y,endX,endY))
+        case .scroll: model.send(.scrollPixels(x,y,Int((endY-y)*10_000)))
+        case .move: break
+        }
+    }
+
     private func canvas(_ picture:CGImage)->some View {
+        #if os(macOS)
+        let browsing = model.inputPaused || model.readOnly
+        return DesktopCanvas(picture:picture,viewport:$viewport,browsing:browsing,moving:mode == .move,
+                      move:{model.send(.pointerMove($0.x,$0.y))},
+                      finish:{finishDrag($0.x,$0.y,$1.x,$1.y)})
+            .id(browsing)
+        #else
         GeometryReader { proxy in
             let size = proxy.size
             let scale = min(size.width/CGFloat(picture.width),size.height/CGFloat(picture.height))
@@ -521,15 +548,9 @@ struct Controller: View {
                     guard w>0,h>0 else {return}
                     let x=min(1,max(0,drag.startLocation.x/w)), y=min(1,max(0,drag.startLocation.y/h))
                     let endX=min(1,max(0,drag.location.x/w)),endY=min(1,max(0,drag.location.y/h))
-                    switch mode {
-                    case .click: model.send(.click(x,y))
-                    case .secondary: model.send(.secondaryClick(x,y))
-                    case .double: model.send(.padDouble(x,y))
-                    case .drag: model.send(.padDrag(x,y,endX,endY))
-                    case .scroll: model.send(.scrollPixels(x,y,Int((endY-y)*10_000)))
-                    case .move: break
-                    }
+                    finishDrag(x,y,endX,endY)
                 }).position(x:size.width/2,y:size.height/2)
         }
+        #endif
     }
 }
