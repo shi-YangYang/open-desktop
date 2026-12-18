@@ -1273,6 +1273,16 @@ private final class ReadingStream: NSObject, SCStreamOutput {
                     VTCompressionSessionInvalidate(session)
                     return nil
                 }
+                if compactVideo && PeerCapture.relayBitrate != nil && mode == .auto {
+                    // We request IDRs on the capture clock. An encoder with a
+                    // shorter default GOP can insert a redundant keyframe
+                    // between requests. Leave one second of headroom. These
+                    // hints are optional on drivers with a fixed cadence.
+                    VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval,
+                                         value: NSNumber(value: fps * 4))
+                    VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
+                                         value: NSNumber(value: 4.0))
+                }
                 // Without a short rate window the encoder can spend all the
                 // idle credit in the first scroll. Keep the real capture PTS.
                 if allowIdle {
