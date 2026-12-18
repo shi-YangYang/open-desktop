@@ -58,7 +58,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private ClipboardSync clipboard;
     private FileSharing files;
     private final PictureSettings settings=new PictureSettings();
-    private AlertDialog chooser;
+    private AlertDialog chooser,sourcePicker;
     private JSONObject current;
     private int mode;
     private final LocalViewport viewport=new LocalViewport();
@@ -310,6 +310,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
             clipboard.pause();
             if(audio.enabled())toggleSound();
             if(chooser!=null){chooser.dismiss();chooser=null;}
+            closePicker();
             resumeAfterList=false;
             if(online&&canSuspend&&!send("suspend",""))
                 remote.post(()->disconnect("无法暂停画面，已断开。"));
@@ -535,6 +536,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         quality.setVisibility(View.GONE);
         settings.dismiss();
         if(chooser!=null){chooser.dismiss();chooser=null;}
+        closePicker();
         online=false;resumeAfterList=false;
         leaveFocus();
         source.setEnabled(false);
@@ -545,13 +547,11 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     }
     private void listed(PictureSource[] items){
         if(!online)return;
+        closePicker();
         choices=items;
-        if(resumeAfterList){
-            if(target.in(choices))select(target);
-            else pausePicture("原窗口已关闭或发生变化，请重新选择画面。");
-        }else if(problem.getVisibility()==View.VISIBLE){
-            retry.setVisibility(target.in(choices)?View.VISIBLE:View.GONE);
-        }
+        if(!target.in(choices))pausePicture("原窗口已关闭或发生变化，请重新选择画面。");
+        else if(resumeAfterList)select(target);
+        else if(problem.getVisibility()==View.VISIBLE)retry.setVisibility(View.VISIBLE);
     }
     private void pausePicture(String detail){
         clearFrame();
@@ -565,7 +565,10 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         if(!online||!visible)return;
         if(!next.in(choices)){pausePicture("画面列表已变更，请重新选择。");return;}
         clearFrame();
-        if(!next.id.equals(target.id)||!next.app.equals(target.app)||!next.title.equals(target.title))viewport.zoom(1);
+        if(!next.same(target)){
+            viewport.zoom(1);
+            keyboard.setText("");
+        }
         target=next;
         resumeAfterList=false;
         acceptingFrames=true;
@@ -573,16 +576,14 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         status.setText("正在获取画面…");
         if(!send("select",target.id))pausePicture("网络繁忙，请稍后重试。");
     }
+    private void closePicker(){
+        if(sourcePicker!=null){sourcePicker.dismiss();sourcePicker=null;}
+    }
     private void choose(){
-        if(!online)return;
-        final PictureSource[] list=choices;
-        String[] names=new String[list.length+1];
-        for(int i=0;i<list.length;i++)names[i]=list[i].label();
-        names[list.length]="刷新列表";
-        chooser=new AlertDialog.Builder(host).setTitle("显示器和窗口").setItems(names,(d,i)->{
-            if(i==list.length){send("list","");return;}
-            select(list[i]);
-        }).show();
+        if(!online||!visible||sourcePicker!=null)return;
+        releaseKeyboard();
+        sourcePicker=PicturePicker.show(host,choices,target,this::select,()->send("list",""));
+        sourcePicker.setOnDismissListener(d->{if(d==sourcePicker)sourcePicker=null;});
     }
     private boolean auxiliary(String body){return online&&send("aux",body);}
     private boolean send(String kind,String body){

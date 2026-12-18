@@ -16,10 +16,12 @@ final class PictureSource {
     }
     String label(){return title.isEmpty()?app:app+" · "+title;}
 
+    boolean display(){return MAIN.id.equals(id)||id.startsWith("$display-");}
+    boolean same(PictureSource item){
+        return id.equals(item.id)&&app.equals(item.app)&&title.equals(item.title);
+    }
     boolean in(PictureSource[] list){
-        for(PictureSource item:list){
-            if(id.equals(item.id)&&app.equals(item.app)&&title.equals(item.title))return true;
-        }
+        for(PictureSource item:list)if(same(item))return true;
         return false;
     }
 
