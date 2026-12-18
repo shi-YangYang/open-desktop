@@ -89,6 +89,7 @@ class Viewer {
   close(reason=''){
     if(this.closed)return;
     this.closed=true;
+    this.files?.dispose();
     this.clear('');
     this.ws.close();
     this.root.remove();
@@ -111,6 +112,7 @@ class Viewer {
     }else if(kind==='aux'){
       this.aux(JSON.parse(body));
     }else if(kind==='offline'){
+      this.files?.dispose();this.files=null;
       this.clip.hidden=true;
       this.setClipboard(false);
       this.online=false;
@@ -144,6 +146,11 @@ class Viewer {
     if(msg.type==='hello'){
       this.clip.hidden=!msg.clipboard;
       this.setClipboard(false);
+    }else if(msg.type==='share'){
+      this.files?.dispose();
+      this.files=msg.files?new Transfer(this.root,msg=>this.send('file',JSON.stringify(msg))):null;
+    }else if(msg.type==='file'){
+      this.files?.receive(msg);
     }else if(msg.type==='clipState'){
       this.setClipboard(!!msg.enabled);
     }

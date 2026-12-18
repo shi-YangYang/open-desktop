@@ -8,6 +8,7 @@ import (
 
 type shareOptions struct {
 	Clipboard bool `json:"clipboard"`
+	Files     bool `json:"files"`
 }
 type auxiliary struct {
 	Type      string `json:"type"`
@@ -36,6 +37,10 @@ func (h *host) capabilities(l *session.Link) object {
 func (h *host) handleAux(l *session.Link, body string) {
 	msg := parseAux(body)
 	switch msg.Type {
+	case "file":
+		if h.side != nil && h.options.Files {
+			h.side.deliver(l, body)
+		}
 	case "clipState":
 		enabled := h.clip != nil && h.clip.peer(l, msg.Enabled)
 		_ = sendAux(l, object{"type": "clipState", "enabled": enabled})

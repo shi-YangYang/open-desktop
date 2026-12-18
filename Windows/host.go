@@ -73,6 +73,7 @@ type host struct {
 	bind      func(*session.Link)
 	options   shareOptions
 	clip      *clipHub
+	side      *sideChannel
 	instance  string
 	frames    map[string]screenContext
 	nextSweep time.Time
@@ -168,6 +169,9 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 	if h.clip != nil {
 		defer h.clip.disable(l)
 	}
+	if h.side != nil {
+		defer h.side.stop(l)
+	}
 	var extended bool
 	var known map[string]bool
 	for ctx.Err() == nil {
@@ -186,7 +190,10 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 			status("已配对，等待选择画面")
 		case "offline":
 			extended = false
-			h.options.Clipboard = false
+			h.options = shareOptions{}
+			if h.side != nil {
+				h.side.stop(l)
+			}
 			if h.clip != nil {
 				h.clip.disable(l)
 			}
@@ -207,6 +214,9 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 					h.clip.enable(l)
 				}
 				_ = sendAux(l, h.capabilities(l))
+				if h.side != nil {
+					h.side.open(l, h.options)
+				}
 			}
 			targets := h.desktop.windows()
 			raw, _ := json.Marshal(targets)

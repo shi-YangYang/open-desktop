@@ -132,6 +132,12 @@ section{width:min(100%,670px);margin:auto}
 #bind-state,#device-error{overflow-wrap:anywhere;margin-bottom:14px}
 #bind-state:empty,#device-error:empty{display:none}
 #device-error{color:var(--red)}
+.file-panel{border:1px solid var(--line);border-radius:12px;background:white;padding:10px 14px;display:grid;gap:8px}
+.file-panel p{overflow-wrap:anywhere}
+.file-panel progress{width:100%;accent-color:var(--blue)}
+.file-panel .tools button{font-size:13px;min-height:32px;padding-block:5px}
+.file-panel .tools .reject{color:var(--red)}
+.file-panel p:empty{display:none}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 4 14h7l-1 9 10-13h-7z"/></symbol>
@@ -207,6 +213,20 @@ section{width:min(100%,670px);margin:auto}
         <p id="control-error" role="alert"></p>
       </form>
       <div id="viewers"></div>
+      <template id="file-template">
+        <div class="file-panel">
+          <div class="tools">
+            <input type="file" hidden>
+            <button class="light choose">发送文件</button>
+            <small>单个文件上限 64 MiB · 接收前需确认</small>
+            <button class="accept" hidden>接收</button>
+            <button class="save" hidden>保存到本机</button>
+            <button class="text reject" hidden>取消</button>
+          </div>
+          <progress max="1" value="0" hidden></progress>
+          <p role="status"></p>
+        </div>
+      </template>
       <template id="viewer-template">
         <article class="viewer">
           <div class="tools">
@@ -239,6 +259,7 @@ section{width:min(100%,670px);margin:auto}
             <input id="host-name" hidden maxlength="32" placeholder="本机名称，如：工作室电脑" aria-label="被控设备名称">
           </div>
           <label class="checkline"><input type="checkbox" id="allow-clipboard">允许本次双向同步新复制的文本（不含历史记录）</label>
+          <label class="checkline"><input type="checkbox" id="allow-files">允许本次双向传输文件（每个文件须确认）</label>
           <button class="wide" id="start">开启共享</button>
         </form>
         <div id="active" hidden>
@@ -246,6 +267,7 @@ section{width:min(100%,670px);margin:auto}
             <img id="qr" alt="一次性配对码" width="182" height="182">
             <div><h3>用控制端扫码配对</h3><span id="remaining" role="timer"></span><p>也可以粘贴一次性链接。链接包含密钥，请勿转发。</p><button id="copy" class="light">复制配对链接</button></div>
           </div>
+          <div id="host-tools" hidden></div>
           <button id="clip-stop" class="light" hidden>关闭本次文本剪贴板同步</button>
           <button id="stop" class="wide">停止共享</button>
         </div>
@@ -470,6 +492,7 @@ async function statusNow() {
     }
     $('active').hidden = !data.active;
     $('clip-stop').hidden=!data.clipboard;
+    window.hostTools?.(data.side);
     showInvite(data,started);
     showDownload(data.download);
   } catch {
@@ -497,9 +520,9 @@ async function changeShare(op,body){
 }
 $('pair').onsubmit=event=>{
   event.preventDefault();
-  const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked}});
+  const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked,files:$('allow-files').checked}});
   $('secret').value='';
-  $('allow-clipboard').checked=false;
+  $('allow-clipboard').checked=$('allow-files').checked=false;
   changeShare('start',body);
 };
 $('clip-stop').onclick=async()=>{await fetch('clip-stop',{method:'POST'});await statusNow();};
@@ -638,6 +661,7 @@ async function loadUpdates(){
 }
 </script>
 <script src="encoder.js"></script>
+<script src="transfer.js"></script>
 <script src="viewer.js"></script>
 <script src="devices.js"></script>
 </html>

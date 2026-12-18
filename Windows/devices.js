@@ -67,7 +67,9 @@ function takeDeviceName(role){
         button('拒绝','light',()=>act('decline',row));
         const clip=document.createElement('input'),label=document.createElement('label');
         clip.type='checkbox';label.className='checkline';label.append(clip,'允许文本剪贴板');card.append(label);
-        button('同意本次','',()=>act('accept',row,0,{clipboard:clip.checked}),locked);
+        const files=document.createElement('input'),fileLabel=document.createElement('label');
+        files.type='checkbox';fileLabel.className='checkline';fileLabel.append(files,'允许文件传输');card.append(fileLabel);
+        button('同意本次','',()=>act('accept',row,0,{clipboard:clip.checked,files:files.checked}),locked);
       }
       card.prepend(title,detail);card.append(tools);
       list.append(card);

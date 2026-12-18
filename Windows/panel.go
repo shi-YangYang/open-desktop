@@ -33,6 +33,7 @@ type panel struct {
 	binding       string
 	trusted       bool
 	clip          clipHub
+	side          sideChannel
 	confirmDevice func(string, int) bool
 	confirming    bool
 	link          *session.Link
@@ -128,7 +129,7 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 		defer close(done)
 		defer cancel()
 		defer link.Close()
-		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side}
 		host.run(ctx, link, func(message string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
@@ -153,6 +154,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 	p.viewerRoutes(mux, addr, route)
 	p.encoderRoutes(mux, addr, route)
 	p.deviceRoutes(mux, route)
+	p.sideRoutes(mux, addr, route)
 	mux.HandleFunc("GET "+route+"{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self' ws://"+addr+"; img-src data: blob:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -174,7 +176,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 			download = object{"received": task.Received(), "size": offer.Size}
 		}
 		status := object{
-			"download": download, "viewers": p.viewers, "binding": p.binding, "trusted": p.trusted, "clipboard": p.clip.enabled(p.link),
+			"download": download, "viewers": p.viewers, "binding": p.binding, "trusted": p.trusted, "clipboard": p.clip.enabled(p.link), "side": p.side.current(p.link),
 			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
 			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
 		}
