@@ -9,6 +9,9 @@ final class Viewer: ObservableObject {
     @Published private(set) var pictureIssue = ""
     @Published var settings = PictureSettings()
     @Published private(set) var statistics = ""
+    #if os(macOS)
+    @Published private(set) var trend = SessionTrend()
+    #endif
     @Published private(set) var supportsSound = false
     @Published private(set) var listening = false
     @Published private(set) var readOnly = false
@@ -82,7 +85,13 @@ final class Viewer: ObservableObject {
                         try? await link.send("list","spark-desktop/2")
                     case "stats":
                         if let stats = try? event.decode([String:Int].self), let rtt=stats["rtt"],let fps=stats["fps"],let kbps=stats["kbps"] {
+                            #if os(macOS)
+                            if visibleTab,online,!suspended,current != nil {
+                                trend.add(rtt:rtt,fps:fps,kbps:kbps)
+                            }
+                            #else
                             statistics=(rtt<0 ? "—" : "\(rtt) ms")+" · \(fps) FPS · ↓ \(kbps) kbps"
+                            #endif
                         }
                     case "aux":
                         if let msg = try? JSONSerialization.jsonObject(with:Data(event.body.utf8)) as? [String:Any] {
@@ -279,6 +288,9 @@ final class Viewer: ObservableObject {
 
     private func clearFrame() {
         selection = UUID()
+        #if os(macOS)
+        trend = SessionTrend()
+        #endif
         cancelInput()
         image = nil
         current = nil
@@ -349,7 +361,13 @@ struct Controller: View {
                     VStack(spacing:2) {
                         Text(model.status)
                         if !model.binding.isEmpty { Text(model.binding) }
+                        #if os(macOS)
+                        if !model.trend.samples.isEmpty {
+                            DesktopTrendButton(trend:model.trend).equatable()
+                        }
+                        #else
                         if !model.statistics.isEmpty { Text(model.statistics) }
+                        #endif
                     }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).minimumScaleFactor(0.7)
                     Spacer()
                     Button("断开", role:.destructive) {text="";model.disconnect()}
