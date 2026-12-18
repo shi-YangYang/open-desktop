@@ -138,6 +138,11 @@ section{width:min(100%,670px);margin:auto}
 .file-panel .tools button{font-size:13px;min-height:32px;padding-block:5px}
 .file-panel .tools .reject{color:var(--red)}
 .file-panel p:empty{display:none}
+.keyboard{background:white;border:1px solid var(--line);border-radius:12px;padding:12px}
+.keyboard .type-text{margin:8px 0}
+.keyboard input{flex:1;margin:0;padding:7px 11px}
+.keyboard .shortcuts{max-height:116px;overflow:auto}
+.keyboard .shortcuts button{padding:3px 10px;min-height:30px}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 4 14h7l-1 9 10-13h-7z"/></symbol>
@@ -233,8 +238,17 @@ section{width:min(100%,670px);margin:auto}
             <select class="targets" aria-label="共享画面" disabled></select>
             <button class="light reload" disabled>刷新</button>
             <button class="light clip" hidden>开启剪贴板</button>
+            <button class="light keys" aria-expanded="false">键盘</button>
             <button class="light full">全屏</button>
             <button class="end">断开</button>
+          </div>
+          <div class="keyboard" hidden>
+            <div class="tools shortcuts"></div>
+            <form class="tools type-text">
+              <input aria-label="发送文字" placeholder="中文或组合输入，回车发送" maxlength="1024" autocomplete="off">
+              <button class="light">输入</button>
+            </form>
+            <small>点击画面捕获按键，失焦即释放。系统保留组合键请使用上方按钮。</small>
           </div>
           <div class="stage">
             <canvas tabindex="0" hidden aria-label="远程画面，点击后可操作键鼠"></canvas>

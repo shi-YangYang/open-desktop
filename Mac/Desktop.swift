@@ -869,9 +869,12 @@ final class MacDesktop: DesktopIO {
             let now=context()
             guard frame.pid > 0, now.pid == frame.pid, now.window == frame.window else { throw LinkError("前台窗口已切换，请确认画面后再发送。") }
             if case .manualKey(let name) = gesture {
-                let keys:[String:CGKeyCode]=["a":0,"b":11,"c":8,"d":2,"e":14,"f":3,"g":5,"h":4,"i":34,"j":38,"k":40,"l":37,"m":46,"n":45,"o":31,"p":35,"q":12,"r":15,"s":1,"t":17,"u":32,"v":9,"w":13,"x":7,"y":16,"z":6,"1":18,"2":19,"3":20,"4":21,"5":23,"6":22,"7":26,"8":28,"9":25,"0":29,"-":27,"=":24,"[":33,"]":30,"\\":42,";":41,"'":39,",":43,".":47,"/":44,"`":50,"F1":122,"F2":120,"F3":99,"F4":118,"F5":96,"F6":97,"F7":98,"F8":100,"F9":101,"F10":109,"F11":103,"F12":111,"←":123,"→":124,"↑":126,"↓":125,"⌫":51,"↩":36,"Esc":53,"Tab":48,"space":49]
-                let parts=name.components(separatedBy:"|")
-                let modifiers:[String:CGEventFlags]=["⌘":.maskCommand,"⌥":.maskAlternate,"⌃":.maskControl,"⇧":.maskShift]
+                let keys:[String:CGKeyCode]=["a":0,"b":11,"c":8,"d":2,"e":14,"f":3,"g":5,"h":4,"i":34,"j":38,"k":40,"l":37,"m":46,"n":45,"o":31,"p":35,"q":12,"r":15,"s":1,"t":17,"u":32,"v":9,"w":13,"x":7,"y":16,"z":6,"1":18,"2":19,"3":20,"4":21,"5":23,"6":22,"7":26,"8":28,"9":25,"0":29,"-":27,"=":24,"[":33,"]":30,"\\":42,";":41,"'":39,",":43,".":47,"/":44,"`":50,"F1":122,"F2":120,"F3":99,"F4":118,"F5":96,"F6":97,"F7":98,"F8":100,"F9":101,"F10":109,"F11":103,"F12":111,"←":123,"→":124,"↑":126,"↓":125,"⌫":51,"↩":36,"Esc":53,"Tab":48,"space":49,"Home":115,"End":119,"PageUp":116,"PageDown":121,"Del":117,"Insert":114,"CapsLock":57,"NumLock":71,
+                    "F13":105,"F14":107,"F15":113,"F16":106,"F17":64,"F18":79,"F19":80,"F20":90,
+                    "Numpad0":82,"Numpad1":83,"Numpad2":84,"Numpad3":85,"Numpad4":86,"Numpad5":87,"Numpad6":88,"Numpad7":89,
+                    "Numpad8":91,"Numpad9":92,"NumpadEnter":76,"NumpadDecimal":65,"NumpadAdd":69,"NumpadSubtract":78,"NumpadMultiply":67,"NumpadDivide":75,"NumpadEqual":81]
+                let parts=(name == "inputSource" ? "⌃|space" : name).components(separatedBy:"|")
+                let modifiers:[String:CGEventFlags]=["⌘":.maskCommand,"Win":.maskCommand,"⌥":.maskAlternate,"⌃":.maskControl,"⇧":.maskShift]
                 guard let last=parts.last,let code=keys[last],parts.dropLast().allSatisfy({modifiers[$0] != nil}) else {throw LinkError("无效手势。")}
                 try key(code,flags:parts.dropLast().reduce(CGEventFlags()){ $0.union(modifiers[$1]!) },pid:frame.pid,systemInput:true)
             } else if case .manualText(let text) = gesture {

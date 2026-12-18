@@ -309,7 +309,7 @@ struct Controller: View {
             }.pickerStyle(.segmented).labelsHidden()
             ScrollView(.horizontal, showsIndicators:false) {
                 HStack {
-                    ForEach(["Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a"],id:\.self) {key in
+                    ForEach(["Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a","⌘|x","⌘|s","⌘|f","⌘|⇧|z","Home","End","PageUp","PageDown","Del","Insert","⌥|Tab","⌃|⇧|Esc","inputSource"] + (1...20).map { "F\($0)" },id:\.self) {key in
                         Button(key == "space" ? "空格" : key.replacingOccurrences(of:"|",with:"+")) {
                             model.send(.manualKey(key))
                         }

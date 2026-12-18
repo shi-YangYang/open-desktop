@@ -130,7 +130,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         mouse.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("鼠标模式")
             .setSingleChoiceItems(modes,mode,(d,i)->{mode=i;mouse.setText(modes[i]+" ▾");d.dismiss();}).show());
         row.addView(mouse);
-        for(String key:new String[]{"Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a"}){
+        for(String key:new String[]{"Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a","⌘|x","⌘|s","⌘|f","⌘|⇧|z","Home","End","PageUp","PageDown","Del","Insert","⌥|Tab","⌃|⇧|Esc","inputSource","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12"}){
             row.addView(button(key.equals("space")?"空格":key.replace('|','+'),v->action("manualKey",key)));
         }
         keys.addView(row);remote.addView(keys);

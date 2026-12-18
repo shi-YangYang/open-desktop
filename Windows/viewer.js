@@ -74,6 +74,7 @@ class Viewer {
     return true;
   }
   clear(message){
+    this.releaseKeys?.();
     this.generation++;
     this.info=this.down=null;
     this.msg.textContent=message;
@@ -88,6 +89,8 @@ class Viewer {
   }
   close(reason=''){
     if(this.closed)return;
+    this.releaseKeys();
+    window.removeEventListener('blur',this.releaseKeys);
     this.closed=true;
     this.files?.dispose();
     this.clear('');
@@ -144,6 +147,7 @@ class Viewer {
   }
   aux(msg){
     if(msg.type==='hello'){
+      this.physical=msg.keyboard==='physical';
       this.clip.hidden=!msg.clipboard;
       this.setClipboard(false);
     }else if(msg.type==='share'){
@@ -268,11 +272,51 @@ class Viewer {
       const d=Math.round(-e.deltaY*pixels*10000/c.clientHeight);
       if(d)this.gesture('scrollPixels',...pos(e),Math.min(12000,Math.max(-12000,d)));
     },{passive:false});
+    const down=new Set();
+    this.releaseKeys=()=>{
+      for(const code of down)this.gesture('keyEvent',code,false);
+      down.clear();
+    };
+    window.addEventListener('blur',this.releaseKeys);
+    c.onblur=this.releaseKeys;
+    c.onkeyup=e=>{
+      if(down.delete(e.code)){e.preventDefault();this.gesture('keyEvent',e.code,false);}
+    };
     c.onkeydown=e=>{
-      if(e.isComposing||e.altKey||e.ctrlKey||e.metaKey)return;
-      const key={Enter:'↩',Backspace:'⌫',Delete:'Del',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Escape:'Esc'}[e.key];
-      if(!key&&e.key.length!==1)return;
-      e.preventDefault();this.gesture(key?'manualKey':'manualText',key||e.key);
+      if(e.isComposing||e.keyCode===229||e.key==='Process'||e.key==='Dead')return;
+      const simple={Enter:'↩',Backspace:'⌫',Delete:'Del',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Escape:'Esc',Space:'space',
+        Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',Backquote:'`'};
+      if(this.physical&&e.code&&!['Unidentified','Fn'].includes(e.code)){
+        if(e.code==='Delete'&&e.ctrlKey&&e.altKey)return;
+        e.preventDefault();down.add(e.code);
+        this.gesture('keyEvent',e.code,true);return;
+      }
+      if([...e.key].length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+        e.preventDefault();this.gesture('manualText',e.key);return;
+      }
+      const code=e.code||e.key;
+      const key=simple[code]||(/^Key[A-Z]$/.test(code)?code.slice(-1).toLowerCase():/^Digit\d$/.test(code)?code.slice(-1):
+        /^(F\d{1,2}|Numpad\w+|Insert|Tab|Home|End|PageUp|PageDown|CapsLock|NumLock)$/.test(code)?code:'');
+      if(!key)return;
+      e.preventDefault();
+      this.gesture('manualKey',[e.ctrlKey&&'⌃',e.metaKey&&'⌘',e.altKey&&'⌥',e.shiftKey&&'⇧',key].filter(Boolean).join('|'));
+    };
+    const panel=this.find('.keyboard'),toggle=this.find('.keys');
+    toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));};
+    const shortcuts={'复制':'⌘|c','粘贴':'⌘|v','撤销':'⌘|z','全选':'⌘|a','任务管理器':'⌃|⇧|Esc','切换应用':'⌥|Tab',
+      '显示桌面':'Win|d','切换输入法':'inputSource','关闭窗口':'⌥|F4','Esc':'Esc','Tab':'Tab','Del':'Del','Home':'Home','End':'End','PgUp':'PageUp','PgDn':'PageDown'};
+    for(let k=1;k<=24;k++)shortcuts['F'+k]='F'+k;
+    for(const [label,key] of Object.entries(shortcuts)){
+      const action=document.createElement('button');
+      action.textContent=label;action.className='light';
+      action.onclick=()=>{this.gesture('manualKey',key);c.focus();};
+      this.find('.shortcuts').append(action);
+    }
+    const form=this.find('.type-text'),input=form.querySelector('input');
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(!this.info||!input.value)return;
+      this.gesture('manualText',input.value);input.value='';
     };
   }
 }

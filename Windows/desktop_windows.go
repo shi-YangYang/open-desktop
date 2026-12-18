@@ -24,6 +24,7 @@ var foreground = user.NewProc("GetForegroundWindow")
 var sendInput = user.NewProc("SendInput")
 
 type winDesktop struct {
+	keyboard       heldKeys
 	dragMu         sync.Mutex
 	dragTimer      *time.Timer
 	dragGeneration uint64
@@ -448,8 +449,7 @@ func keyRecord(code uint16, unicode bool, up bool) inputRecord {
 		r.Body[4] = 4
 	} else {
 		*(*uint16)(unsafe.Pointer(&r.Body[0])) = code
-		switch code {
-		case 35, 36, 46, 91:
+		if extendedKey(code) {
 			r.Body[4] |= 1
 		} // KEYEVENTF_EXTENDEDKEY
 	}
@@ -476,6 +476,7 @@ func send(records []inputRecord) error {
 }
 
 func (d *winDesktop) releasePeerInput() {
+	d.keyboard.release()
 	d.dragMu.Lock()
 	defer d.dragMu.Unlock()
 	d.releaseDragLocked()
@@ -516,6 +517,18 @@ func (d *winDesktop) control(gesture map[string]json.RawMessage, ctx screenConte
 			d.releaseDragLocked()
 			d.dragMu.Unlock()
 			return errors.New("显示器已变化，请刷新画面。")
+		}
+	}
+	if raw, ok := gesture["keyEvent"]; ok && len(gesture) == 1 {
+		var key struct {
+			Code string `json:"_0"`
+			Down bool   `json:"_1"`
+		}
+		if json.Unmarshal(raw, &key) != nil {
+			return errors.New("无效按键。")
+		}
+		if !key.Down {
+			return d.keyboard.event(key.Code, false)
 		}
 	}
 	if raw, ok := gesture["padRelative"]; ok && len(gesture) == 1 {
@@ -793,7 +806,7 @@ func (d *winDesktop) control(gesture map[string]json.RawMessage, ctx screenConte
 				}
 			}
 			return nil
-		case "manualKey", "manualText":
+		case "manualKey", "manualText", "keyEvent":
 			if geometry().window != ctx.window {
 				return errors.New("前台窗口已切换。")
 			}
@@ -803,28 +816,23 @@ func (d *winDesktop) control(gesture map[string]json.RawMessage, ctx screenConte
 			if json.Unmarshal(raw, &p) != nil || len(p.Value) == 0 || len(p.Value) > 4096 {
 				return errors.New("无效输入。")
 			}
+			if name == "keyEvent" {
+				return d.keyboard.event(p.Value, true)
+			}
 			if name == "manualKey" {
 				if p.Value == "inputSource" {
 					return send([]inputRecord{keyRecord(91, false, false), keyRecord(32, false, false), keyRecord(32, false, true), keyRecord(91, false, true)})
 				}
-				parts := strings.Split(p.Value, "|")
-				code := map[string]uint16{"a": 65, "b": 66, "c": 67, "d": 68, "e": 69, "f": 70, "g": 71, "h": 72, "i": 73, "j": 74, "k": 75, "l": 76, "m": 77, "n": 78, "o": 79, "p": 80, "q": 81, "r": 82, "s": 83, "t": 84, "u": 85, "v": 86, "w": 87, "x": 88, "y": 89, "z": 90, "1": 49, "2": 50, "3": 51, "4": 52, "5": 53, "6": 54, "7": 55, "8": 56, "9": 57, "0": 48, "-": 189, "=": 187, "[": 219, "]": 221, "\\": 220, ";": 186, "'": 222, ",": 188, ".": 190, "/": 191, "`": 192, "F1": 112, "F2": 113, "F3": 114, "F4": 115, "F5": 116, "F6": 117, "F7": 118, "F8": 119, "F9": 120, "F10": 121, "F11": 122, "F12": 123, "←": 37, "→": 39, "↑": 38, "↓": 40, "⌫": 8, "↩": 13, "Home": 36, "End": 35, "Del": 46, "Esc": 27, "Tab": 9, "space": 32}[parts[len(parts)-1]]
-				if code == 0 {
+				chord, ok := keyChord(p.Value)
+				if !ok {
 					return errors.New("无效按键。")
 				}
-				var mods []uint16
 				var records []inputRecord
-				for _, part := range parts[:len(parts)-1] {
-					v := map[string]uint16{"Win": 91, "⌘": 17, "⌃": 17, "⌥": 18, "⇧": 16}[part]
-					if v == 0 {
-						return errors.New("无效按键。")
-					}
-					mods = append(mods, v)
-					records = append(records, keyRecord(v, false, false))
+				for _, key := range chord {
+					records = append(records, key.record(false))
 				}
-				records = append(records, keyRecord(code, false, false), keyRecord(code, false, true))
-				for i := len(mods) - 1; i >= 0; i-- {
-					records = append(records, keyRecord(mods[i], false, true))
+				for i := len(chord) - 1; i >= 0; i-- {
+					records = append(records, chord[i].record(true))
 				}
 				return send(records)
 			}
