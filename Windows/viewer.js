@@ -160,7 +160,11 @@ class Viewer {
     const generation=this.generation;
     const item={meta,direct:header.getUint8(0)===1,id:++this.clock,generation};
     const bytes=new Uint8Array(buffer,5+len);
-    const bad=()=>{if(this.generation===generation)this.recover();};
+    const bad=()=>{
+      if(this.generation!==generation)return;
+      if(meta.codec==='avc')this.software=true;
+      this.recover();
+    };
     if(meta.codec==='jpeg'){
       createImageBitmap(new Blob([bytes],{type:'image/jpeg'})).then(bitmap=>{
         try{this.draw(bitmap,item);}finally{bitmap.close();}
@@ -189,11 +193,12 @@ class Viewer {
           },
           error:bad
         });
-        this.decoder.configure({codec,optimizeForLatency:true});
+        this.decoder.configure({codec,optimizeForLatency:true,
+          hardwareAcceleration:this.software?'prefer-software':'no-preference'});
       }
     }
     if(!this.decoder||this.frames.size>=16)throw Error();
-    if(!this.frames.size)this.watchdog=setTimeout(bad,2500);
+    if(!this.frames.size)this.watchdog=setTimeout(bad,this.software?2500:1200);
     this.frames.set(item.id,item);
     this.decoder.decode(new EncodedVideoChunk({type:sets.length?'key':'delta',timestamp:item.id,data:annexB(bytes,sets)}));
   }

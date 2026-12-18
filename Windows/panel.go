@@ -29,6 +29,7 @@ type panel struct {
 	generation  int
 	opening     bool
 	viewers     int
+	codec       encoderBridge
 	link        *session.Link
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -101,7 +102,7 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
 		defer cancel()
 		defer link.Close()
-		host := &host{desktop: p.desktop}
+		host := &host{desktop: p.desktop, codec: &p.codec}
 		host.run(ctx, link, func(message string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
@@ -123,6 +124,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 	mux := http.NewServeMux()
 	p.accountRoutes(mux, route)
 	p.viewerRoutes(mux, addr, route)
+	p.encoderRoutes(mux, addr, route)
 	mux.HandleFunc("GET "+route+"{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self' ws://"+addr+"; img-src data: blob:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")

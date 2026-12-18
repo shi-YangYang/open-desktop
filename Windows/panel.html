@@ -315,6 +315,7 @@ function renderLoginHealth(a) {
   $('valid-until').textContent=valid?'登录有效至 '+expiryFormat.format(a.expiresAt*1000):'';
 }
 function renderAccess(a) {
+  window.encoderAvailable?.(a.phase==='ready');
   if(a.phase==='ready')renderLoginHealth(a);
   if (a.phase===phase && !authBusy) return;
   const next=a.phase, ready=next==='ready';
@@ -590,5 +591,6 @@ async function loadUpdates(){
   finally{if(stamp===updateEpoch)$('auto').disabled=false;}
 }
 </script>
+<script src="encoder.js"></script>
 <script src="viewer.js"></script>
 </html>

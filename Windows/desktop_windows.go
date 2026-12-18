@@ -1,12 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	"image/jpeg"
 	"math"
 	"path/filepath"
 	"runtime"
@@ -278,6 +275,9 @@ func capturePixels(ctx screenContext, profile stillProfile) ([]byte, screenConte
 	}
 	scale := math.Min(1, profile.edge/math.Max(float64(ctx.width), float64(ctx.height)))
 	w, h := int(float64(ctx.width)*scale), int(float64(ctx.height)*scale)
+	if profile.cache != nil && w >= 2 && h >= 2 {
+		w, h = w&^1, h&^1
+	}
 	if w < 1 || h < 1 {
 		return nil, ctx, "", fail
 	}
@@ -317,8 +317,8 @@ func capturePixels(ctx screenContext, profile stillProfile) ([]byte, screenConte
 		return nil, ctx, "", fail
 	}
 	defer gdi.NewProc("DeleteDC").Call(mem)
-	// Draw directly into a top-down 32-bit DIB. The JPEG encoder owns a copy
-	// before the bitmap is released. No second driver readback is required.
+	// Draw directly into a top-down 32-bit DIB. Only changed pixels are
+	// copied before releasing the bitmap. Encoding happens off the GDI thread.
 	header := bitmapHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
 	var pixels unsafe.Pointer
 	bmp, _, _ := gdi.NewProc("CreateDIBSection").Call(dc, uintptr(unsafe.Pointer(&header)), 0, uintptr(unsafe.Pointer(&pixels)), 0, 0)
@@ -349,19 +349,6 @@ func capturePixels(ctx screenContext, profile stillProfile) ([]byte, screenConte
 	if flushed, _, _ := gdi.NewProc("GdiFlush").Call(); flushed == 0 {
 		return nil, ctx, "", fail
 	}
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	copy(img.Pix, unsafe.Slice((*byte)(pixels), len(img.Pix)))
-	for i := 0; i < len(img.Pix); i += 4 {
-		img.Pix[i], img.Pix[i+2] = img.Pix[i+2], img.Pix[i]
-		img.Pix[i+3] = 255
-	}
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: profile.quality}); err != nil {
-		return nil, ctx, "", err
-	}
-	if out.Len() > 1400000 {
-		return nil, ctx, "", errors.New("画面过大，请降低分辨率。")
-	}
 	if ctx.displayID != "" {
 		fresh, err := displayGeometry(ctx.displayID)
 		if err != nil || fresh.monitor != ctx.monitor {
@@ -376,7 +363,15 @@ func capturePixels(ctx screenContext, profile stillProfile) ([]byte, screenConte
 	if err := captureDesktopAccess(); err != nil {
 		return nil, ctx, "", err
 	}
-	return out.Bytes(), ctx, titleOf(ctx.window), nil
+	var cache pixelCache
+	if profile.cache != nil {
+		cachePtr := profile.cache
+		cachePtr.update(unsafe.Slice((*byte)(pixels), w*h*4), w, h)
+		return cachePtr.bgra, ctx, "", nil
+	}
+	cache.update(unsafe.Slice((*byte)(pixels), w*h*4), w, h)
+	data, err := cache.jpeg(profile.quality)
+	return data, ctx, titleOf(ctx.window), err
 }
 
 // Draw only the visible system cursor. Window mode must not show a cursor

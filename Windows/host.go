@@ -69,6 +69,7 @@ type receipt struct {
 type host struct {
 	mu        sync.Mutex
 	desktop   desktop
+	codec     *encoderBridge
 	instance  string
 	frames    map[string]screenContext
 	nextSweep time.Time

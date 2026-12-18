@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"spark-sharkode/Session"
@@ -12,16 +11,17 @@ import (
 type stillProfile struct {
 	edge    float64
 	quality int
+	cache   *pixelCache
 }
 
 func jpegProfile(mode string) stillProfile {
 	switch mode {
 	case "relay-low":
-		return stillProfile{960, 48}
+		return stillProfile{edge: 960, quality: 48}
 	case "relay-auto":
-		return stillProfile{1280, 58}
+		return stillProfile{edge: 1280, quality: 58}
 	default:
-		return stillProfile{1800, 65}
+		return stillProfile{edge: 1800, quality: 65}
 	}
 }
 
@@ -71,13 +71,29 @@ func (h *host) stream(ctx context.Context, l *session.Link, epoch, target string
 			break
 		}
 	}
-	// The upstream distribution does not include the signed encoder helper.
-	// A missing or failed helper should not leave the viewer with a black screen.
-	var prior []byte
-	var last time.Time
+	// Use the bundled WebView2 encoder on a stock install. Never download
+	// binaries or stall sharing when AVC, acceleration or the UI is absent.
+	return h.streamPixels(ctx, l, epoch, target)
+}
+
+func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target string) error {
+	var pixels pixelCache
+	var sent, lastKey time.Time
+	var retry time.Time
+	var priorMode string
+	var avc bool
+	if h.codec != nil {
+		defer h.codec.reset()
+	}
 	for ctx.Err() == nil {
+		start := time.Now()
+		quality := mode(l)
+		fps := captureFPS(quality, avc)
+		delay := time.Second / time.Duration(fps)
 		if l.WantsFrame() {
-			data, sc, _, err := h.desktop.captureWindow(target, jpegProfile(mode(l)))
+			profile := jpegProfile(quality)
+			profile.cache = &pixels
+			data, sc, _, err := h.desktop.captureWindow(target, profile)
 			if err != nil {
 				return err
 			}
@@ -87,25 +103,77 @@ func (h *host) stream(ctx context.Context, l *session.Link, epoch, target string
 			if len(data) == 0 {
 				return errors.New("画面为空。")
 			}
-			if !bytes.Equal(prior, data) || time.Since(last) >= 2*time.Second || l.NeedsKeyframe() {
-				if err = h.publish(l, epoch, target, "jpeg", sc, data, nil); err != nil {
+			key := l.NeedsKeyframe() || quality != priorMode
+			changed := pixels.changed || len(pixels.bgra) == 0
+			// A fresh context is needed for the five-second input window.
+			if changed || key || time.Since(sent) >= 2*time.Second {
+				codec := "jpeg"
+				var sets [][]byte
+				if len(pixels.bgra) > 0 {
+					if h.codec != nil && !start.Before(retry) && pixels.width >= 16 && pixels.height >= 16 {
+						wantKey := !avc || key || time.Since(lastKey) >= time.Second
+						data, sets, err = h.codec.encode(ctx, &pixels, captureFPS(quality, true), l.Bitrate(), wantKey)
+						if err == nil {
+							codec = "avc"
+							if len(sets) > 0 {
+								lastKey = time.Now()
+							}
+						} else {
+							retry = time.Now().Add(15 * time.Second)
+							if err == errNoEncoder {
+								retry = time.Now().Add(2 * time.Second)
+							}
+						}
+					}
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					if codec == "jpeg" {
+						data, err = pixels.jpeg(profile.quality)
+						if err != nil {
+							return err
+						}
+					}
+				}
+				avc = codec == "avc"
+				if err = h.publish(l, epoch, target, codec, sc, data, sets); err != nil {
 					return err
 				}
-				prior = data
-				last = time.Now()
+				sent = time.Now()
+				priorMode = quality
+			} else if time.Since(sent) > 400*time.Millisecond {
+				delay = max(delay, 100*time.Millisecond)
 			}
+		} else {
+			delay = 16 * time.Millisecond
 		}
-		delay := 200 * time.Millisecond
-		if l.Direct() {
-			delay = 100 * time.Millisecond
-		} else if l.Bitrate() < 800000 {
-			delay = 350 * time.Millisecond
-		}
+		// Capture and encoding are part of, not additional to, the frame period.
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(delay):
+		case <-time.After(max(2*time.Millisecond, delay-time.Since(start))):
 		}
 	}
 	return ctx.Err()
+}
+
+func captureFPS(quality string, avc bool) int {
+	if avc {
+		switch quality {
+		case "direct":
+			return 30
+		case "relay-low":
+			return 12
+		default:
+			return 24
+		}
+	}
+	switch quality {
+	case "direct":
+		return 20
+	case "relay-low":
+		return 5
+	default:
+		return 10
+	}
 }
