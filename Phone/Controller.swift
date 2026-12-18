@@ -12,6 +12,7 @@ final class Viewer: ObservableObject {
     @Published private(set) var supportsSound = false
     @Published private(set) var listening = false
     @Published private(set) var readOnly = false
+    @Published private(set) var inputPaused = false
     @Published private(set) var binding = ""
     let clipboard = ClipboardBridge()
     let files = FileBridge()
@@ -39,6 +40,7 @@ final class Viewer: ObservableObject {
     private var current: FrameInfo?
     private var queue:[DesktopAction] = []
     private var selection = UUID()
+    private var inputEpoch = UUID()
 
     func connect(_ text:String, onlyRelay:Bool, name:String = "", device:String? = nil) {
         guard !active else { return }
@@ -236,17 +238,32 @@ final class Viewer: ObservableObject {
             try? await socket.send("select",target.id)
         }
     }
+    // Pausing input never suspends the decoder or changes the host grant.
+    func toggleInputPause() {
+        guard online, visibleTab, !readOnly, !suspended else {return}
+        inputPaused.toggle()
+        if inputPaused {cancelInput()}
+    }
+
+    private func cancelInput() {
+        inputEpoch = UUID()
+        sender?.cancel()
+        sender = nil
+        queue.removeAll()
+    }
+
     func send(_ gesture:Gesture) {
-        guard visibleTab, !suspended, !readOnly, let frame = current, let link = socket, online else {return}
+        guard visibleTab, !suspended, !readOnly, !inputPaused,
+              let frame = current, let link = socket, online else {return}
         let action = DesktopAction(id:UUID(),instance:frame.instance,frame:frame.id,gesture:gesture)
         if case .pointerMove = gesture, case .pointerMove = queue.last?.gesture { _ = queue.popLast() }
         guard queue.count < 24 else {error = "网络繁忙，请稍后操作。";return}
         queue.append(action)
         guard sender == nil else { return }
-        let epoch = selection
+        let epoch = inputEpoch
         sender = Task {
-            defer {if selection == epoch {sender = nil}}
-            while !Task.isCancelled, epoch == selection, !queue.isEmpty {
+            defer {if inputEpoch == epoch {sender = nil}}
+            while !Task.isCancelled, epoch == inputEpoch, !queue.isEmpty {
                 let next = queue.removeFirst()
                 do {try await link.send("action",json:next)}
                 catch {
@@ -262,9 +279,7 @@ final class Viewer: ObservableObject {
 
     private func clearFrame() {
         selection = UUID()
-        sender?.cancel()
-        sender = nil
-        queue = []
+        cancelInput()
         image = nil
         current = nil
         decoder = WindowVideoDecoder()
@@ -278,7 +293,7 @@ final class Viewer: ObservableObject {
         socket = nil
         player.stop();listening=false;supportsSound=false
         active = false
-        binding = ""; readOnly = false
+        binding = ""; readOnly = false; inputPaused = false
         statistics = ""
         canTune = false
         online = false
@@ -353,8 +368,29 @@ struct Controller: View {
                     } else if let image = model.image { canvas(image) }
                     else { ProgressView().tint(.white) }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:10))
+                #if os(macOS)
+                HStack {
+                    if model.readOnly {
+                        Label("仅查看 · 已禁用键鼠", systemImage:"eye")
+                    } else {
+                        if model.inputPaused {
+                            Label("键鼠已暂停", systemImage:"pause.circle").foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(model.inputPaused ? "恢复键鼠" : "暂停键鼠",
+                               systemImage:model.inputPaused ? "play" : "pause") {
+                            text = ""
+                            model.toggleInputPause()
+                        }
+                        .help("只暂停本标签的键鼠和文字输入，不中断画面")
+                        .disabled(!model.online)
+                    }
+                }
+                if !model.readOnly && !model.inputPaused {inputBar.disabled(model.image == nil)}
+                #else
                 if model.readOnly { Label("仅查看 · 已禁用键鼠",systemImage:"eye") }
                 else { inputBar.disabled(model.image == nil) }
+                #endif
             } else {
                 ScrollView {
                     FeatureCard(compact:compact) {
