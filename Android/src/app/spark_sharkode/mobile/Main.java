@@ -189,6 +189,10 @@ public final class Main extends Activity {
         root.removeCallbacks(timeout);away=false;
         if(selected!=null)selected.foreground(true);
     }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(!focused&&selected!=null)selected.releaseKeyboard();
+    }
     @Override protected void onStop(){
         workspace.devices.foreground(false);
         if(access!=null)access.pause();

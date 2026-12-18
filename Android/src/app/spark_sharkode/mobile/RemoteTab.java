@@ -43,7 +43,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private boolean online,resumeAfterList;
     private LinearLayout problem;
     private TextView reason;
-    private Button retry,source,quality,sound;
+    private Button retry,source,quality,sound,external;
     private final RemoteAudio audio=new RemoteAudio();
     private ClipboardSync clipboard;
     private FileSharing files;
@@ -120,7 +120,29 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         mouse.setOnClickListener(v->new AlertDialog.Builder(host).setTitle("鼠标模式")
             .setSingleChoiceItems(modes,mode,(d,i)->{mode=i;mouse.setText(modes[i]+" ▾");d.dismiss();}).show());
         row.addView(mouse);
-        for(String key:new String[]{"Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a","⌘|x","⌘|s","⌘|f","⌘|⇧|z","Home","End","PageUp","PageDown","Del","Insert","⌥|Tab","⌃|⇧|Esc","inputSource","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12"}){
+        external=button("外接键盘",v->{
+            if(stage.hasFocus()){releaseKeyboard();return;}
+            if(current==null||readOnly)return;
+            keyboard.clearFocus();
+            host.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(stage.getWindowToken(),0);
+            stage.setFocusableInTouchMode(true);
+            stage.requestFocus();
+        });
+        stage.setFocusable(false);
+        stage.setOnFocusChangeListener((v,on)->{
+            external.setText(on?"停止转发":"外接键盘");
+            if(!on)releaseKeyboard();
+        });
+        stage.setOnKeyListener((v,code,event)->{
+            if(!visible||current==null||readOnly||!host.hasWindowFocus())return false;
+            String chord=HardwareKeys.chord(event);
+            if(chord==null)return false;
+            if(event.getAction()==KeyEvent.ACTION_DOWN)action("manualKey",chord);
+            return true;
+        });
+        row.addView(external);
+        for(String key:new String[]{"Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a","⌘|x","⌘|s","⌘|f","⌘|⇧|z","Home","End","PageUp","PageDown","Del","Insert","⌥|Tab","⌃|⇧|Esc","inputSource","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","⌥|F4","Win|d","F13","F14","F15","F16","F17","F18","F19","F20","F21","F22","F23","F24"}){
             row.addView(button(key.equals("space")?"空格":key.replace('|','+'),v->action("manualKey",key)));
         }
         keys.addView(row);remote.addView(keys);
@@ -130,6 +152,9 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         text.addView(keyboard,new LinearLayout.LayoutParams(0,-2,1));
         text.addView(button("输入",v->{
             String value=keyboard.getText().toString();
+            if(value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>4096){
+                message("请将文字分段输入。");return;
+            }
             if(!value.isEmpty()&&action("manualText",value))keyboard.setText("");
         }));
         remote.addView(text);
@@ -466,7 +491,12 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     }
 
     private void message(String note){if(visible)Toast.makeText(host,note,Toast.LENGTH_SHORT).show();}
+    void releaseKeyboard(){
+        stage.setFocusableInTouchMode(false);
+        stage.setFocusable(false);
+    }
     private void clearFrame(){
+        releaseKeyboard();
         acceptingFrames=false;
         revision++;current=null;picture.setEmpty();touchInstance=null;
         keyboard.setEnabled(false);
