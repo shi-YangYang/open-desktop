@@ -140,6 +140,49 @@ class TrendPanel {
   }
 }
 
+// Filter the existing list locally. A refresh invalidates the old options;
+// a click that was already in progress must never choose a replacement.
+class SourcePicker {
+  constructor(find,options,release,choose){
+    this.panel=find('.source-picker');
+    this.button=find('.find-source');
+    const panel=this.panel,query=panel.querySelector('input'),kind=panel.querySelector('select');
+    const list=panel.querySelector('.source-list'),summary=panel.querySelector('small');
+    const filter=()=>{
+      const term=query.value.trim().toLocaleLowerCase();
+      const rows=[];
+      for(const option of options.options){
+        const type=option.value==='$main-display'||option.value.startsWith('$display-')?'display':'window';
+        const label=option.textContent;
+        if(kind.value&&type!==kind.value||!label.toLocaleLowerCase().includes(term))continue;
+        const row=document.createElement('button');
+        row.textContent=(type==='display'?'显示器':'窗口')+' · '+label;
+        if(option.selected){row.setAttribute('aria-current','true');row.textContent='当前 · '+row.textContent;}
+        row.onclick=()=>{
+          if(!panel.open||!list.contains(row)||options.disabled||option.parentElement!==options)return;
+          panel.close();
+          options.value=option.value;
+          choose(option.value);
+        };
+        rows.push(row);
+      }
+      list.replaceChildren(...rows);
+      list.scrollTop=0;
+      summary.textContent=rows.length?'找到 '+rows.length+' 项，点击切换':'没有匹配的画面';
+    };
+    panel.querySelector('button').onclick=()=>panel.close();
+    panel.onclose=()=>{if(!panel.open){query.value=kind.value='';list.replaceChildren();}};
+    query.oninput=kind.onchange=filter;
+    this.button.onclick=()=>{
+      if(options.disabled)return;
+      release();
+      query.value=kind.value='';
+      filter();
+      panel.showModal();
+    };
+  }
+}
+
 class Viewer {
   constructor(root,request,done){
     this.root=root;
@@ -157,7 +200,10 @@ class Viewer {
     this.clock=0;
     this.frames=new Map();
     this.targets.onchange=()=>this.select(this.targets.value);
-    this.find('.reload').onclick=()=>{this.send('list','spark-desktop/2');this.select(this.source);};
+    this.find('.reload').onclick=()=>{
+      this.send('list','spark-desktop/2');
+      if(this.targets.value===this.source)this.select(this.source);
+    };
     this.find('.end').onclick=()=>this.close();
     this.bindViewport();
     this.tune=this.find('.tune');
@@ -205,6 +251,7 @@ class Viewer {
     };
     this.bindInput();
     this.editor=this.find('.tab-editor');
+    this.picker=new SourcePicker(this.find,this.targets,this.releaseKeys,id=>this.select(id));
     this.trend=new TrendPanel(this.find,this.releaseKeys);
     const url=new URL('viewer',location.href);
     url.protocol='ws:';
@@ -236,6 +283,7 @@ class Viewer {
     this.canvas.width=1;
     this.transport.textContent='';
     this.trend.reset();
+    this.picker.panel.close();
     this.cancelPresentation();
     this.frames.clear();
     if(this.decoder&&this.decoder.state!=='closed')this.decoder.close();
@@ -260,6 +308,7 @@ class Viewer {
   background(hidden){
     if(hidden){
       this.editor.close();
+      this.picker.panel.close();
       this.setFocus(false);
       this.releaseKeys();
       this.stopAudio();
@@ -278,7 +327,10 @@ class Viewer {
     this.backgrounded=hidden;
   }
   select(id){
-    const identity=this.targets.selectedOptions[0]?.textContent;
+    const option=this.targets.selectedOptions[0];
+    if(!option||option.value!==id)return;
+    this.chooseRequired=false;
+    const identity=option.sourceKey;
     if(this.source!==id||this.identity!==identity)this.viewport.reset();
     this.identity=identity;
     if(this.backgrounded&&this.canSuspend){this.source=id;return;}
@@ -310,6 +362,7 @@ class Viewer {
       this.setClipboard(false);
       this.online=false;
       this.targets.disabled=this.find('.reload').disabled=true;
+      this.picker.button.hidden=true;
       this.clear(body);
     }else if(kind==='ended')this.close(body);
     else if(kind==='problem')this.clear(body);
@@ -317,16 +370,25 @@ class Viewer {
       const {reason}=JSON.parse(body);
       if(reason)this.warn.textContent=reason;
     }else if(kind==='targets'){
-      const indexes=new Map([['$main-display',this.virtual?'虚拟显示器':'主显示器']]);
-      for(const t of JSON.parse(body)||[]){
-        if(t?.id&&!indexes.has(t.id))indexes.set(t.id,[t.app,t.title].filter(Boolean).join(' · ').slice(0,150));
-      }
-      this.targets.replaceChildren(...Array.from(indexes,([id,name])=>new Option(name,id)));
+      this.picker.panel.close();
+      const indexes=new Map();
+      const add=(id,app,title)=>{
+        if(typeof id!=='string'||!id||indexes.has(id))return;
+        const label=[app,title].filter(Boolean).join(' · ')||'未命名窗口';
+        const option=new Option(label,id);
+        option.sourceKey=JSON.stringify([app,title]);
+        indexes.set(id,option);
+      };
+      add('$main-display',this.virtual?'虚拟显示器':'主显示器','');
+      for(const t of JSON.parse(body)||[])if(t)add(t.id,t.app,t.title);
+      this.targets.replaceChildren(...indexes.values());
+      this.picker.button.hidden=indexes.size<2;
       this.targets.disabled=this.find('.reload').disabled=false;
       // Never silently switch to sharing the full display when a specific
       // window vanished while the transport was reconnecting.
       this.targets.value=this.source;
-      if(!indexes.has(this.source)||(this.resuming&&this.identity&&this.identity!==indexes.get(this.source))){
+      if(this.chooseRequired||!indexes.has(this.source)||(this.identity&&this.identity!==indexes.get(this.source).sourceKey)){
+        this.chooseRequired=true;
         this.targets.selectedIndex=-1;
         this.clear('原画面已关闭或变更，请重新选择。');
       }
@@ -479,7 +541,7 @@ class Viewer {
     const header=new DataView(buffer),len=header.getUint32(1);
     if(len>16384||buffer.byteLength<=5+len)throw Error();
     const meta=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,5,len)));
-    if(!this.online||this.suspended||this.resuming||this.failures>3||meta.source!==this.source){
+    if(!this.online||this.suspended||this.resuming||this.chooseRequired||this.failures>3||meta.source!==this.source){
       this.send('seen',meta.id);return;
     }
     const generation=this.generation;
@@ -587,7 +649,8 @@ class Viewer {
   }
   get canInput(){
     return this.info&&this.online&&!this.closed&&!this.suspended&&!this.backgrounded&&
-      !this.inputPaused&&!this.readOnly&&!this.editor.open&&!this.trend.panel.open&&!this.root.hidden&&!$('control').hidden;
+      !this.inputPaused&&!this.readOnly&&!this.editor.open&&!this.picker.panel.open&&
+      !this.trend.panel.open&&!this.root.hidden&&!$('control').hidden;
   }
   updateInput(){
     const locked=this.readOnly||this.inputPaused;
