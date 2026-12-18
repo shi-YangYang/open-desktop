@@ -53,8 +53,9 @@ final class DeviceDirectory: ObservableObject {
         guard let state = CGSessionCopyCurrentDictionary() as? [String:Any],
               state[kCGSessionOnConsoleKey] as? Bool == true,
               state[kCGSessionLoginDoneKey] as? Bool == true,
+              state["CGSSessionScreenIsLocked"] as? Bool != true,
               let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {return false}
-        return app != "com.apple.loginwindow"
+        return app != "com.apple.loginwindow" && app != "com.apple.ScreenSaver.Engine"
     }
     #endif
 

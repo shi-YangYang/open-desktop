@@ -131,6 +131,18 @@ struct ClientWorkspace: View {
             #endif
         }
         #if os(macOS)
+        // Locking the screen can precede both display sleep and user switching.
+        // This must also cover an inactive tab with the capture loop suspended.
+        .task(id:host.active || !directory.armed.isEmpty) {
+            while !Task.isCancelled && (host.active || !directory.armed.isEmpty) {
+                guard DeviceDirectory.localDesktop else {
+                    directory.reset()
+                    host.stop("桌面已锁定，已停止共享并撤销无人值守授权。")
+                    return
+                }
+                do {try await Task.sleep(for:.seconds(1))} catch {return}
+            }
+        }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.sessionDidResignActiveNotification)) { _ in
             directory.reset(); host.stop()
         }

@@ -31,6 +31,10 @@ final class Host: ObservableObject {
 
     func start(server:String = "", key:String = "", options:LocalShare = LocalShare(), bindName:String = "", device:DeviceRow? = nil, automatic:Bool = false) {
         guard !active else { return }
+        guard DeviceDirectory.localDesktop else {
+            status = "请先在本机解锁当前用户的桌面。"
+            return
+        }
         guard CGPreflightScreenCaptureAccess() || (!automatic && CGRequestScreenCaptureAccess()) else {
             status = "请在系统设置中允许屏幕录制后重新打开应用。"
             return
@@ -56,6 +60,9 @@ final class Host: ObservableObject {
                 }
                 var pendingName = bindName
                 guard !Task.isCancelled else { socket.close(); return }
+                guard DeviceDirectory.localDesktop else {
+                    socket.close();stop("桌面已锁定，已停止共享。");return
+                }
                 link = socket
                 readOnly = !socket.allows("control")
                 allowSound = allowSound && socket.allows("sound")
@@ -210,7 +217,8 @@ final class Host: ObservableObject {
         if let old = receipts[action.id] { return old }
         let age = ProcessInfo.processInfo.systemUptime
         guard action.instance == instance, let frame = frames[action.frame],
-              age - frame.captured < 5, viewing, desktop.inputEnabled, link?.budget.bitrate ?? 0 > 0 else {
+              age - frame.captured < 5, viewing, !readOnly, desktop.inputEnabled, DeviceDirectory.localDesktop,
+              link?.budget.bitrate ?? 0 > 0 else {
             return Receipt(id:action.id,reason:"画面已过期，请在最新画面上操作。")
         }
         var result = Receipt(id:action.id)
@@ -232,7 +240,7 @@ final class Host: ObservableObject {
         let epoch = instance
         capture = Task {
             do {
-                if !target.hasPrefix("$") { try await desktop.reveal(window:target) }
+                if !readOnly && !target.hasPrefix("$") { try await desktop.reveal(window:target) }
                 try Task.checkCancellation()
                 viewing = true
                 let preset = picture
@@ -258,7 +266,7 @@ final class Host: ObservableObject {
         var lastMode: Bool?
         var lastJPEG: Data?
         while !Task.isCancelled, epoch == instance {
-            guard desktop.inputEnabled, CGPreflightScreenCaptureAccess() else {
+            guard readOnly || desktop.inputEnabled, CGPreflightScreenCaptureAccess() else {
                 stop("屏幕录制或辅助功能权限已撤销。")
                 return
             }
