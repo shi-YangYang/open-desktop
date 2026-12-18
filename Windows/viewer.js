@@ -153,9 +153,22 @@ class Viewer {
       this.quality.hidden=!this.quality.hidden;
       this.tune.setAttribute('aria-expanded',String(!this.quality.hidden));
     };
+    const form=this.quality.elements;
+    const presets=this.quality.querySelectorAll('.presets button');
+    const reflectPreset=()=>{
+      for(const button of presets){
+        const selected=Object.entries(button.dataset).every(([key,value])=>form[key].value===value);
+        button.setAttribute('aria-pressed',String(selected));
+      }
+    };
+    for(const button of presets)button.onclick=()=>{
+      for(const [key,value] of Object.entries(button.dataset))form[key].value=value;
+      reflectPreset();
+    };
+    this.quality.onchange=reflectPreset;
+    reflectPreset();
     this.quality.onsubmit=e=>{
       e.preventDefault();
-      const form=this.quality.elements;
       this.preferences={type:'tune',quality:form.quality.value,edge:Number(form.edge.value),fps:Number(form.fps.value),codec:form.codec.value};
       this.send('tune',JSON.stringify(this.preferences));
     };

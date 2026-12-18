@@ -108,6 +108,9 @@ section{width:min(100%,670px);margin:auto}
 .tools button,.tools select{font:inherit;font-size:14px;border-radius:9px;min-height:36px;padding:7px 11px}
 .tools select{max-width:min(55%,320px);color:var(--ink);background:white;border:1px solid var(--line)}
 .tools .end{background:var(--red);margin-left:auto}
+.quality .presets{display:flex;gap:6px;flex-basis:100%;align-items:center;flex-wrap:wrap}
+.presets button{min-height:32px;padding:5px 11px;font-size:13px;background:white;border:1px solid var(--line);color:var(--ink)}
+.presets button[aria-pressed=true]{border-color:#96afff;background:var(--tint);color:var(--blue)}
 .screen{display:flex;flex-direction:column;height:max(280px,calc(100dvh - 250px));background:#142032;border-radius:14px;overflow:hidden;min-width:0}
 .screen:focus-within{box-shadow:0 0 0 2px #598eff}
 .screen:fullscreen{width:100vw;height:100dvh;border-radius:0}
@@ -294,12 +297,19 @@ section{width:min(100%,670px);margin:auto}
             <button class="end">断开</button>
           </div>
           <form class="tools quality" hidden>
+            <div class="presets" role="group" aria-label="快捷选择，保留当前编码">
+              <small>快捷选择</small>
+              <button type="button" data-quality="auto" data-edge="0" data-fps="0">自动</button>
+              <button type="button" data-quality="smooth" data-edge="1280" data-fps="30">省流 · 1280 / 30</button>
+              <button type="button" data-quality="auto" data-edge="1920" data-fps="60">平衡 · 1920 / 60</button>
+              <button type="button" data-quality="hd" data-edge="2560" data-fps="24">阅读 · 2560 / 24</button>
+            </div>
             <select aria-label="画质" name="quality"><option value="auto">自动画质</option><option value="smooth">流畅</option><option value="hd">高清</option><option value="original">原画</option></select>
             <select aria-label="帧率上限" name="fps"><option value="0">自动帧率</option><option>10</option><option>15</option><option>24</option><option>30</option><option>60</option></select>
             <select aria-label="分辨率长边上限" name="edge"><option value="0">自动分辨率</option><option value="960">长边 960</option><option value="1280">长边 1280</option><option value="1600">长边 1600</option><option value="1920">长边 1920</option><option value="2560">长边 2560</option><option value="3840">长边 3840</option></select>
             <select aria-label="编码" name="codec"><option value="auto">自动编码</option><option value="jpeg">兼容 JPEG</option></select>
             <button>应用</button>
-            <small>帧率和长边为上限，实际取决于设备和网络。</small>
+            <small>快捷选择保留当前编码，点击应用生效。长边和帧率是上限，阅读档可能增加流量。</small>
           </form>
           <div class="keyboard" hidden>
             <div class="tools shortcuts"></div>
