@@ -100,3 +100,21 @@ func TestCancelDuringHandshake(t *testing.T) {
 		t.Fatal("cancel left the peer handshake pending")
 	}
 }
+
+func TestLegacyEmptyWindowList(t *testing.T) {
+	// The primary display is implicit. On a Windows desktop with no
+	// other targets a legacy peer emitted null instead of an array.
+	c := &connection{ctx: context.Background(), owner: &Link{events: make(chan *Event, 1)}}
+	for _, body := range []string{"null", "[]", `[{"id":"display-2"}]`} {
+		if err := c.handle(&Event{Kind: "targets", Body: body}, false); err != nil {
+			t.Fatal(err)
+		}
+		got := <-c.owner.events
+		if body == "null" {
+			body = "[]"
+		}
+		if got.Kind != "targets" || got.Body != body {
+			t.Fatal(got)
+		}
+	}
+}

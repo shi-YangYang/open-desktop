@@ -281,6 +281,11 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 				}
 			}
 			targets := h.desktop.windows()
+			// A single monitor with no selectable windows still has the main
+			// display. The protocol represents its additional targets as [].
+			if targets == nil {
+				targets = []windowTarget{}
+			}
 			raw, _ := json.Marshal(targets)
 			for len(raw) > 60000 {
 				targets = targets[:len(targets)*3/4]

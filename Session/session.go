@@ -371,6 +371,11 @@ func (c *connection) handle(e *Event, direct bool) error {
 			c.frameMu.Unlock()
 			return c.deliver(e)
 		case "targets", "receipt":
+			// Legacy Windows hosts serialized an empty slice as JSON null.
+			// Normalize it before the strict Swift and Android decoders.
+			if e.Kind == "targets" && e.Body == "null" {
+				e.Body = "[]"
+			}
 			return c.deliver(e)
 		case "frame":
 			return c.receiveFrame(e, direct)
