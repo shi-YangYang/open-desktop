@@ -51,6 +51,9 @@ func (g *gateway) configureAdmin(key, dir string) error {
 	if e != nil {
 		return e
 	}
+	if err := g.history.open(dir); err != nil {
+		return err
+	}
 	g.admin = &console{owner: g, releases: store, key: digest(key), started: time.Now(), sessions: map[[32]byte]time.Time{}}
 	return nil
 }
@@ -83,6 +86,8 @@ func (a *console) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/admin/login", a.protect(a.login, false))
 	mux.HandleFunc("POST /v1/admin/dingtalk", a.protect(a.changeLogin, true))
 	mux.HandleFunc("POST /v1/admin/logout", a.protect(a.logout, true))
+	mux.HandleFunc("GET /v1/admin/audit", a.protect(a.audit, true))
+	mux.HandleFunc("POST /v1/enroll/activity", a.owner.activity)
 	mux.HandleFunc("GET /v1/admin/devices", a.protect(a.devices, true))
 	mux.HandleFunc("POST /v1/admin/devices/{id}/policy", a.protect(a.editDevice, true))
 	mux.HandleFunc("POST /v1/admin/devices/{id}/revoke", a.protect(a.editDevice, true))
@@ -154,7 +159,11 @@ func (a *console) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		a.failures++
+		first := a.failures == 1
 		a.mu.Unlock()
+		if first {
+			a.owner.history.add(auditEvent{Actor: "service", Action: "login-denied"})
+		}
 		fail(w, 401, "管理密钥不正确")
 		return
 	}
@@ -174,6 +183,7 @@ func (a *console) login(w http.ResponseWriter, r *http.Request) {
 	token := secret()
 	a.sessions[digest(token)] = now.Add(sessionLifetime)
 	a.mu.Unlock()
+	a.owner.history.add(auditEvent{Actor: "admin", Tag: operatorTag(token), Action: "login"})
 	http.SetCookie(w, adminCookie(r, token, int(sessionLifetime.Seconds())))
 	w.WriteHeader(204)
 }
@@ -183,6 +193,7 @@ func (a *console) logout(w http.ResponseWriter, r *http.Request) {
 		delete(a.sessions, digest(ck.Value))
 		a.mu.Unlock()
 	}
+	a.record(r, auditEvent{Action: "logout"})
 	http.SetCookie(w, adminCookie(r, "", -1))
 	w.WriteHeader(204)
 }
@@ -205,5 +216,6 @@ func (a *console) end(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "会话已结束")
 		return
 	}
+	a.record(r, auditEvent{Action: "end", Room: r.PathValue("id")})
 	w.WriteHeader(204)
 }

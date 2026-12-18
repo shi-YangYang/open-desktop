@@ -230,5 +230,10 @@ func (a *console) changeLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法保存登录设置，原设置未改变")
 		return
 	}
+	action := "dingtalk-off"
+	if policy.Enabled {
+		action = "dingtalk-on"
+	}
+	a.record(r, auditEvent{Action: action})
 	w.WriteHeader(http.StatusNoContent)
 }

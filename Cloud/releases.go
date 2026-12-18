@@ -271,6 +271,7 @@ func (a *console) upload(w http.ResponseWriter, req *http.Request) {
 		fail(w, 500, "版本保存失败")
 		return
 	}
+	a.record(req, auditEvent{Action: "publish", Release: m.Target + " · " + m.Version})
 	w.WriteHeader(204)
 }
 
@@ -284,6 +285,7 @@ func (a *console) withdraw(w http.ResponseWriter, req *http.Request) {
 		fail(w, 500, "下架失败")
 		return
 	}
+	a.record(req, auditEvent{Action: "withdraw", Release: req.PathValue("target") + " · " + req.PathValue("version")})
 	w.WriteHeader(204)
 }
 

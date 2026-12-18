@@ -27,6 +27,7 @@ var expired = errors.New("配对已过期或已停止，请在电脑端重新开
 var httpClient = &http.Client{Timeout: 14 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type grant struct {
+	Audit   bool                 `json:"audit"`
 	Rights  *devicepolicy.Rights `json:"rights"`
 	Device  string               `json:"device"`
 	Session string               `json:"session"`

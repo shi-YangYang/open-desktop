@@ -246,10 +246,13 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 		side = viewerSide
 	}
 	e.seen[side] = now
+	actor := []string{"host", "viewer"}[side]
+	event := func(action string) { g.history.add(auditEvent{Actor: actor, Action: action, Binding: e.ID}) }
 	if op == "unbind" {
 		if err := g.unbind(e); err != nil {
 			return 500, nil
 		}
+		event("unbind")
 		return 204, nil
 	}
 	rights := e.rights()
@@ -272,12 +275,14 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 				}
 			}
 			g.mu.Unlock()
+			event("disarm")
 			return 204, nil
 		}
 		if !validProof(in.Token) {
 			return 400, nil
 		}
 		e.arm = unattended{login: login, proof: digest(in.Token), until: now.Add(time.Duration(in.Hours) * time.Hour)}
+		g.history.add(auditEvent{Actor: actor, Action: "arm", Binding: e.ID, Hours: in.Hours})
 		return 204, nil
 	}
 	if !deviceID(in.Request) {
@@ -303,19 +308,34 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 			}
 		}
 		g.mu.Unlock()
-		if active {
+		if active || r.Context().Err() != nil {
 			return 409, nil
 		}
+		event("request")
 		e.pending = &deviceRequest{id: in.Request, token: digest(in.Token), login: login, expires: now.Add(requestWindow), changed: make(chan struct{})}
 		return 204, nil
 	}
 	if q == nil || q.id != in.Request || !now.Before(q.expires) {
+		// collect can have consumed the request just before the tab was
+		// closed. Only the same viewer, request and ephemeral proof may cancel.
+		if op == "cancel" && side == viewerSide {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			for _, room := range g.devices {
+				if room.binding == e.ID && room.request == in.Request && room.viewerLogin == login && matches(room.viewer, in.Token) {
+					event("cancel")
+					g.remove(room)
+					return 204, nil
+				}
+			}
+		}
 		return 410, nil
 	}
 	if op == "cancel" {
 		if side != viewerSide || q.login != login || !matches(q.token, in.Token) {
 			return 403, nil
 		}
+		event("cancel")
 		e.pending = nil
 		if q.room == nil {
 			close(q.changed)
@@ -358,6 +378,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 		return 403, nil
 	}
 	if op == "decline" {
+		event("decline")
 		e.pending = nil
 		close(q.changed)
 		return 204, nil
@@ -378,7 +399,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 		return 429, nil
 	}
 	token := secret()
-	p := &pairing{rights: rights, id: uuid.NewString(), session: uuid.NewString(), created: now.UTC(), expiry: now.Add(8 * time.Hour), connectBy: q.expires, host: digest(token), viewer: q.token, hostLogin: login, viewerLogin: q.login, claimed: make(chan struct{}), done: make(chan struct{}), binding: e.ID, request: q.id}
+	p := &pairing{audit: g.admin != nil, rights: rights, id: uuid.NewString(), session: uuid.NewString(), created: now.UTC(), expiry: now.Add(8 * time.Hour), connectBy: q.expires, host: digest(token), viewer: q.token, hostLogin: login, viewerLogin: q.login, claimed: make(chan struct{}), done: make(chan struct{}), binding: e.ID, request: q.id}
 	if op == "automatic" {
 		p.automatic = true
 		if p.expiry.After(e.arm.until) {
@@ -389,12 +410,13 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	g.devices[p.id] = p
 	p.timer = time.AfterFunc(time.Until(p.deadline()), func() { g.expire(p) })
 	q.room = p
+	g.roomEvent(p, actor, op)
 	close(q.changed)
 	return 200, deviceGrant(p, token)
 }
 
 func deviceGrant(p *pairing, token string) any {
-	return map[string]any{"device": p.id, "session": p.session, "token": token, "rights": p.rights}
+	return map[string]any{"device": p.id, "session": p.session, "token": token, "rights": p.rights, "audit": p.audit}
 }
 
 // Both participants must independently opt in while their original one-time
@@ -455,6 +477,7 @@ func (g *gateway) bind(r *http.Request, in deviceInput, login [32]byte, scope st
 		}
 		now := time.Now()
 		d.entries[v.ID] = &deviceEntry{deviceRecord: v, seen: [2]time.Time{now, now}}
+		g.history.add(auditEvent{Actor: "peers", Action: "bind", Binding: v.ID, Room: p.id})
 		reg.complete = true
 		close(reg.ready)
 	}

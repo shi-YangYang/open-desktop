@@ -103,7 +103,7 @@ func TestAbortedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := &console{releases: repo}
+	admin := &console{owner: newGateway(secret()), releases: repo}
 	data := []byte("test package")
 	sum := sha256.Sum256(data)
 	m := update.Manifest{Product: update.Product, Target: "android-arm64", Version: "1.3.0", Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}

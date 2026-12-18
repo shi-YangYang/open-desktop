@@ -293,6 +293,18 @@ func (c *DeviceCall) AwaitConnection() (*Link, error) {
 	request, token := uuid.NewString(), randomDeviceToken()
 	d, v := c.d, c.v
 	data := map[string]string{"id": v.ID, "request": request, "token": token}
+	// The relay can have committed the request (or a collected grant) while
+	// the corresponding HTTP acknowledgement is lost to a close or timeout.
+	// Always withdraw with the same one-time proof unless handing off a link.
+	handedOff := false
+	defer func() {
+		if handedOff {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), 2*time.Second)
+		defer cancel()
+		_ = enroll(ctx, d.endpoint, "cancel", v.Token, d.token, data, nil)
+	}()
 	if err := enroll(c.ctx, d.endpoint, "request", v.Token, d.token, data, nil); err != nil {
 		return nil, err
 	}
@@ -309,11 +321,16 @@ func (c *DeviceCall) AwaitConnection() (*Link, error) {
 			if c.ctx.Err() != nil {
 				break
 			}
-			return d.join(v, g, request, c.relayOnly)
+			link, err := d.join(v, g, request, c.relayOnly)
+			if err == nil {
+				if c.ctx.Err() != nil {
+					link.Close()
+					break
+				}
+				handedOff = true
+			}
+			return link, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(d.ctx, 2*time.Second)
-	defer cancel()
-	_ = enroll(ctx, d.endpoint, "cancel", v.Token, d.token, data, nil)
 	return nil, errors.New("对方已拒绝、取消或请求已超时")
 }
