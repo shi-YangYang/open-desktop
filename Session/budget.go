@@ -104,7 +104,13 @@ func (w *window) blocked(now time.Time, nextBytes int) bool {
 	// Four frames until an actual ACK arrives. A 180 ms round trip at 72 Hz
 	// needs thirteen slots. Bound both the time and bytes in flight, including
 	// when a single slow IDR temporarily increases the measured delay.
-	depth := min(14, max(4, int((w.ackTime*relayMaxFPS+time.Second-1)/time.Second)+1))
+	rtt := w.ackTime
+	if now.Before(w.pressure.drainUntil) {
+		// After a measured slowdown, don't treat the queue as extra
+		// propagation delay and immediately fill it back up.
+		rtt = min(rtt, w.pressure.beforeGrowth)
+	}
+	depth := min(14, max(4, int((rtt*relayMaxFPS+time.Second-1)/time.Second)+1))
 	bdp := int(int64(w.rate) * int64(w.ackTime) / int64(8*time.Second))
 	bytes := min(224<<10, max(96<<10, bdp+24<<10))
 	// An occasional sync picture can fill the byte window on a healthy
@@ -230,15 +236,19 @@ func (w *window) observe(rtt time.Duration, size int, now time.Time) {
 			w.changed = now
 		}
 	case rtt < 130*time.Millisecond:
-		if w.healthySince.IsZero() {
-			w.healthySince = now
-		}
-		if w.rate < relayMaxRate && now.Sub(w.healthySince) >= 4*time.Second {
-			w.rate = min(relayMaxRate, w.rate+relayStep)
-			w.changed = now
-			w.healthySince = now
-		}
+		w.recoverRate(now)
 	default:
 		w.healthySince = time.Time{}
+	}
+}
+
+func (w *window) recoverRate(now time.Time) {
+	if w.healthySince.IsZero() {
+		w.healthySince = now
+	}
+	if w.rate < relayMaxRate && now.Sub(w.healthySince) >= 4*time.Second {
+		w.rate = min(relayMaxRate, w.rate+relayStep)
+		w.changed = now
+		w.healthySince = now
 	}
 }

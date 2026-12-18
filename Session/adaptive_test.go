@@ -70,10 +70,42 @@ func TestRelayPressureIgnoresFixedDelay(t *testing.T) {
 	if w.rate != relayStartRate {
 		t.Fatal("high but stable path classified as congestion", w.rate)
 	}
-	w.keyNeeded = false
+	// Mid-stream propagation step: the sending and ACK cadences still match.
+	now = now.Add(60 * time.Millisecond)
 	for range 210 {
 		now = now.Add(14 * time.Millisecond)
 		w.observeAVC(flight{sent: now.Add(-310 * time.Millisecond), avc: true}, now)
+	}
+	if w.rate != relayStartRate || w.pressure.floor != 310*time.Millisecond {
+		t.Fatal("new propagation delay was not learned", w.rate, w.pressure.floor)
+	}
+}
+
+func TestRelayQueueDrainsWithoutAnIDR(t *testing.T) {
+	var w window
+	w.reset()
+	w.keyNeeded = false
+	sent := time.Unix(900, 0)
+	// One ACK every 18ms for frames produced 14ms apart.
+	for cycle := range 4 {
+		for i := range 40 {
+			sent = sent.Add(14 * time.Millisecond)
+			delay := time.Duration(20+i*4) * time.Millisecond
+			now := sent.Add(delay)
+			w.observeAVC(flight{sent: sent, avc: true}, now)
+			if cycle == 0 && i == 7 {
+				if w.rate >= relayStartRate || w.rate < relayStartRate/2 || w.pressure.beforeGrowth > 50*time.Millisecond {
+					t.Fatal("unbounded drain response", w.rate, w.pressure)
+				}
+				w.ackTime = 120 * time.Millisecond
+				w.pending = []flight{{sent: now}, {sent: now}, {sent: now}, {sent: now}}
+				if !w.blocked(now, 0) {
+					t.Fatal("expanded the window while trying to drain it")
+				}
+				w.pending = nil
+			}
+		}
+		sent = sent.Add(200 * time.Millisecond)
 	}
 	if w.rate != 550_000 || w.keyNeeded {
 		t.Fatal("severe congestion must be bounded without forcing an IDR", w.rate)

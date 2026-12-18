@@ -2,13 +2,14 @@ package session
 
 import "time"
 
-// A high propagation delay is not itself a queue. Measure excess time
-// above the recent path floor and require feedback spanning several real
-// frame intervals. A burst of ACKs after one delayed packet is one event.
+// A high propagation delay is not itself a queue. Compare ACK spacing
+// with the original sending cadence. A burst of ACKs after one delayed
+// packet must not look like a bandwidth collapse.
 type relayPressure struct {
-	floor                        time.Duration
-	last, since, sent, holdUntil time.Time
-	samples                      int
+	floor, low, beforeGrowth            time.Duration
+	last, bucket, holdUntil, drainUntil time.Time
+	since, sent                         time.Time
+	samples                             int
 }
 
 func (p *relayPressure) clearRun() {
@@ -16,63 +17,80 @@ func (p *relayPressure) clearRun() {
 	p.samples = 0
 }
 
-func (p *relayPressure) update(now, sent time.Time, sync bool) (busy, reduce bool) {
-	elapsed := now.Sub(p.last)
-	if elapsed < 0 || elapsed >= time.Second {
-		*p = relayPressure{}
+// Keep the minimum of the current and previous second. This lets a new
+// stable route replace an old, faster path without penalizing it forever.
+func (p *relayPressure) minimum(now time.Time, rtt time.Duration) time.Duration {
+	if now.Sub(p.bucket) >= time.Second {
+		p.floor, p.low, p.bucket = p.low, 0, now
 	}
-	p.last = now
-	if sync {
-		p.clearRun()
-		// Never treat serializing a single sync picture as a trend.
-		p.holdUntil = now.Add(90 * time.Millisecond)
-		return false, false
-	}
-	rtt := now.Sub(sent)
-	if rtt <= 0 || now.Before(p.holdUntil) {
-		return false, false
+	if p.low == 0 || rtt < p.low {
+		p.low = rtt
 	}
 	if p.floor == 0 || rtt < p.floor {
 		p.floor = rtt
-	} else {
-		// Let an old minimum expire gradually (one millisecond per second).
-		p.floor = min(rtt, p.floor+elapsed/1000)
 	}
-	if rtt <= p.floor+20*time.Millisecond {
-		p.clearRun()
-		return false, false
-	}
-	if p.since.IsZero() {
-		p.since, p.sent = now, sent
-	}
-	p.samples++
-	if p.samples >= 5 && now.Sub(p.since) >= 80*time.Millisecond && sent.Sub(p.sent) >= 65*time.Millisecond {
-		p.clearRun()
-		return true, true
-	}
-	return true, false
+	return p.floor
 }
 
-// Keep JPEG's existing absolute latency limits. AVC changes rate in place:
-// one stalled decoder, a large IDR, or a long fixed RTT is not a queue.
 func (w *window) observeAVC(frame flight, now time.Time) {
-	busy, reduce := w.pressure.update(now, frame.sent, frame.avcSync)
-	rtt := now.Sub(frame.sent)
-	switch {
-	case frame.avcSync || now.Before(w.pressure.holdUntil):
-		w.slowACKs = 0
-	case !busy:
-		w.observe(min(rtt, 240*time.Millisecond), frame.size, now)
-	default:
-		w.slowACKs = 0
+	p := &w.pressure
+	w.slowACKs = 0
+	if now.Before(p.last) || now.Sub(p.last) >= time.Second {
+		*p = relayPressure{}
 		w.healthySince = time.Time{}
-		if reduce && now.Sub(w.changed) >= 600*time.Millisecond {
-			budget := w.rate * 3 / 4
-			if rtt > 240*time.Millisecond {
-				budget = w.rate * 2 / 3
-			}
-			w.rate = max(550_000, budget)
-			w.changed = now
-		}
 	}
+	p.last = now
+	if frame.avcSync {
+		p.clearRun()
+		p.holdUntil = now.Add(90 * time.Millisecond)
+		return
+	}
+	rtt := now.Sub(frame.sent)
+	if rtt <= 0 || now.Before(p.holdUntil) {
+		return
+	}
+	excess := rtt - p.minimum(now, rtt)
+	if excess <= 12*time.Millisecond {
+		p.clearRun()
+		w.recoverRate(now)
+		return
+	}
+	if p.samples == 0 {
+		p.since, p.sent = now, frame.sent
+	}
+	p.samples++
+	if p.samples < 4 {
+		return
+	}
+	sent, received := frame.sent.Sub(p.sent), now.Sub(p.since)
+	growth := received - sent
+	// Don't extrapolate throughput from one late picture. Look for
+	// sustained drift or a steep increase spanning several real sends.
+	steep := sent >= 40*time.Millisecond && growth >= max(12*time.Millisecond, sent/6) && excess >= 24*time.Millisecond
+	if !steep && (sent < 70*time.Millisecond || received < 90*time.Millisecond) {
+		return
+	}
+	p.clearRun()
+	if growth < max(6*time.Millisecond, sent/20) {
+		return
+	}
+	// Preserve a step in propagation delay that preceded the buildup.
+	// Subtract only the queue growth observed inside this run.
+	if !now.Before(p.drainUntil) {
+		p.beforeGrowth = max(p.floor+20*time.Millisecond, rtt-growth)
+	}
+	p.drainUntil = now.Add(400 * time.Millisecond)
+	w.healthySince = time.Time{}
+	if now.Sub(w.changed) < 600*time.Millisecond {
+		return
+	}
+	next := w.rate * 3 / 4
+	if steep {
+		// Track measured drain speed with 10% headroom. Limit the step
+		// in case the ACK path itself is briefly congested.
+		safe := int(int64(w.rate) * int64(sent) * 9 / (int64(received) * 10))
+		next = max(w.rate/2, min(next, safe))
+	}
+	w.rate = max(550_000, next)
+	w.changed = now
 }
