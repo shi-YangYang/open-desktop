@@ -15,7 +15,7 @@ struct SessionTrend: Equatable {
         let series:[Sample]
         let last:Sample
         let state:Status
-        let valid:Int
+        let valid, recent, high:Int
         let p95:Int?
         let ceiling, fps, kbps:Int
     }
@@ -44,7 +44,8 @@ struct SessionTrend: Equatable {
         func average(_ key:KeyPath<Sample,Int>)->Int {
             (series.reduce(0){$0+$1[keyPath:key]}+series.count/2)/series.count
         }
-        return Summary(series:series,last:last,state:state,valid:times.count,p95:p95,
+        return Summary(series:series,last:last,state:state,valid:times.count,
+                       recent:recent.count,high:times.filter{$0>=150}.count,p95:p95,
                        ceiling:max(100,((times.last ?? 0)+49)/50*50),fps:average(\.fps),kbps:average(\.kbps))
     }
 }
@@ -86,7 +87,7 @@ struct DesktopTrendDetail: View {
             Text("网络详情").font(.headline)
             if let s=snapshot {
                 HStack {
-                    Text(s.state.rawValue).foregroundStyle(s.state.warning ? Color.orange : Color.primary)
+                    Text("近 \(s.recent) 次 · \(s.state.rawValue)").foregroundStyle(s.state.warning ? Color.orange : Color.primary)
                     Spacer()
                     Text("操作往返 · 0–\(s.ceiling) ms").foregroundStyle(.secondary)
                 }
@@ -107,7 +108,8 @@ struct DesktopTrendDetail: View {
                 .frame(height:78)
                 .background(Color.accentColor.opacity(0.07),in:RoundedRectangle(cornerRadius:10))
                 .accessibilityHidden(true)
-                Text("最近 60 秒 · 有效延迟 \(s.valid) / \(s.series.count) 次").foregroundStyle(.secondary)
+                Text("最近 60 秒 · 有效 \(s.valid) / \(s.series.count) 次 · ≥150 ms：\(s.high) 次")
+                    .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 HStack {
                     metric("延迟 P95",s.p95.map{"\($0) ms"} ?? "—")
                     Spacer()
