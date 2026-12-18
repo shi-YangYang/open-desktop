@@ -154,6 +154,34 @@ struct QuickDevices: View {
     }
 }
 
+#if os(macOS)
+struct DeviceFilter: Equatable {
+    var query=""
+    var role=""
+    var onlineOnly=false
+
+    func apply(_ rows:[DeviceRow]) -> (rows:[DeviceRow],summary:String) {
+        let term=query.trimmingCharacters(in:.whitespacesAndNewlines)
+        var priority=[DeviceRow](),others=[DeviceRow](),online=0
+        var extra=false
+        for row in rows {
+            let available=row.online && row.rights.enabled
+            if available {online+=1}
+            let matches=(!onlineOnly || available) && (role.isEmpty || role==row.role) &&
+                (term.isEmpty || row.name.localizedCaseInsensitiveContains(term) || row.id.localizedCaseInsensitiveContains(term))
+            // Filters must not conceal pending decisions or the revoke button.
+            if row.localHost && (row.request != nil || row.trusted) {
+                priority.append(row)
+                if !matches {extra=true}
+            } else if matches {others.append(row)}
+        }
+        let visible=priority+others
+        let count=visible.isEmpty ? "没有匹配的设备" : "显示 \(visible.count) 台"
+        return (visible,"在线 \(online) / \(rows.count) · "+count+(extra ? " · 连接请求和有效授权始终显示" : ""))
+    }
+}
+#endif
+
 struct DevicesPane: View {
     @EnvironmentObject private var directory: DeviceDirectory
     let compact: Bool
@@ -163,9 +191,18 @@ struct DevicesPane: View {
     @State private var removal: DeviceRow?
     @State private var approval: DeviceRow?
     @State private var hours = 1
+    #if os(macOS)
+    @State private var deviceSearch = DeviceFilter()
+    #endif
 
     var body: some View {
-        ScrollView {
+        #if os(macOS)
+        let result=deviceSearch.apply(directory.rows)
+        let visible=result.rows
+        #else
+        let visible=directory.rows
+        #endif
+        return ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 HStack {
                     Toggle("仅使用中转",isOn:$relay).toggleStyle(.switch)
@@ -177,7 +214,23 @@ struct DevicesPane: View {
                 if directory.rows.isEmpty && directory.message.isEmpty {
                     Text("暂无绑定设备。连接前，双方都要勾选绑定并填写本机名称。").foregroundStyle(SparkStyle.muted)
                 }
-                ForEach(directory.rows) { row in
+                #if os(macOS)
+                if !directory.rows.isEmpty {
+                    HStack(spacing:12) {
+                        TextField("搜索设备名或编号",text:$deviceSearch.query)
+                            .textFieldStyle(.roundedBorder).accessibilityLabel("搜索设备名或编号")
+                        Picker("连接方向",selection:$deviceSearch.role) {
+                            Text("全部方向").tag("")
+                            Text("我连接的电脑").tag("viewer")
+                            Text("连接本机的设备").tag("host")
+                        }.labelsHidden().fixedSize()
+                        Toggle("仅在线",isOn:$deviceSearch.onlineOnly).toggleStyle(.checkbox)
+                        Button("重置"){deviceSearch=DeviceFilter()}.disabled(deviceSearch==DeviceFilter())
+                    }
+                    Text(result.summary).font(.callout.monospacedDigit()).foregroundStyle(SparkStyle.muted)
+                }
+                #endif
+                ForEach(visible) { row in
                     FeatureCard(compact:compact) {
                         PanelTitle(icon:row.localHost ? "person.crop.circle" : "desktopcomputer",
                                    title:row.name,detail:detail(row),live:row.online && row.rights.enabled)
