@@ -23,6 +23,7 @@ const (
 	Product           = "spark-sharkode"
 	MaxPackage  int64 = 256 << 20
 	MaxManifest       = 16 << 10
+	MaxNotes          = 2400
 )
 
 //go:embed version.txt
@@ -93,7 +94,7 @@ func (m Manifest) Filename() string {
 	return fmt.Sprintf("%s-%s-%s%s", Product, m.Version, m.Target, Extension(m.Target))
 }
 func (m Manifest) signedBytes() ([]byte, error) {
-	if m.Product != Product || !ValidTarget(m.Target) || len(m.Notes) > 2400 || !utf8.ValidString(m.Notes) {
+	if m.Product != Product || !ValidTarget(m.Target) || len(m.Notes) > MaxNotes || !utf8.ValidString(m.Notes) {
 		return nil, errors.New("产品、平台或更新说明无效")
 	}
 	if _, err := Number(m.Version); err != nil {

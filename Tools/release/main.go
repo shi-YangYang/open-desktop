@@ -196,6 +196,8 @@ func run() error {
 		switch os.Args[1] {
 		case "relay-flags", "windows":
 			return clientBuild(os.Args[1], os.Args[2:])
+		case "plan":
+			return plan(os.Args[2:], os.Stdout)
 		case "keygen":
 			return initKey()
 		case "sign":
@@ -213,7 +215,7 @@ func run() error {
 			return nil
 		}
 	}
-	return errors.New("用法：go run ./Tools/release keygen | version | build-code | sign -h | windows | relay-flags")
+	return errors.New("用法：go run ./Tools/release keygen | plan -h | version | build-code | sign -h | windows | relay-flags")
 }
 func main() {
 	if e := run(); e != nil {
