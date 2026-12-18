@@ -91,7 +91,8 @@ final class Viewer: ObservableObject {
                         if let stats = try? event.decode([String:Int].self), let rtt=stats["rtt"],let fps=stats["fps"],let kbps=stats["kbps"] {
                             #if os(macOS)
                             if visibleTab,online,!suspended,current != nil {
-                                trend.add(rtt:rtt,fps:fps,kbps:kbps)
+                                trend.add(rtt:rtt,fps:fps,kbps:kbps,
+                                          elapsedSec:stats["elapsedSec"],receivedBytes:stats["receivedBytes"])
                             }
                             #else
                             statistics=(rtt<0 ? "—" : "\(rtt) ms")+" · \(fps) FPS · ↓ \(kbps) kbps"

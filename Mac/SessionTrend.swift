@@ -6,6 +6,19 @@ struct SessionTrend: Equatable {
     struct Sample: Equatable {
         let time:Int64
         let rtt, fps, kbps:Int
+        let elapsedSec, receivedBytes:Int?
+        var usage:String? {
+            guard let sec=elapsedSec,let bytes=receivedBytes,min(sec,bytes)>=0 else{return nil}
+            let duration=String(format:"%02lld:%02lld:%02lld",sec/3600,sec/60%60,sec%60)
+            var size=Double(bytes),unit="B"
+            for name in ["KB","MB","GB","TB"] {
+                guard size>=1000 else{break}
+                size/=1000
+                unit=name
+            }
+            let value=unit=="B" ? String(bytes):String(format:"%.2f",size)
+            return "本次连接 \(duration) · 已接收 \(value) \(unit)"
+        }
     }
     enum Status: String {
         case sampling="采样中", stable="延迟平稳", missing="回报不足", high="延迟偏高", jitter="延迟波动"
@@ -22,9 +35,11 @@ struct SessionTrend: Equatable {
 
     static var now:Int64 {Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)}
     private(set) var samples:[Sample]=[]
-    mutating func add(rtt:Int, fps:Int, kbps:Int, time:Int64 = Self.now) {
+    mutating func add(rtt:Int, fps:Int, kbps:Int, elapsedSec:Int? = nil,
+                      receivedBytes:Int? = nil, time:Int64 = Self.now) {
         guard rtt >= -1,fps>=0,kbps>=0,max(rtt,fps,kbps)<=Int32.max else {return}
-        samples.append(Sample(time:time,rtt:rtt,fps:fps,kbps:kbps))
+        samples.append(Sample(time:time,rtt:rtt,fps:fps,kbps:kbps,
+                              elapsedSec:elapsedSec,receivedBytes:receivedBytes))
         while let first=samples.first, samples.count>64 || time-first.time>=60_000 {samples.removeFirst()}
     }
 
@@ -117,7 +132,13 @@ struct DesktopTrendDetail: View {
                     Spacer()
                     metric("平均接收",speedLabel(s.kbps))
                 }
-                Text("延迟是操作通道的往返时间，不是画面延迟。画面静止时帧率可降低，接收速率包含附加通道。")
+                if let usage=s.last.usage {
+                    Text(usage).fontWeight(.semibold)
+                        .fixedSize(horizontal:false,vertical:true)
+                        .frame(maxWidth:.infinity,alignment:.leading).padding(8)
+                        .background(Color.accentColor.opacity(0.07),in:RoundedRectangle(cornerRadius:8))
+                }
+                Text("延迟是操作通道的往返时间，不是画面延迟。静止时帧率可降低。接收量只计画面和附加通道，不等于计费流量。")
                     .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             } else {
                 Text("暂无新采样，正在等待下一次回报。").foregroundStyle(.secondary)
