@@ -18,9 +18,13 @@ final class Host: ObservableObject {
     private var receipts: [UUID:Receipt] = [:]
     private var order: [UUID] = []
     private var picture = PictureSettings()
+    @Published private(set) var allowSound = false
+    @Published private(set) var sharingSound = false
+    private var soundTask: Task<Void,Never>?
+    private var audio: SystemSound?
     private var choices: [WindowTarget] = []
 
-    func start(server:String, key:String) {
+    func start(server:String, key:String, sound:Bool = false) {
         guard !active else { return }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
             status = "请在系统设置中允许屏幕录制后重新打开应用。"
@@ -32,6 +36,7 @@ final class Host: ObservableObject {
             return
         }
         picture = PictureSettings()
+        allowSound = sound
         active = true
         status = "正在连接中转服务器…"
         worker = Task {
@@ -51,18 +56,22 @@ final class Host: ObservableObject {
                         status = "已配对，等待选择桌面"
                         desktop.prepareDisplays()
                     case "offline":
+                        stopSound()
+                        allowSound = false
                         choices = []
                         reset()
                         status = event.body
                     case "ended": stop(event.body); return
                     case "aux":
-                        if let wanted = try? event.decode(PictureSettings.self), wanted.valid {
+                        if let message=try? event.decode(SoundRequest.self),message.type=="sound" {
+                            handleSound(message.enabled,socket)
+                        } else if let wanted = try? event.decode(PictureSettings.self), wanted.valid {
                             picture = wanted
                             try await socket.send("aux",#"{"type":"tuned"}"#)
                         }
                     case "list":
                         if event.body == "spark-desktop/2" {
-                            try await socket.send("aux",#"{"type":"hello","tune":true}"#)
+                            try await socket.send("aux",json:DesktopHello(sound:allowSound))
                         }
                         do {
                             choices = try await desktop.windows()
@@ -100,7 +109,39 @@ final class Host: ObservableObject {
         }
     }
 
+    private func handleSound(_ on:Bool,_ socket:Transport) {
+        guard on && allowSound else {
+            stopSound()
+            Task {try? await socket.send("aux",json:SoundRequest(enabled:false))}
+            return
+        }
+        guard soundTask == nil else {return}
+        let source = SystemSound(socket)
+        audio = source
+        soundTask = Task {
+            do {
+                try await source.start()
+                guard !Task.isCancelled, audio === source else {source.stop();return}
+                sharingSound = true
+                try await socket.send("aux",json:SoundRequest(enabled:true))
+            } catch {
+                guard !Task.isCancelled, audio === source else {return}
+                stopSound()
+                try? await socket.send("aux",json:SoundRequest(enabled:false,error:"无法获取 Mac 系统声音"))
+            }
+        }
+    }
+    private func stopSound() {
+        soundTask?.cancel();soundTask=nil
+        audio?.stop();audio=nil;sharingSound=false
+    }
+    func revokeSound() {
+        stopSound()
+        allowSound=false
+        if let link { Task { try? await link.send("aux",json:SoundRequest(enabled:false,revoked:true)) } }
+    }
     func stop(_ message:String = "已停止共享") {
+        stopSound();allowSound=false
         worker?.cancel()
         worker = nil
         reset()

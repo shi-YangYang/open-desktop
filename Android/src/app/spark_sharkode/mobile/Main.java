@@ -39,7 +39,8 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private boolean online,resumeAfterList;
     private LinearLayout problem;
     private TextView reason;
-    private Button retry,source,quality;
+    private Button retry,source,quality,sound;
+    private final RemoteAudio audio=new RemoteAudio();
     private final PictureSettings settings=new PictureSettings();
     private AlertDialog chooser;
     private JSONObject current;
@@ -100,6 +101,8 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         quality=button("画质",v->settings.show(this,()->send("aux",settings.encode())));
         quality.setVisibility(View.GONE);
         bar.addView(quality);
+        sound=button("声音",v->toggleSound());
+        sound.setVisibility(View.GONE);bar.addView(sound);
         status=label("",13);status.setMaxLines(2);
         bar.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         bar.addView(button("断开",v->disconnect("已断开")));
@@ -238,6 +241,13 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
                 }else if(kind.equals("aux")){
                     JSONObject ext=new JSONObject(body);
                     String op=ext.optString("type");
+                    if("hello".equals(op)&&ext.optBoolean("sound"))ui(epoch,()->sound.setVisibility(View.VISIBLE));
+                    if("audio".equals(op))audio.play(ext.optString("data"));
+                    if("sound".equals(op)&&!ext.optBoolean("enabled"))ui(epoch,()->{
+                        audio.stop();sound.setText("声音");
+                        if(ext.optBoolean("revoked"))sound.setVisibility(View.GONE);
+                        if(ext.has("error"))message(ext.optString("error"));
+                    });
                     if("hello".equals(op)&&ext.optBoolean("tune"))ui(epoch,()->{
                         quality.setVisibility(View.VISIBLE);
                         if(settings.changed)send("aux",settings.encode());
@@ -340,7 +350,16 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         else select(PictureSource.MAIN);
         send("list","spark-desktop/2");
     }
+    private void toggleSound(){
+        if(!online)return;
+        boolean enable=!audio.enabled();
+        if(enable&&!audio.start()){message("无法播放系统声音");return;}
+        if(!enable)audio.stop();
+        if(!send("aux","{\"type\":\"sound\",\"enabled\":"+enable+"}"))audio.stop();
+        sound.setText(audio.enabled()?"静音":"声音");
+    }
     private void offline(){
+        audio.stop();sound.setText("声音");sound.setVisibility(View.GONE);
         statistics.setVisibility(View.GONE);
         quality.setVisibility(View.GONE);
         if(chooser!=null){chooser.dismiss();chooser=null;}

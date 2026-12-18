@@ -9,6 +9,9 @@ final class Viewer: ObservableObject {
     @Published private(set) var pictureIssue = ""
     @Published var settings = PictureSettings()
     @Published private(set) var statistics = ""
+    @Published private(set) var supportsSound = false
+    @Published private(set) var listening = false
+    private let player = RemoteAudioPlayer()
     @Published private(set) var canTune = false
     private var resumeAfterList = false
 
@@ -58,13 +61,21 @@ final class Viewer: ObservableObject {
                         if let msg = try? JSONSerialization.jsonObject(with:Data(event.body.utf8)) as? [String:Any] {
                             switch msg["type"] as? String {
                             case "hello":
+                                supportsSound = msg["sound"] as? Bool == true
                                 canTune = msg["tune"] as? Bool == true
                                 if canTune && settings != PictureSettings() {try? await link.send("aux",json:settings)}
+                            case "sound":
+                                if msg["enabled"] as? Bool != true {player.stop();listening=false}
+                                if msg["revoked"] as? Bool == true {supportsSound=false}
+                                if let reason = msg["error"] as? String {error=reason}
+                            case "audio":
+                                if listening,let text = msg["data"] as? String,text.count<=900,let block=Data(base64Encoded:text) {player.play(block)}
                             case "tuned": select(selected)
                             default: break
                             }
                         }
                     case "offline":
+                        player.stop();listening=false;supportsSound=false
                         statistics = ""
                         canTune = false
                         clearFrame()
@@ -145,6 +156,15 @@ final class Viewer: ObservableObject {
         pictureIssue = reason.isEmpty ? "请选择可用的显示器或窗口。" : reason
         status = "画面已暂停"
     }
+    func toggleSound() {
+        guard supportsSound,online,let socket else {return}
+        if listening {player.stop()} else {
+            do {try player.start()} catch {self.error="无法播放远程声音";return}
+        }
+        listening.toggle()
+        let on=listening
+        Task {try? await socket.send("aux",json:SoundRequest(enabled:on))}
+    }
     func applyPictureSettings() {
         guard let socket, online, canTune, settings.valid else {return}
         Task {try? await socket.send("aux",json:settings)}
@@ -208,6 +228,7 @@ final class Viewer: ObservableObject {
         task = nil
         socket?.close()
         socket = nil
+        player.stop();listening=false;supportsSound=false
         active = false
         statistics = ""
         canTune = false
@@ -251,6 +272,10 @@ struct Controller: View {
                     } label: {Label("画面",systemImage:"display")}
                     .disabled(!model.online)
                     if model.canTune {pictureMenu}
+                    if model.supportsSound {
+                        Button {model.toggleSound()} label:{Image(systemName:model.listening ? "speaker.wave.2" : "speaker.slash")}
+                            .accessibilityLabel(model.listening ? "停止收听" : "收听系统声音")
+                    }
                     Spacer()
                     VStack(spacing:2) {
                         Text(model.status)

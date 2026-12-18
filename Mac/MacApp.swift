@@ -31,6 +31,7 @@ struct SharePanel: View {
     @EnvironmentObject private var account: AccessModel
     @State private var key = ""
     @State private var copied = false
+    @State private var shareSound = false
 
     var body: some View {
         ScrollView {
@@ -45,12 +46,16 @@ struct SharePanel: View {
                     }
                     Label("配对成功后，对方可查看画面并操作键鼠。",systemImage:"lock.shield")
                         .font(.callout).foregroundStyle(SparkStyle.muted)
+                    Toggle("允许对方收听系统声音（所有应用，不含麦克风）",isOn:$shareSound)
                     Button("开启共享",action:start).buttonStyle(SparkButtonStyle()).disabled(key.isEmpty)
                 } else {
                     if !host.invite.isEmpty {
                         invitation
                     } else if host.viewing {
                         Label("对方正在查看画面，可以操作键鼠。",systemImage:"eye").foregroundStyle(SparkStyle.muted)
+                    }
+                    if host.allowSound {
+                        Button(host.sharingSound ? "正在共享系统声音 · 关闭" : "撤销声音授权") {host.revokeSound()}
                     }
                     Button("停止共享",role:.destructive) {host.stop()}
                         .buttonStyle(SparkButtonStyle(destructive:true))
@@ -97,7 +102,8 @@ struct SharePanel: View {
     private func start() {
         guard !key.isEmpty, !host.active else {return}
         copied = false
-        host.start(server:account.server,key:key)
+        host.start(server:account.server,key:key,sound:shareSound)
+        shareSound=false
         key = ""
     }
 
