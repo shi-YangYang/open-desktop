@@ -117,6 +117,74 @@ func SparkCancelDevice(n C.uintptr_t) { call(n).Cancel() }
 //export SparkReleaseDevice
 func SparkReleaseDevice(n C.uintptr_t) { call(n).Cancel(); cgo.Handle(n).Delete() }
 
+func transfer(n C.uintptr_t) *session.FileTransfer {
+	return cgo.Handle(n).Value().(*session.FileTransfer)
+}
+
+//export SparkNewTransfer
+func SparkNewTransfer(n C.uintptr_t, cache *C.char) C.uintptr_t {
+	t := lookup(n).NewFileTransfer(C.GoString(cache))
+	if t == nil {
+		return 0
+	}
+	return C.uintptr_t(cgo.NewHandle(t))
+}
+
+//export SparkFreeTransfer
+func SparkFreeTransfer(n C.uintptr_t) {
+	transfer(n).Close()
+	cgo.Handle(n).Delete()
+}
+
+//export SparkTransferStatus
+func SparkTransferStatus(n C.uintptr_t) *C.char { return C.CString(transfer(n).Status()) }
+
+//export SparkStartFile
+func SparkStartFile(n C.uintptr_t, name *C.char) C.SparkUpdateResult {
+	return updateResult(transfer(n).Begin(C.GoString(name)))
+}
+
+//export SparkTransferAction
+func SparkTransferAction(n C.uintptr_t, kind, value *C.char) *C.char {
+	f := transfer(n)
+	v := C.GoString(value)
+	switch C.GoString(kind) {
+	case "offer":
+		return message(f.Offer(v))
+	case "accept":
+		return message(f.Accept(v))
+	case "receive":
+		f.Receive(v)
+	case "save":
+		f.Saved(v)
+	case "cancel":
+		f.Cancel(v)
+	default:
+		return message(errors.New("无效的文件操作"))
+	}
+	return nil
+}
+
+//export SparkStageFile
+func SparkStageFile(n C.uintptr_t, id *C.char, raw unsafe.Pointer, count C.int) *C.char {
+	if count <= 0 || count > 128<<10 || raw == nil {
+		return message(errors.New("文件数据块过大"))
+	}
+	return message(transfer(n).AppendBytes(C.GoString(id), C.GoBytes(raw, count)))
+}
+
+//export SparkFileBlock
+func SparkFileBlock(n C.uintptr_t, id *C.char, offset C.int64_t) C.SparkEvent {
+	buf, e := transfer(n).ReadBytes(C.GoString(id), int64(offset))
+	if e != nil {
+		return C.SparkEvent{count: -1}
+	}
+	if len(buf) == 0 {
+		return C.SparkEvent{}
+	}
+	return C.SparkEvent{data: C.CBytes(buf), count: C.int(len(buf))}
+}
+
 //export SparkInvite
 func SparkInvite(n C.uintptr_t) *C.char { return C.CString(lookup(n).Invite()) }
 

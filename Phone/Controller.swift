@@ -14,6 +14,7 @@ final class Viewer: ObservableObject {
     @Published private(set) var readOnly = false
     @Published private(set) var binding = ""
     let clipboard = ClipboardBridge()
+    let files = FileBridge()
     private let player = RemoteAudioPlayer()
     @Published private(set) var canTune = false
     private var resumeAfterList = false
@@ -84,6 +85,8 @@ final class Viewer: ObservableObject {
                     case "aux":
                         if let msg = try? JSONSerialization.jsonObject(with:Data(event.body.utf8)) as? [String:Any] {
                             switch msg["type"] as? String {
+                            case "share": files.configure(link,allowed:msg["files"] as? Bool == true)
+                            case "file": await files.receive(event.body)
                             case "clipState","clipText":
                                 if let clip = try? event.decode(ClipMessage.self) { _ = clipboard.handle(clip) }
                             case "hello":
@@ -104,7 +107,7 @@ final class Viewer: ObservableObject {
                             }
                         }
                     case "offline":
-                        clipboard.reset()
+                        clipboard.reset();files.reset()
                         player.stop();listening=false;supportsSound=false
                         statistics = ""
                         canTune = false
@@ -271,7 +274,7 @@ final class Viewer: ObservableObject {
         clearFrame()
         task?.cancel()
         task = nil
-        clipboard.reset()
+        clipboard.reset();files.reset()
         socket?.close()
         socket = nil
         player.stop();listening=false;supportsSound=false
@@ -334,6 +337,7 @@ struct Controller: View {
                     Spacer()
                     Button("断开", role:.destructive) {text="";model.disconnect()}
                 }
+                FileTools(bridge:model.files)
                 ZStack {
                     Color.black
                     if !model.pictureIssue.isEmpty {

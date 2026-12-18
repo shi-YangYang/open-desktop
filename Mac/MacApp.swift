@@ -60,6 +60,7 @@ struct SharePanel: View {
                         Label(host.readOnly ? "对方只能查看画面。" : "对方正在查看画面，可以操作键鼠。",systemImage:"eye").foregroundStyle(SparkStyle.muted)
                     }
                     ClipboardTools(bridge:host.clipboard,host:true)
+                    FileTools(bridge:host.files,host:true)
                     if host.allowSound {
                         Button(host.sharingSound ? "正在共享系统声音 · 关闭" : "撤销声音授权") {host.revokeSound()}
                     }

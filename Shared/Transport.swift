@@ -43,6 +43,12 @@ final class Transport: @unchecked Sendable {
         }
     }
 
+    func filePipe() -> FilePipe? {
+        let folder = FileManager.default.temporaryDirectory.path
+        let id = folder.withCString { SparkNewTransfer(handle,UnsafeMutablePointer(mutating:$0)) }
+        return id == 0 ? nil : FilePipe(id)
+    }
+
     func allows(_ feature: String) -> Bool {
         feature.withCString { SparkAllows(handle, UnsafeMutablePointer(mutating:$0)) != 0 }
     }

@@ -13,6 +13,7 @@ final class Host: ObservableObject {
     @Published private(set) var binding = ""
     @Published private(set) var remoteName = ""
     let clipboard = ClipboardBridge()
+    let files = FileBridge()
     private let desktop = MacDesktop()
     private var link: Transport?
     private var worker: Task<Void,Never>?
@@ -59,6 +60,7 @@ final class Host: ObservableObject {
                 readOnly = !socket.allows("control")
                 allowSound = allowSound && socket.allows("sound")
                 clipboard.configure(socket,host:true,allowed:options.clipboard && !automatic)
+                files.configure(socket,allowed:options.files && !automatic)
                 invite = socket.invite
                 status = device == nil ? "等待配对" : "正在接入已绑定设备…"
                 while !Task.isCancelled, let event = await socket.next() {
@@ -84,7 +86,7 @@ final class Host: ObservableObject {
                         status = "已配对，等待选择桌面"
                         desktop.prepareDisplays()
                     case "offline":
-                        clipboard.reset()
+                        clipboard.reset();files.reset()
                         stopSound()
                         allowSound = false
                         choices = []
@@ -95,7 +97,10 @@ final class Host: ObservableObject {
                         reset()
                         status = "主控端已暂停画面"
                     case "aux":
-                        if let msg = try? event.decode(ClipMessage.self), clipboard.handle(msg) {continue}
+                        if let msg = try? event.decode(ClipMessage.self) {
+                            if msg.type == "file" { await files.receive(event.body); continue }
+                            if clipboard.handle(msg) {continue}
+                        }
                         if let message=try? event.decode(SoundRequest.self),message.type=="sound" {
                             handleSound(message.enabled,socket)
                         } else if let wanted = try? event.decode(PictureSettings.self), wanted.valid {
@@ -105,6 +110,7 @@ final class Host: ObservableObject {
                     case "list":
                         if event.body == "spark-desktop/2" {
                             try await socket.send("aux",json:DesktopHello(sound:allowSound,readOnly:readOnly,clipboard:clipboard.available))
+                            if files.pipe != nil {try await socket.send("aux",#"{"type":"share","files":true}"#)}
                         }
                         do {
                             choices = try await desktop.windows()
@@ -175,7 +181,7 @@ final class Host: ObservableObject {
     }
     func stop(_ message:String = "已停止共享") {
         stopSound();allowSound=false
-        clipboard.reset()
+        clipboard.reset();files.reset()
         worker?.cancel()
         worker = nil
         reset()
