@@ -65,7 +65,9 @@ function takeDeviceName(role){
         prompt.textContent='此设备请求查看桌面并控制键鼠，同意仅对本次有效。';
         card.append(prompt);
         button('拒绝','light',()=>act('decline',row));
-        button('同意本次','',()=>act('accept',row),locked);
+        const clip=document.createElement('input'),label=document.createElement('label');
+        clip.type='checkbox';label.className='checkline';label.append(clip,'允许文本剪贴板');card.append(label);
+        button('同意本次','',()=>act('accept',row,0,{clipboard:clip.checked}),locked);
       }
       card.prepend(title,detail);card.append(tools);
       list.append(card);
@@ -93,12 +95,12 @@ function takeDeviceName(role){
       if(enabled&&stamp===version)timer=setTimeout(refresh,6000);
     }
   }
-  async function act(op,row,hours=0){
+  async function act(op,row,hours=0,options={}){
     if(busy||!enabled)return;
     busy=true;++version;render();
     let message='';
     try{
-      const res=await fetch('devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,id:row.id,request:row.request,hours})});
+      const res=await fetch('devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,id:row.id,request:row.request,hours,options})});
       if(!res.ok)throw Error();
       if(op==='accept'||op==='automatic')selectPage(false);
       await statusNow();

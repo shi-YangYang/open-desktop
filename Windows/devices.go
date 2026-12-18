@@ -50,6 +50,7 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 		var input struct {
 			Op, ID, Request string
 			Hours           int
+			Options         shareOptions
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&input) != nil {
 			w.WriteHeader(400)
@@ -92,10 +93,10 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 		case "disarm":
 			err = p.account.AuthorizeDevice(input.ID, 0)
 		case "automatic":
-			p.openHost(w, r, "", true, func() (*session.Link, error) { return p.account.OpenAuthorized(input.ID, input.Request) })
+			p.openHost(w, r, "", true, shareOptions{}, func() (*session.Link, error) { return p.account.OpenAuthorized(input.ID, input.Request) })
 			return
 		case "accept":
-			p.openHost(w, r, "", false, func() (*session.Link, error) { return p.account.AnswerDevice(input.ID, input.Request, true) })
+			p.openHost(w, r, "", false, input.Options, func() (*session.Link, error) { return p.account.AnswerDevice(input.ID, input.Request, true) })
 			return
 		case "decline":
 			_, err = p.account.AnswerDevice(input.ID, input.Request, false)

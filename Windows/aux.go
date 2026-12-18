@@ -1,0 +1,47 @@
+package main
+
+import (
+	"encoding/json"
+
+	"spark-sharkode/Session"
+)
+
+type shareOptions struct {
+	Clipboard bool `json:"clipboard"`
+}
+type auxiliary struct {
+	Type      string `json:"type"`
+	Clipboard bool   `json:"clipboard"`
+	Enabled   bool   `json:"enabled"`
+	Text      string `json:"text"`
+}
+
+func parseAux(body string) auxiliary {
+	var m auxiliary
+	if json.Unmarshal([]byte(body), &m) != nil {
+		return auxiliary{}
+	}
+	return m
+}
+func sendAux(l *session.Link, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return l.Send("aux", string(b), nil)
+}
+func (h *host) capabilities(l *session.Link) object {
+	return object{"type": "hello", "clipboard": h.clip != nil && h.clip.enabled(l)}
+}
+func (h *host) handleAux(l *session.Link, body string) {
+	msg := parseAux(body)
+	switch msg.Type {
+	case "clipState":
+		enabled := h.clip != nil && h.clip.peer(l, msg.Enabled)
+		_ = sendAux(l, object{"type": "clipState", "enabled": enabled})
+	case "clipText":
+		if h.clip != nil {
+			h.clip.receive(l, msg.Text)
+		}
+	}
+}

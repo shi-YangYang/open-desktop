@@ -36,6 +36,7 @@ type Link struct {
 type connection struct {
 	*wire
 	owner       *Link
+	extended    atomic.Bool
 	ctx         context.Context
 	cancel      context.CancelFunc
 	signals     chan *Event
@@ -292,6 +293,17 @@ func (c *connection) watch() {
 }
 
 func (c *connection) handle(e *Event, direct bool) error {
+	// A list request with a capability marker is safe on legacy hosts, which
+	// ignore its body. Never send an extension packet to an old viewer.
+	if c.owner.host && e.Kind == "list" && e.Body == DesktopExtensions {
+		c.extended.Store(true)
+	}
+	if e.Kind == "aux" {
+		if !c.extended.Load() || len(e.Body) > maxBody || len(e.Data) > 0 {
+			return badPacket
+		}
+		return c.deliver(e)
+	}
 	if c.owner.host {
 		switch e.Kind {
 		case "seen":
@@ -325,6 +337,8 @@ func (c *connection) handle(e *Event, direct bool) error {
 	return badPacket
 }
 
+const DesktopExtensions = "spark-desktop/2"
+
 func (l *Link) Send(kind, body string, data []byte) error {
 	c := l.active.Load()
 	if c == nil || c.ctx.Err() != nil {
@@ -340,7 +354,14 @@ func (l *Link) Send(kind, body string, data []byte) error {
 		return badPacket
 	}
 	input := false
-	if l.host {
+	if !l.host && kind == "list" && body == DesktopExtensions {
+		c.extended.Store(true)
+	}
+	if kind == "aux" {
+		if !c.extended.Load() {
+			return badPacket
+		}
+	} else if l.host {
 		switch kind {
 		case "targets":
 		case "problem":

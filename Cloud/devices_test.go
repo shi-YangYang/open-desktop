@@ -254,6 +254,22 @@ func TestRememberedDeviceApproval(t *testing.T) {
 		t.Fatal(e)
 	}
 	next(t, host, "list")
+	if e = host.Send("aux", "{}", nil); e == nil {
+		t.Fatal("legacy peer received aux")
+	}
+	if e = viewer.link.Send("list", session.DesktopExtensions, nil); e != nil {
+		t.Fatal(e)
+	}
+	next(t, host, "list")
+	for _, direction := range [][2]*session.Link{{host, viewer.link}, {viewer.link, host}} {
+		const packet = `{"type":"clipText","text":"synthetic"}`
+		if e = direction[0].Send("aux", packet, nil); e != nil {
+			t.Fatal(e)
+		}
+		if got := next(t, direction[1], "aux"); got.Body != packet {
+			t.Fatal("aux delivery")
+		}
+	}
 	if _, e = f.host.AnswerDevice(f.device, req, true); e == nil {
 		t.Fatal("approval replay")
 	}

@@ -32,6 +32,7 @@ type panel struct {
 	codec         encoderBridge
 	binding       string
 	trusted       bool
+	clip          clipHub
 	confirmDevice func(string, int) bool
 	confirming    bool
 	link          *session.Link
@@ -64,12 +65,15 @@ func (p *panel) stop() {
 }
 
 func (p *panel) open(w http.ResponseWriter, r *http.Request) {
-	var input struct{ Server, Key, BindName string }
+	var input struct {
+		Server, Key, BindName string
+		Options               shareOptions
+	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
 		w.WriteHeader(400)
 		return
 	}
-	p.openHost(w, r, input.BindName, false, func() (*session.Link, error) {
+	p.openHost(w, r, input.BindName, false, input.Options, func() (*session.Link, error) {
 		return p.account.OpenHost(input.Server, input.Key)
 	})
 }
@@ -78,7 +82,7 @@ func (p *panel) busy() bool {
 	return p.link != nil || p.opening || p.confirming || p.viewers != 0 || p.update.busy || p.update.installed != ""
 }
 
-func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, trusted bool, open func() (*session.Link, error)) {
+func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, trusted bool, options shareOptions, open func() (*session.Link, error)) {
 	p.mu.Lock()
 	if p.busy() {
 		p.mu.Unlock()
@@ -124,7 +128,7 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 		defer close(done)
 		defer cancel()
 		defer link.Close()
-		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name)}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip}
 		host.run(ctx, link, func(message string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
@@ -170,7 +174,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 			download = object{"received": task.Received(), "size": offer.Size}
 		}
 		status := object{
-			"download": download, "viewers": p.viewers, "binding": p.binding, "trusted": p.trusted,
+			"download": download, "viewers": p.viewers, "binding": p.binding, "trusted": p.trusted, "clipboard": p.clip.enabled(p.link),
 			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
 			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
 		}
@@ -183,6 +187,16 @@ func (p *panel) handler(addr, route string) http.Handler {
 	mux.HandleFunc("POST "+route+"updates/check", p.signedIn(p.checkUpdate))
 	mux.HandleFunc("POST "+route+"updates/install", p.signedIn(p.installUpdate))
 	mux.HandleFunc("POST "+route+"updates/cancel", p.signedIn(p.cancelUpdate))
+	mux.HandleFunc("POST "+route+"clip-stop", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		l := p.link
+		p.mu.Unlock()
+		if l != nil {
+			p.clip.disable(l)
+			_ = sendAux(l, object{"type": "clipState", "enabled": false})
+		}
+		w.WriteHeader(204)
+	}))
 	mux.HandleFunc("POST "+route+"start", p.signedIn(p.open))
 	mux.HandleFunc("POST "+route+"stop", func(w http.ResponseWriter, r *http.Request) { p.stop(); w.WriteHeader(204) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

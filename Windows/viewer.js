@@ -38,7 +38,7 @@ class Viewer {
     this.clock=0;
     this.frames=new Map();
     this.targets.onchange=()=>this.select(this.targets.value);
-    this.find('.reload').onclick=()=>{this.send('list');this.select(this.source);};
+    this.find('.reload').onclick=()=>{this.send('list','spark-desktop/2');this.select(this.source);};
     this.find('.end').onclick=()=>this.close();
     this.find('.full').onclick=async()=>{
       try{
@@ -46,6 +46,12 @@ class Viewer {
         else await this.stage.requestFullscreen();
         this.canvas.focus();
       }catch{this.warn.textContent='当前环境无法切换全屏。';}
+    };
+    this.clip=this.find('.clip');
+    this.clip.onclick=()=>{
+      const enable=!this.syncing;
+      if(enable&&!confirm('仅在本次连接中同步双方新复制的文本，可能包含敏感内容。是否开启？'))return;
+      this.send('clip',enable?'on':'off');
     };
     this.bindInput();
     const url=new URL('viewer',location.href);
@@ -101,8 +107,12 @@ class Viewer {
       this.online=true;
       this.resuming=true;
       this.clear('连接成功，正在获取画面列表…');
-      this.send('list');
+      this.send('list','spark-desktop/2');
+    }else if(kind==='aux'){
+      this.aux(JSON.parse(body));
     }else if(kind==='offline'){
+      this.clip.hidden=true;
+      this.setClipboard(false);
       this.online=false;
       this.targets.disabled=this.find('.reload').disabled=true;
       this.clear(body);
@@ -124,6 +134,18 @@ class Viewer {
       if(!indexes.has(this.source))this.clear('原画面不可用，请重新选择。');
       else if(this.resuming)this.select(this.source);
       this.resuming=false;
+    }
+  }
+  setClipboard(enabled){
+    this.syncing=enabled;
+    this.clip.textContent=enabled?'停止同步剪贴板':'开启剪贴板';
+  }
+  aux(msg){
+    if(msg.type==='hello'){
+      this.clip.hidden=!msg.clipboard;
+      this.setClipboard(false);
+    }else if(msg.type==='clipState'){
+      this.setClipboard(!!msg.enabled);
     }
   }
   recover(){

@@ -71,6 +71,8 @@ type host struct {
 	desktop   desktop
 	codec     *encoderBridge
 	bind      func(*session.Link)
+	options   shareOptions
+	clip      *clipHub
 	instance  string
 	frames    map[string]screenContext
 	nextSweep time.Time
@@ -163,6 +165,10 @@ func (h *host) selectTarget(ctx context.Context, l *session.Link, target string,
 
 func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 	defer h.reset()
+	if h.clip != nil {
+		defer h.clip.disable(l)
+	}
+	var extended bool
 	var known map[string]bool
 	for ctx.Err() == nil {
 		e := l.Next()
@@ -179,13 +185,29 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 			h.reset()
 			status("已配对，等待选择画面")
 		case "offline":
+			extended = false
+			h.options.Clipboard = false
+			if h.clip != nil {
+				h.clip.disable(l)
+			}
 			known = nil
 			h.reset()
 			status(e.Body)
 		case "ended":
 			status(e.Body)
 			return
+		case "aux":
+			if extended {
+				h.handleAux(l, e.Body)
+			}
 		case "list":
+			if e.Body == session.DesktopExtensions && !extended {
+				extended = true
+				if h.clip != nil && h.options.Clipboard {
+					h.clip.enable(l)
+				}
+				_ = sendAux(l, h.capabilities(l))
+			}
 			targets := h.desktop.windows()
 			raw, _ := json.Marshal(targets)
 			for len(raw) > 60000 {

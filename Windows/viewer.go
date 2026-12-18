@@ -67,6 +67,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 		ws.SetReadLimit(128 << 10)
 		_ = ws.SetReadDeadline(time.Time{})
 		var current atomic.Pointer[session.Link]
+		var canClip atomic.Bool
 		disconnected := make(chan struct{})
 		go func() {
 			defer func() {
@@ -75,6 +76,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 					call.Cancel()
 				}
 				if l := current.Load(); l != nil {
+					p.clip.disable(l)
 					l.Close()
 				}
 			}()
@@ -88,6 +90,14 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 					return
 				}
 				switch m.Kind {
+				case "clip":
+					enabled := false
+					if m.Body == "on" && canClip.Load() {
+						enabled = p.clip.enable(l)
+					} else {
+						p.clip.disable(l)
+					}
+					_ = sendAux(l, object{"type": "clipState", "enabled": enabled})
 				case "list", "select", "seen", "action", "refresh":
 					if l.Send(m.Kind, m.Body, nil) != nil && l.Bitrate() != 0 {
 						return
@@ -109,6 +119,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 			return
 		}
 		defer l.Close()
+		defer p.clip.disable(l)
 		current.Store(l)
 		select {
 		case <-disconnected:
@@ -121,6 +132,30 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 			if event != nil && event.Kind == "connected" && bind != nil {
 				bind(l)
 				bind = nil
+			}
+			if event != nil {
+				switch event.Kind {
+				case "offline", "ended":
+					canClip.Store(false)
+					p.clip.disable(l)
+				case "aux":
+					msg := parseAux(event.Body)
+					switch msg.Type {
+					case "hello":
+						canClip.Store(msg.Clipboard)
+						if !msg.Clipboard {
+							p.clip.disable(l)
+						}
+					case "clipState":
+						p.clip.peer(l, msg.Enabled)
+						if !msg.Enabled {
+							p.clip.disable(l)
+						}
+					case "clipText":
+						p.clip.receive(l, msg.Text)
+						continue
+					}
+				}
 			}
 			if event == nil || sendViewerEvent(ws, event, l.Direct()) != nil {
 				return
