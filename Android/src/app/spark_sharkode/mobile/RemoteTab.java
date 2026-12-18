@@ -216,6 +216,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         if(!show){
             clearFrame();
             keyboard.setText("");
+            settings.dismiss();
             clipboard.pause();
             if(audio.enabled())toggleSound();
             if(chooser!=null){chooser.dismiss();chooser=null;}
@@ -444,6 +445,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         clipboard.reset();
         audio.stop();sound.setText("声音");sound.setVisibility(View.GONE);
         quality.setVisibility(View.GONE);
+        settings.dismiss();
         if(chooser!=null){chooser.dismiss();chooser=null;}
         online=false;resumeAfterList=false;
         source.setEnabled(false);
