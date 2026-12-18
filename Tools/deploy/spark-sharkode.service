@@ -1,0 +1,28 @@
+[Unit]
+Description=Spark Sharkode desktop relay and admin
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+User=spark-sharkode
+Group=spark-sharkode
+WorkingDirectory=/var/lib/spark-sharkode
+StateDirectory=spark-sharkode
+StateDirectoryMode=0700
+EnvironmentFile=/etc/spark-sharkode/relay.env
+ExecStart=/opt/spark-sharkode/relay
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=18
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

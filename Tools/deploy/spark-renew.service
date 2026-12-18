@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew Spark Sharkode IP certificate
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/spark-sharkode/certbot/bin/certbot renew --non-interactive --cert-name spark-sharkode --no-random-sleep-on-renew --deploy-hook "/usr/sbin/nginx -t && /usr/bin/systemctl reload nginx"
+TimeoutStartSec=10min
