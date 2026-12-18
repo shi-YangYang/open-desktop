@@ -25,8 +25,19 @@
       for(let y=0;y<height;){
         const index=head.getUint16(20+y*2);
         const literal=index===65535;
+        if(!literal && (index&0x8000)){
+          const offset=(index&0x7fff)*stride;
+          const left=head.getUint16(pos)*4, size=head.getUint16(pos+2)*4;
+          pos+=4;
+          if(offset+stride>total||size===0||left+size>stride||pos+size>patch.length)throw Error();
+          raw.set(previous.subarray(offset,offset+stride),y*stride);
+          raw.set(patch.subarray(pos,pos+size),y*stride+left);
+          pos+=size;
+          y++;
+          continue;
+        }
         let run=1;
-        while(y+run<height&&head.getUint16(20+(y+run)*2)===(literal?65535:index+run))run++;
+        while(y+run<height&&(literal||index+run<height)&&head.getUint16(20+(y+run)*2)===(literal?65535:index+run))run++;
         const source=literal?patch:previous;
         const offset=literal?pos:index*stride;
         const end=offset+run*stride;

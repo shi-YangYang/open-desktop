@@ -25,10 +25,14 @@ func TestLocalScanlinesDependOnlyOnTheLastAcceptedImage(t *testing.T) {
 	}
 	next := append(bytes.Clone(previous[3*stride:]), previous[:3*stride]...)
 	next[7*stride+41] ^= 1
+	next[14*stride-1] ^= 1
+	for i := 17 * stride; i < 18*stride; i++ {
+		next[i] = 255
+	}
 	p.update(next, w, h)
 	data := p.rows.patch
-	if len(data) != 4+h*2+stride || p.rows.base != 42 || binary.BigEndian.Uint32(data) != 42 || p.rows.ref != 0 {
-		t.Fatal("expected one literal row after scrolling", len(data))
+	if len(data) != 4+h*2+stride+2*(4+128) || p.rows.base != 42 || binary.BigEndian.Uint32(data) != 42 || p.rows.ref != 0 {
+		t.Fatal("expected two short patches and one literal row after scrolling", len(data))
 	}
 	restored := make([]byte, 0, len(previous))
 	raw := data[4+h*2:]
@@ -38,7 +42,14 @@ func TestLocalScanlinesDependOnlyOnTheLastAcceptedImage(t *testing.T) {
 			restored = append(restored, raw[:stride]...)
 			raw = raw[stride:]
 		} else {
-			restored = append(restored, previous[row*stride:(row+1)*stride]...)
+			idx := row & 0x7fff
+			restored = append(restored, previous[idx*stride:(idx+1)*stride]...)
+			if row&0x8000 != 0 {
+				left := int(binary.BigEndian.Uint16(raw)) * 4
+				size := int(binary.BigEndian.Uint16(raw[2:])) * 4
+				copy(restored[i*stride+left:], raw[4:4+size])
+				raw = raw[4+size:]
+			}
 		}
 	}
 	if !bytes.Equal(next, restored) || len(raw) > 0 {
