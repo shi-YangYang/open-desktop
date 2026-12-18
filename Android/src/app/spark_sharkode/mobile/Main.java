@@ -20,7 +20,8 @@ public final class Main extends Activity {
     private TextView notice;
     private EditText code;
     private Switch relay;
-    private RemoteTab selected;
+    private RemoteTab selected,editing;
+    private AlertDialog tabEditor;
     private int serial;
     private boolean scanning,away;
     private final Runnable timeout=()->{if(away)disconnectAll("返回超时，已断开远程连接。");};
@@ -151,6 +152,32 @@ public final class Main extends Activity {
         if(selected!=null&&selected.leaveFocus())return;
         super.onBackPressed();
     }
+    private void rename(RemoteTab tab){
+        if(away||tabEditor!=null||!tabs.contains(tab))return;
+        if(selected!=null)selected.releaseKeyboard();
+        EditText value=input("如：办公室主机");
+        value.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});
+        value.setText(tab.alias);value.selectAll();
+        LinearLayout field=column();
+        field.setPadding(dp(20),dp(8),dp(20),0);
+        field.addView(value);
+        editing=tab;
+        tabEditor=new AlertDialog.Builder(this)
+            .setTitle("标签备注")
+            .setMessage("仅本次连接可见。留空恢复为「"+tab.title+"」。")
+            .setView(field)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("保存",(d,which)->{
+                if(away||!tabs.contains(tab)||d!=tabEditor)return;
+                tab.alias=value.getText().toString().trim();
+                renderTabs();
+            })
+            .setOnDismissListener(d->{if(d==tabEditor){editing=null;tabEditor=null;}})
+            .create();
+        tabEditor.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        tabEditor.show();
+        value.requestFocus();
+    }
     private void renderTabs(){
         strip.removeAllViews();
         tabBar.setVisibility(tabs.isEmpty()||selected!=null&&selected.focused()?View.GONE:View.VISIBLE);
@@ -159,7 +186,10 @@ public final class Main extends Activity {
         Button home=button(selected==null?"连接电脑":"＋ 连接",v->select(null));
         home.setEnabled(selected!=null);strip.addView(home);
         for(RemoteTab tab:tabs){
-            Button item=button(tab.title,v->select(tab));
+            Button item=button(tab.tabName(),v->{if(tab==selected)rename(tab);else select(tab);});
+            item.setContentDescription(tab.tabDetail()+(tab==selected?"，点按备注":"，长按备注"));
+            item.setTooltipText(tab.tabDetail()+" · 长按备注");
+            item.setOnLongClickListener(v->{rename(tab);return true;});
             item.setSingleLine(true);item.setMaxWidth(dp(146));
             item.setEllipsize(android.text.TextUtils.TruncateAt.END);
             if(tab==selected){
@@ -171,13 +201,14 @@ public final class Main extends Activity {
     }
     void ended(RemoteTab tab,String reason){
         if(!tabs.remove(tab))return;
+        if(editing==tab&&tabEditor!=null)tabEditor.dismiss();
         root.removeView(tab.remote);
         if(tab==selected){
             selected=null;
             lobby.setVisibility(access.ready()?View.VISIBLE:View.GONE);
             notice.setText(reason);
         }else if(!reason.isEmpty()){
-            Toast.makeText(this,tab.title+" · "+reason,Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,tab.tabDetail()+" · "+reason,Toast.LENGTH_SHORT).show();
         }
         renderTabs();
     }
@@ -201,6 +232,7 @@ public final class Main extends Activity {
         if(!focused&&selected!=null)selected.releaseKeyboard();
     }
     @Override protected void onStop(){
+        if(tabEditor!=null)tabEditor.dismiss();
         workspace.devices.foreground(false);
         if(access!=null)access.pause();
         away=true;

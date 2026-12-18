@@ -19,6 +19,9 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private final ClientAccess access;
     private final ClientWorkspace workspace;
     final String title;
+    String alias="";
+    String tabName(){return alias.isEmpty()?title:alias;}
+    String tabDetail(){return alias.isEmpty()?title:alias+" · "+title;}
     final String device;
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private final ThreadPoolExecutor writer = new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
