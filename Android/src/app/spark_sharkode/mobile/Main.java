@@ -144,9 +144,16 @@ public final class Main extends Activity {
         if(next!=null&&!away)next.foreground(true);
         renderTabs();
     }
+    void focusChanged(RemoteTab tab){
+        if(selected==tab)tabBar.setVisibility(tab.focused()?View.GONE:View.VISIBLE);
+    }
+    @Override public void onBackPressed(){
+        if(selected!=null&&selected.leaveFocus())return;
+        super.onBackPressed();
+    }
     private void renderTabs(){
         strip.removeAllViews();
-        tabBar.setVisibility(tabs.isEmpty()?View.GONE:View.VISIBLE);
+        tabBar.setVisibility(tabs.isEmpty()||selected!=null&&selected.focused()?View.GONE:View.VISIBLE);
         workspace.sessions(!tabs.isEmpty());
         if(tabs.isEmpty()){getWindow().clearFlags(SESSION_FLAGS);return;}
         Button home=button(selected==null?"连接电脑":"＋ 连接",v->select(null));
