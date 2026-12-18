@@ -480,14 +480,16 @@ final class MacDesktop: DesktopIO {
         config.ignoreShadowsSingleWindow = true
         config.ignoreGlobalClipSingleWindow = true
         let pinned = frame.pinned != nil
-        let scale = pinned ? min(CGFloat(filter.pointPixelScale), 2560 / max(frame.bounds.width, frame.bounds.height))
-                           : min(1.5, 1800 / max(frame.bounds.width, frame.bounds.height))
+        let edge = PeerCapture.picture.maxEdge(pinned ? 2560 : 1800)
+        let scale = min(CGFloat(filter.pointPixelScale), edge / max(frame.bounds.width, frame.bounds.height))
         config.width = max(2, Int(frame.bounds.width * scale))
         config.height = max(2, Int(frame.bounds.height * scale))
         config.showsCursor = true
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         let bitmap = NSBitmapImageRep(cgImage: image)
-        for quality in (pinned ? [0.84, 0.62, 0.4] : [0.66, 0.4]) {
+        let initial: Double = PeerCapture.quality == .smooth ? 0.48 : PeerCapture.quality == .original ? 0.9 :
+            PeerCapture.quality == .hd || pinned ? 0.84 : 0.66
+        for quality in [initial, min(initial,0.58), 0.4] {
             if let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality]), jpeg.count < 1_400_000 {
                 return (jpeg, frame)
             }
@@ -1137,6 +1139,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         return (bounds, title)
     }
     let title: String
+    let settings = PeerCapture.picture
     let quality = PeerCapture.quality
     let paceVideo = PeerCapture.paceVideo
     let prioritizeFrames = PeerCapture.prioritizeFrames
@@ -1151,7 +1154,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         self.id == id && self.video == video && detailed == PeerCapture.detailed &&
         relayed == (PeerCapture.relayBitrate != nil) && mediaTrack == PeerCapture.mediaTrack &&
         prioritizeFrames == PeerCapture.prioritizeFrames && paceVideo == PeerCapture.paceVideo &&
-        compactVideo == PeerCapture.compactVideo && quality == PeerCapture.quality
+        compactVideo == PeerCapture.compactVideo && quality == PeerCapture.quality && settings == PeerCapture.picture
     }
     private let codec: VTCompressionSession?
     private let stream: SCStream
@@ -1202,13 +1205,14 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         let compactVideo = PeerCapture.compactVideo
         // A direct viewer may ask for fewer pixels without lowering capture cadence.
         let fast = video && PeerCapture.prioritizeFrames
-        let fps = fast ? 60 : compactVideo ? (PeerCapture.paceVideo ? 30 : 45) : min(120, max(60, displays.max(by: { $0.0 < $1.0 })?.1 ?? 60))
+        let defaultFPS = fast ? 60 : compactVideo ? (PeerCapture.paceVideo ? 30 : 45) : min(120, max(60, displays.max(by: { $0.0 < $1.0 })?.1 ?? 60))
+        let fps = settings.fps == 0 ? defaultFPS : settings.fps
         targetFPS = Int32(fps)
         let config = SCStreamConfiguration()
         let mode = PeerCapture.quality
         historyLimit=CaptureFrameBudget.history(video:video,mediaTrack:PeerCapture.mediaTrack,
             highQuality:mode == .original || mode == .hd,detailed:PeerCapture.detailed)
-        let edge:CGFloat = fast ? (compactVideo ? 960 : 1280) : mode == .original ? CGFloat(WindowVideoSample.maxEdge) : mode == .hd ? 2560 : compactVideo ? 1280 : PeerCapture.detailed ? 2560 : 1920
+        let edge = settings.maxEdge(fast ? (compactVideo ? 960 : 1280) : compactVideo ? 1280 : PeerCapture.detailed ? 2560 : 1920)
         let scale = min(CGFloat(filter.pointPixelScale), (video ? edge : 1200) / max(bounds.width, bounds.height))
         config.width = max(2, Int(bounds.width * scale) / 2 * 2)
         config.height = max(2, Int(bounds.height * scale) / 2 * 2)

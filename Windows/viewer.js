@@ -47,6 +47,18 @@ class Viewer {
         this.canvas.focus();
       }catch{this.warn.textContent='当前环境无法切换全屏。';}
     };
+    this.tune=this.find('.tune');
+    this.quality=this.find('.quality');
+    this.tune.onclick=()=>{
+      this.quality.hidden=!this.quality.hidden;
+      this.tune.setAttribute('aria-expanded',String(!this.quality.hidden));
+    };
+    this.quality.onsubmit=e=>{
+      e.preventDefault();
+      const form=this.quality.elements;
+      this.preferences={type:'tune',quality:form.quality.value,edge:Number(form.edge.value),fps:Number(form.fps.value),codec:form.codec.value};
+      this.send('tune',JSON.stringify(this.preferences));
+    };
     this.clip=this.find('.clip');
     this.clip.onclick=()=>{
       const enable=!this.syncing;
@@ -116,6 +128,7 @@ class Viewer {
       this.aux(JSON.parse(body));
     }else if(kind==='offline'){
       this.files?.dispose();this.files=null;
+      this.tune.hidden=this.quality.hidden=true;
       this.clip.hidden=true;
       this.setClipboard(false);
       this.online=false;
@@ -147,9 +160,15 @@ class Viewer {
   }
   aux(msg){
     if(msg.type==='hello'){
+      this.tune.hidden=!msg.tune;
+      if(msg.tune&&this.preferences)this.send('tune',JSON.stringify(this.preferences));
       this.physical=msg.keyboard==='physical';
       this.clip.hidden=!msg.clipboard;
       this.setClipboard(false);
+    }else if(msg.type==='tuned'){
+      this.quality.hidden=true;
+      this.tune.setAttribute('aria-expanded','false');
+      if(this.targets.value===this.source)this.select(this.source);
     }else if(msg.type==='share'){
       this.files?.dispose();
       this.files=msg.files?new Transfer(this.root,msg=>this.send('file',JSON.stringify(msg))):null;
@@ -161,7 +180,14 @@ class Viewer {
   }
   recover(){
     if(this.closed||!this.online)return;
-    if(++this.failures>3){this.clear('无法解码，请升级 WebView2 或切换画面。');return;}
+    if(++this.failures>3){
+      if(!this.tune.hidden&&this.quality.elements.codec.value!=='jpeg'){
+        this.quality.elements.codec.value='jpeg';
+        this.quality.requestSubmit();
+        return;
+      }
+      this.clear('无法解码，请升级 WebView2 或切换画面。');return;
+    }
     this.clear('正在恢复画面…');
     this.send('refresh');
   }

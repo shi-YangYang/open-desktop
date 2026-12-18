@@ -92,6 +92,12 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, emit fu
 		return invalidVideo
 	}
 	edge, rate := videoProfile(parent)
+	t := tuning(parent)
+	if t.Quality != "" || t.Edge > 0 {
+		edge = int(t.profile(parent.Value(qualityKey{}).(string)).edge)
+		base, _ := strconv.Atoi(strings.TrimSuffix(rate, "k"))
+		rate = strconv.Itoa(t.rate(base*1000)/1000) + "k"
+	}
 	if w > edge || h > edge {
 		if w >= h {
 			h = h * edge / w
@@ -118,6 +124,7 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, emit fu
 			fps = 24
 		}
 	}
+	fps = t.fps(fps, true)
 	format := "format=nv12"
 	if dedup {
 		format = relayFilter(fps)
@@ -125,7 +132,7 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, emit fu
 	filter := fmt.Sprintf("gfxcapture=%s:display_border=1:capture_cursor=1:max_framerate=%d:width=%d:height=%d:resize_mode=scale_aspect,hwdownload,format=bgra,%s", selector, fps, w, h, format)
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error"}
 	if compat {
-		args = append(args, "-f", "gdigrab", "-framerate", "30", "-i", fmt.Sprintf("hwnd=%d", hwnd), "-vf", fmt.Sprintf("scale=%d:%d,%s", w, h, format))
+		args = append(args, "-f", "gdigrab", "-framerate", strconv.Itoa(fps), "-i", fmt.Sprintf("hwnd=%d", hwnd), "-vf", fmt.Sprintf("scale=%d:%d,%s", w, h, format))
 	} else {
 		args = append(args, "-filter_complex", filter)
 	}

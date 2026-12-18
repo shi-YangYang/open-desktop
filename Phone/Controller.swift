@@ -7,6 +7,8 @@ final class Viewer: ObservableObject {
     @Published private(set) var targets = [main]
     @Published private(set) var selected = main
     @Published private(set) var pictureIssue = ""
+    @Published var settings = PictureSettings()
+    @Published private(set) var canTune = false
     private var resumeAfterList = false
 
     // Window identifiers can be reused. Never switch to a different window
@@ -46,8 +48,19 @@ final class Viewer: ObservableObject {
                         resumeAfterList = selected.id != Self.main.id
                         status = resumeAfterList ? "正在确认原画面…" : "正在获取画面…"
                         if !resumeAfterList { try? await link.send("select", selected.id) }
-                        try? await link.send("list")
+                        try? await link.send("list","spark-desktop/2")
+                    case "aux":
+                        if let msg = try? JSONSerialization.jsonObject(with:Data(event.body.utf8)) as? [String:Any] {
+                            switch msg["type"] as? String {
+                            case "hello":
+                                canTune = msg["tune"] as? Bool == true
+                                if canTune && settings != PictureSettings() {try? await link.send("aux",json:settings)}
+                            case "tuned": select(selected)
+                            default: break
+                            }
+                        }
                     case "offline":
+                        canTune = false
                         clearFrame()
                         online = false
                         resumeAfterList = false
@@ -124,6 +137,10 @@ final class Viewer: ObservableObject {
         pictureIssue = reason.isEmpty ? "请选择可用的显示器或窗口。" : reason
         status = "画面已暂停"
     }
+    func applyPictureSettings() {
+        guard let socket, online, canTune, settings.valid else {return}
+        Task {try? await socket.send("aux",json:settings)}
+    }
     func refresh() {
         guard online,let socket else {return}
         Task {try? await socket.send("list")}
@@ -184,6 +201,7 @@ final class Viewer: ObservableObject {
         socket?.close()
         socket = nil
         active = false
+        canTune = false
         online = false
         status = ""
         error = reason
@@ -223,6 +241,7 @@ struct Controller: View {
                         Button("刷新列表") {model.refresh()}
                     } label: {Label("画面",systemImage:"display")}
                     .disabled(!model.online)
+                    if model.canTune {pictureMenu}
                     Spacer()
                     Text(model.status).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     Spacer()
@@ -300,6 +319,25 @@ struct Controller: View {
     private func connect() {
         model.connect(link,onlyRelay:relayOnly)
         link = ""
+    }
+
+    private var pictureMenu: some View {
+        Menu {
+            Picker("画质",selection:$model.settings.quality){
+                ForEach(RemoteQuality.allCases,id:\.self) {q in Text(q.label).tag(q)}
+            }
+            Picker("帧率上限",selection:$model.settings.fps){
+                ForEach(PictureSettings.rates,id:\.self){n in Text(n == 0 ? "自动帧率" : "\(n) FPS").tag(n)}
+            }
+            Picker("分辨率",selection:$model.settings.edge){
+                ForEach(PictureSettings.edges,id:\.self){n in Text(n == 0 ? "自动分辨率" : "长边 \(n)").tag(n)}
+            }
+            Picker("编码",selection:$model.settings.codec) {
+                Text("自动编码").tag("auto")
+                Text("兼容 JPEG").tag("jpeg")
+            }
+        } label: { Image(systemName:"slider.horizontal.3").accessibilityLabel("画质") }
+        .onChange(of:model.settings){_,_ in model.applyPictureSettings()}
     }
 
     private var inputBar: some View {

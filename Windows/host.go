@@ -74,6 +74,7 @@ type host struct {
 	options   shareOptions
 	clip      *clipHub
 	side      *sideChannel
+	tuning    videoTuning
 	instance  string
 	frames    map[string]screenContext
 	nextSweep time.Time
@@ -135,7 +136,7 @@ func (h *host) selectTarget(ctx context.Context, l *session.Link, target string,
 			return err
 		}
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, tuneKey{}, h.tuning))
 	done := make(chan struct{})
 	epoch := uuid.NewString()
 	h.mu.Lock()

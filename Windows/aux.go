@@ -32,11 +32,17 @@ func sendAux(l *session.Link, v any) error {
 	return l.Send("aux", string(b), nil)
 }
 func (h *host) capabilities(l *session.Link) object {
-	return object{"type": "hello", "keyboard": "physical", "clipboard": h.clip != nil && h.clip.enabled(l)}
+	return object{"type": "hello", "keyboard": "physical", "tune": true, "clipboard": h.clip != nil && h.clip.enabled(l)}
 }
 func (h *host) handleAux(l *session.Link, body string) {
 	msg := parseAux(body)
 	switch msg.Type {
+	case "tune":
+		var t videoTuning
+		if json.Unmarshal([]byte(body), &t) == nil && t.valid() {
+			h.tuning = t
+			_ = sendAux(l, object{"type": "tuned"})
+		}
 	case "file":
 		if h.side != nil && h.options.Files {
 			h.side.deliver(l, body)

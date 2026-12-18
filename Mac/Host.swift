@@ -17,6 +17,7 @@ final class Host: ObservableObject {
     private var frames: [UUID:FrameContext] = [:]
     private var receipts: [UUID:Receipt] = [:]
     private var order: [UUID] = []
+    private var picture = PictureSettings()
     private var choices: [WindowTarget] = []
 
     func start(server:String, key:String) {
@@ -30,6 +31,7 @@ final class Host: ObservableObject {
             status = "请在系统设置 › 隐私与安全性 › 辅助功能中授权。"
             return
         }
+        picture = PictureSettings()
         active = true
         status = "正在连接中转服务器…"
         worker = Task {
@@ -53,7 +55,15 @@ final class Host: ObservableObject {
                         reset()
                         status = event.body
                     case "ended": stop(event.body); return
+                    case "aux":
+                        if let wanted = try? event.decode(PictureSettings.self), wanted.valid {
+                            picture = wanted
+                            try await socket.send("aux",#"{"type":"tuned"}"#)
+                        }
                     case "list":
+                        if event.body == "spark-desktop/2" {
+                            try await socket.send("aux",#"{"type":"hello","tune":true}"#)
+                        }
                         do {
                             choices = try await desktop.windows()
                             // Bound UTF-8 bytes, not just title character counts.
@@ -143,7 +153,12 @@ final class Host: ObservableObject {
                 if !target.hasPrefix("$") { try await desktop.reveal(window:target) }
                 try Task.checkCancellation()
                 viewing = true
-                try await publish(target,epoch:epoch,socket:socket)
+                let preset = picture
+                try await PeerCapture.$picture.withValue(preset) {
+                    try await PeerCapture.$quality.withValue(preset.quality) {
+                        try await publish(target,epoch:epoch,socket:socket)
+                    }
+                }
             } catch {
                 guard instance == epoch, !Task.isCancelled else { return }
                 status = error.localizedDescription
@@ -155,7 +170,7 @@ final class Host: ObservableObject {
 
     private func publish(_ target:String,epoch:UUID,socket:Transport) async throws {
         var cursor = 0.0
-        var jpeg = false
+        var jpeg = PeerCapture.picture.codec == "jpeg"
         var lastPicture = ContinuousClock.now
         var nextSweep = lastPicture + .seconds(1)
         var lastMode: Bool?
@@ -176,7 +191,7 @@ final class Host: ObservableObject {
             if !jpeg {
                 do {
                     samples = try await PeerCapture.$mediaTrack.withValue(direct) {
-                        try await PeerCapture.$relayBitrate.withValue(direct ? nil : Int(budget.bitrate)) {
+                        try await PeerCapture.$relayBitrate.withValue(direct ? nil : PeerCapture.picture.bitrate(Int(budget.bitrate))) {
                             try await PeerCapture.$compactVideo.withValue(!direct) {
                                 try await PeerCapture.$paceVideo.withValue(!direct) {
                                     try await PeerCapture.$refreshVideo.withValue(budget.keyframe != 0) {

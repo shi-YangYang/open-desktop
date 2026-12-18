@@ -39,7 +39,8 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private boolean online,resumeAfterList;
     private LinearLayout problem;
     private TextView reason;
-    private Button retry,source;
+    private Button retry,source,quality;
+    private final PictureSettings settings=new PictureSettings();
     private AlertDialog chooser;
     private JSONObject current;
     private int mode;
@@ -96,6 +97,9 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         source=button("画面",v->choose());
         source.setEnabled(false);
         bar.addView(source);
+        quality=button("画质",v->settings.show(this,()->send("aux",settings.encode())));
+        quality.setVisibility(View.GONE);
+        bar.addView(quality);
         status=label("",13);status.setMaxLines(2);
         bar.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         bar.addView(button("断开",v->disconnect("已断开")));
@@ -224,6 +228,14 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
                 }else if(kind.equals("offline")){
                     decoder.close();pending.clear();
                     ui(epoch,()->{offline();status.setText(body);});
+                }else if(kind.equals("aux")){
+                    JSONObject ext=new JSONObject(body);
+                    String op=ext.optString("type");
+                    if("hello".equals(op)&&ext.optBoolean("tune"))ui(epoch,()->{
+                        quality.setVisibility(View.VISIBLE);
+                        if(settings.changed)send("aux",settings.encode());
+                    });
+                    if("tuned".equals(op))ui(epoch,()->select(target));
                 }else if(kind.equals("targets")){
                     PictureSource[] items=PictureSource.parse(new JSONArray(body));
                     ui(epoch,()->listed(items));
@@ -319,9 +331,10 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         resumeAfterList=target!=PictureSource.MAIN;
         if(resumeAfterList)status.setText("正在确认原画面…");
         else select(PictureSource.MAIN);
-        send("list","");
+        send("list","spark-desktop/2");
     }
     private void offline(){
+        quality.setVisibility(View.GONE);
         if(chooser!=null){chooser.dismiss();chooser=null;}
         online=false;resumeAfterList=false;
         source.setEnabled(false);

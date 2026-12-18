@@ -19,9 +19,34 @@ struct DesktopFrame: Codable {
     var sampledAt: Double? = nil
 }
 
-enum RemoteQuality: String {case auto, smooth, hd, original}
+enum RemoteQuality: String, Codable, CaseIterable {
+    case auto, smooth, hd, original
+    var label: String {
+        switch self {case .auto: return "自动";case .smooth:return "流畅";case .hd:return "高清";case .original:return "原画"}
+    }
+}
+struct PictureSettings: Codable, Equatable {
+    static let rates = [0,10,15,24,30,60]
+    static let edges = [0,960,1280,1600,1920,2560,3840]
+    var type = "tune"
+    var quality = RemoteQuality.auto
+    var fps = 0
+    var edge = 0
+    var codec = "auto"
+    var valid: Bool {
+        type == "tune" && Self.rates.contains(fps) && Self.edges.contains(edge) && ["auto","jpeg"].contains(codec)
+    }
+    func maxEdge(_ normal:CGFloat) -> CGFloat {
+        if edge != 0 {return CGFloat(edge)}
+        switch quality {case .auto:return normal;case .smooth:return 960;case .hd:return 2560;case .original:return 3840}
+    }
+    func bitrate(_ rate:Int)->Int {
+        switch quality {case .auto:return rate;case .smooth:return max(400_000,rate*2/3);case .hd:return rate*2;case .original:return rate*3}
+    }
+}
 
 enum PeerCapture {
+    @TaskLocal static var picture = PictureSettings()
     @TaskLocal static var quality:RemoteQuality = .auto
     @TaskLocal static var compactVideo = false
     @TaskLocal static var prioritizeFrames = false

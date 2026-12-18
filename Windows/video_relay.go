@@ -44,7 +44,7 @@ func mode(l *session.Link) string {
 }
 func (h *host) stream(ctx context.Context, l *session.Link, epoch, target string) error {
 	d, ok := h.desktop.(videoDesktop)
-	for ok && ctx.Err() == nil && d.videoReady() {
+	for ok && ctx.Err() == nil && tuning(ctx).Codec != "jpeg" && d.videoReady() {
 		quality := mode(l)
 		video := context.WithValue(ctx, qualityKey{}, quality)
 		if quality != "direct" {
@@ -77,6 +77,7 @@ func (h *host) stream(ctx context.Context, l *session.Link, epoch, target string
 }
 
 func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target string) error {
+	t := tuning(ctx)
 	var pixels pixelCache
 	var sent, lastKey time.Time
 	var retry time.Time
@@ -88,10 +89,10 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 	for ctx.Err() == nil {
 		start := time.Now()
 		quality := mode(l)
-		fps := captureFPS(quality, avc)
+		fps := t.fps(captureFPS(quality, avc), avc)
 		delay := time.Second / time.Duration(fps)
 		if l.WantsFrame() {
-			profile := jpegProfile(quality)
+			profile := t.profile(quality)
 			profile.cache = &pixels
 			data, sc, _, err := h.desktop.captureWindow(target, profile)
 			if err != nil {
@@ -110,9 +111,9 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 				codec := "jpeg"
 				var sets [][]byte
 				if len(pixels.bgra) > 0 {
-					if h.codec != nil && !start.Before(retry) && pixels.width >= 16 && pixels.height >= 16 {
+					if t.Codec != "jpeg" && h.codec != nil && !start.Before(retry) && pixels.width >= 16 && pixels.height >= 16 {
 						wantKey := !avc || key || time.Since(lastKey) >= time.Second
-						data, sets, err = h.codec.encode(ctx, &pixels, captureFPS(quality, true), l.Bitrate(), wantKey)
+						data, sets, err = h.codec.encode(ctx, &pixels, t.fps(captureFPS(quality, true), true), t.rate(l.Bitrate()), wantKey)
 						if err == nil {
 							codec = "avc"
 							if len(sets) > 0 {

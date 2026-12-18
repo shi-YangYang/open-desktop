@@ -275,6 +275,7 @@ func capturePixels(ctx screenContext, profile stillProfile) ([]byte, screenConte
 		return nil, ctx, "", fail
 	}
 	scale := math.Min(1, profile.edge/math.Max(float64(ctx.width), float64(ctx.height)))
+	scale = math.Min(scale, math.Sqrt((3840*2160)/(float64(ctx.width)*float64(ctx.height))))
 	w, h := int(float64(ctx.width)*scale), int(float64(ctx.height)*scale)
 	if profile.cache != nil && w >= 2 && h >= 2 {
 		w, h = w&^1, h&^1

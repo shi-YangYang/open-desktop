@@ -238,10 +238,19 @@ section{width:min(100%,670px);margin:auto}
             <select class="targets" aria-label="共享画面" disabled></select>
             <button class="light reload" disabled>刷新</button>
             <button class="light clip" hidden>开启剪贴板</button>
+            <button class="light tune" hidden aria-expanded="false">画质</button>
             <button class="light keys" aria-expanded="false">键盘</button>
             <button class="light full">全屏</button>
             <button class="end">断开</button>
           </div>
+          <form class="tools quality" hidden>
+            <select aria-label="画质" name="quality"><option value="auto">自动画质</option><option value="smooth">流畅</option><option value="hd">高清</option><option value="original">原画</option></select>
+            <select aria-label="帧率上限" name="fps"><option value="0">自动帧率</option><option>10</option><option>15</option><option>24</option><option>30</option><option>60</option></select>
+            <select aria-label="分辨率长边上限" name="edge"><option value="0">自动分辨率</option><option value="960">长边 960</option><option value="1280">长边 1280</option><option value="1600">长边 1600</option><option value="1920">长边 1920</option><option value="2560">长边 2560</option><option value="3840">长边 3840</option></select>
+            <select aria-label="编码" name="codec"><option value="auto">自动编码</option><option value="jpeg">兼容 JPEG</option></select>
+            <button>应用</button>
+            <small>帧率和长边为上限，实际取决于设备和网络。</small>
+          </form>
           <div class="keyboard" hidden>
             <div class="tools shortcuts"></div>
             <form class="tools type-text">
