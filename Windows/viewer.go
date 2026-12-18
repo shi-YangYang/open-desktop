@@ -114,7 +114,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 		var l *session.Link
 		if call != nil {
 			_ = ws.WriteJSON(object{"kind": "pending", "body": "正在等待对方同意，45 秒内有效…"})
-			l, err = call.Wait()
+			l, err = call.AwaitConnection()
 		} else {
 			l, err = p.account.OpenViewer(request.Link, request.RelayOnly)
 		}

@@ -100,7 +100,7 @@ func (f *deviceFixture) request() (string, chan answerResult, *session.DeviceCal
 		f.t.Fatal(e)
 	}
 	ch := make(chan answerResult, 1)
-	go func() { l, e := call.Wait(); ch <- answerResult{l, e} }()
+	go func() { l, e := call.AwaitConnection(); ch <- answerResult{l, e} }()
 	limit := time.Now().Add(3 * time.Second)
 	for time.Now().Before(limit) {
 		raw, err := f.host.Devices()

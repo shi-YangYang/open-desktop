@@ -281,7 +281,7 @@ func (a *Account) RequestDevice(id string, relayOnly bool) (*DeviceCall, error) 
 	return &DeviceCall{d: d, v: v, ctx: ctx, cancel: cancel, relayOnly: relayOnly}, nil
 }
 func (c *DeviceCall) Cancel() { c.cancel() }
-func (c *DeviceCall) Wait() (*Link, error) {
+func (c *DeviceCall) AwaitConnection() (*Link, error) {
 	first := false
 	c.once.Do(func() { first = true })
 	if !first {
