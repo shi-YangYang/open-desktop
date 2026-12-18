@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"spark-sharkode/Session/devicepolicy"
 )
 
 // A binding is a relationship, never a reusable room. Each endpoint proves
@@ -35,10 +36,12 @@ type member struct {
 	Proof [32]byte
 }
 type deviceRecord struct {
-	ID      string
-	Peers   [2]member
-	Scope   string
-	Created time.Time
+	Rights   *devicepolicy.Rights `json:"rights,omitempty"`
+	Revision uint64               `json:"revision"`
+	ID       string
+	Peers    [2]member
+	Scope    string
+	Created  time.Time
 }
 type registration struct {
 	peers    [2]member
@@ -69,15 +72,17 @@ type directory struct {
 	entries map[string]*deviceEntry
 }
 type deviceView struct {
-	ID           string    `json:"id"`
-	Host         string    `json:"host"`
-	Viewer       string    `json:"viewer"`
-	Created      time.Time `json:"created"`
-	HostOnline   bool      `json:"hostOnline"`
-	ViewerOnline bool      `json:"viewerOnline"`
-	Role         string    `json:"role,omitempty"`
-	Request      string    `json:"request,omitempty"`
-	TrustedUntil int64     `json:"trustedUntil,omitempty"`
+	Rights       devicepolicy.Rights `json:"rights"`
+	Revision     uint64              `json:"revision"`
+	ID           string              `json:"id"`
+	Host         string              `json:"host"`
+	Viewer       string              `json:"viewer"`
+	Created      time.Time           `json:"created"`
+	HostOnline   bool                `json:"hostOnline"`
+	ViewerOnline bool                `json:"viewerOnline"`
+	Role         string              `json:"role,omitempty"`
+	Request      string              `json:"request,omitempty"`
+	TrustedUntil int64               `json:"trustedUntil,omitempty"`
 }
 type deviceProof struct{ ID, Token, Approval string }
 type deviceInput struct {
@@ -89,6 +94,9 @@ type deviceInput struct {
 func (g *gateway) loadDevices(dir string) error {
 	d := &g.registry
 	d.root = filepath.Join(dir, "devices")
+	if err := g.loadAccess(dir); err != nil {
+		return err
+	}
 	d.entries = make(map[string]*deviceEntry)
 	files, err := os.ReadDir(d.root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -107,7 +115,7 @@ func (g *gateway) loadDevices(dir string) error {
 		}
 		data, e := os.ReadFile(filepath.Join(d.root, file.Name()))
 		var record deviceRecord
-		if e != nil || json.Unmarshal(data, &record) != nil || !deviceID(record.ID) || file.Name() != record.ID+".json" || !validName(record.Peers[0].Name) || !validName(record.Peers[1].Name) || record.Scope == "" || record.Peers[0].Proof == record.Peers[1].Proof {
+		if e != nil || json.Unmarshal(data, &record) != nil || (record.Revision != 0 && record.Rights == nil) || !deviceID(record.ID) || file.Name() != record.ID+".json" || !validName(record.Peers[0].Name) || !validName(record.Peers[1].Name) || record.Scope == "" || record.Peers[0].Proof == record.Peers[1].Proof {
 			return errors.New("invalid device record")
 		}
 		d.entries[record.ID] = &deviceEntry{deviceRecord: record}
@@ -135,7 +143,7 @@ func (g *gateway) scope() string {
 	return fmt.Sprintf("%x", digest(fmt.Sprintf("%x:%s", g.owner, g.login.policy.tag())))
 }
 func (e *deviceEntry) view(now time.Time) deviceView {
-	return deviceView{ID: e.ID, Host: e.Peers[0].Name, Viewer: e.Peers[1].Name, Created: e.Created, HostOnline: now.Sub(e.seen[0]) < onlineWindow, ViewerOnline: now.Sub(e.seen[1]) < onlineWindow}
+	return deviceView{ID: e.ID, Rights: e.rights(), Revision: e.Revision, Host: e.Peers[0].Name, Viewer: e.Peers[1].Name, Created: e.Created, HostOnline: now.Sub(e.seen[0]) < onlineWindow, ViewerOnline: now.Sub(e.seen[1]) < onlineWindow}
 }
 func (a *console) devices(w http.ResponseWriter, r *http.Request) {
 	g := a.owner
@@ -243,6 +251,13 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 			return 500, nil
 		}
 		return 204, nil
+	}
+	rights := e.rights()
+	if (op == "request" || op == "accept" || op == "automatic" || op == "collect") && (!rights.Enabled || r.Header.Get("X-Spark-Policy") != "1") {
+		return 423, nil
+	}
+	if (op == "arm" && in.Hours != 0 || op == "automatic") && (!rights.Enabled || !rights.Unattended) {
+		return 423, nil
 	}
 	if op == "arm" {
 		if side != hostSide || in.Hours != 0 && !slices.Contains([]int{1, 8, 24}, in.Hours) {
@@ -363,7 +378,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 		return 429, nil
 	}
 	token := secret()
-	p := &pairing{id: uuid.NewString(), session: uuid.NewString(), created: now.UTC(), expiry: now.Add(8 * time.Hour), connectBy: q.expires, host: digest(token), viewer: q.token, hostLogin: login, viewerLogin: q.login, claimed: make(chan struct{}), done: make(chan struct{}), binding: e.ID, request: q.id}
+	p := &pairing{rights: rights, id: uuid.NewString(), session: uuid.NewString(), created: now.UTC(), expiry: now.Add(8 * time.Hour), connectBy: q.expires, host: digest(token), viewer: q.token, hostLogin: login, viewerLogin: q.login, claimed: make(chan struct{}), done: make(chan struct{}), binding: e.ID, request: q.id}
 	if op == "automatic" {
 		p.automatic = true
 		if p.expiry.After(e.arm.until) {
@@ -379,7 +394,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 }
 
 func deviceGrant(p *pairing, token string) any {
-	return map[string]string{"device": p.id, "session": p.session, "token": token}
+	return map[string]any{"device": p.id, "session": p.session, "token": token, "rights": p.rights}
 }
 
 // Both participants must independently opt in while their original one-time
@@ -451,6 +466,14 @@ func (g *gateway) unbind(e *deviceEntry) error {
 		return err
 	}
 	delete(d.entries, e.ID)
+	g.resetDevice(e)
+	return nil
+}
+
+// Reset in-memory authorization, pending callbacks, the original invitation and
+// all grant transports. A reconnect must negotiate the new policy from scratch.
+func (g *gateway) resetDevice(e *deviceEntry) {
+	e.arm = unattended{}
 	if q := e.pending; q != nil && q.room == nil {
 		close(q.changed)
 	}
@@ -462,5 +485,4 @@ func (g *gateway) unbind(e *deviceEntry) error {
 			g.remove(p)
 		}
 	}
-	return nil
 }

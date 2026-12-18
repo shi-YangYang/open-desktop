@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"spark-sharkode/Session/devicepolicy"
 )
 
 const scheme = "spark-sharkode"
@@ -26,17 +27,31 @@ var expired = errors.New("配对已过期或已停止，请在电脑端重新开
 var httpClient = &http.Client{Timeout: 14 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type grant struct {
-	Device  string `json:"device"`
-	Session string `json:"session"`
-	Token   string `json:"token"`
-	Claim   string `json:"claim"`
+	Rights  *devicepolicy.Rights `json:"rights"`
+	Device  string               `json:"device"`
+	Session string               `json:"session"`
+	Token   string               `json:"token"`
+	Claim   string               `json:"claim"`
 }
 
-func post(ctx context.Context, endpoint, op, token string, data any, reply any) error {
-	return enroll(ctx, endpoint, op, token, "", data, reply)
+// Async close/audit and reconnects must keep the exact transport (including
+// its TLS trust roots) that the session was created with.
+func sessionClient() *http.Client {
+	transport := httpClient.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	return &http.Client{Transport: transport, Timeout: httpClient.Timeout, CheckRedirect: httpClient.CheckRedirect, Jar: httpClient.Jar}
+}
+
+func (l *Link) post(ctx context.Context, op string, data, reply any) error {
+	return enrollWith(l.client, ctx, l.endpoint, op, l.grant.Token, "", data, reply)
 }
 
 func enroll(ctx context.Context, endpoint, op, token, login string, data any, reply any) error {
+	return enrollWith(httpClient, ctx, endpoint, op, token, login, data, reply)
+}
+func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, login string, data any, reply any) error {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -46,13 +61,14 @@ func enroll(ctx context.Context, endpoint, op, token, login string, data any, re
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Spark-Policy", "1")
 	if login != "" {
 		req.Header.Set("X-Spark-Session", login)
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -76,6 +92,8 @@ func enroll(ctx context.Context, endpoint, op, token, login string, data any, re
 		return expired
 	case 409:
 		return errors.New("设备离线、正在使用或另一端未同意绑定")
+	case 423:
+		return errors.New("管理策略不允许此操作，请检查设备权限或更新客户端")
 	case 429:
 		return errors.New("中转连接已满，请稍后再试")
 	default:
@@ -181,7 +199,7 @@ func openViewer(a *Account, link string, relayOnly bool) (*Link, error) {
 func (l *Link) waitForViewer(ctx context.Context) error {
 	for ctx.Err() == nil {
 		var result struct{ Ready bool }
-		err := post(ctx, l.endpoint, "poll", l.grant.Token, map[string]string{"device": l.grant.Device}, &result)
+		err := l.post(ctx, "poll", map[string]string{"device": l.grant.Device}, &result)
 		if err != nil {
 			return err
 		}

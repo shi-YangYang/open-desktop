@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"spark-sharkode/Session/devicepolicy"
 )
 
 var noDevice = errors.New("设备未绑定或绑定已撤销，请重新配对")
@@ -160,14 +161,15 @@ func (a *Account) Devices() (string, error) {
 		proofs = append(proofs, map[string]string{"id": v.ID, "token": v.Token, "approval": arm.proof})
 	}
 	var rows []struct {
-		ID           string `json:"id"`
-		Role         string `json:"role"`
-		Host         string `json:"host"`
-		Viewer       string `json:"viewer"`
-		Request      string `json:"request,omitempty"`
-		TrustedUntil int64  `json:"trustedUntil,omitempty"`
-		HostOnline   bool   `json:"hostOnline"`
-		ViewerOnline bool   `json:"viewerOnline"`
+		Rights       devicepolicy.Rights `json:"rights"`
+		ID           string              `json:"id"`
+		Role         string              `json:"role"`
+		Host         string              `json:"host"`
+		Viewer       string              `json:"viewer"`
+		Request      string              `json:"request,omitempty"`
+		TrustedUntil int64               `json:"trustedUntil,omitempty"`
+		HostOnline   bool                `json:"hostOnline"`
+		ViewerOnline bool                `json:"viewerOnline"`
 	}
 	err = enroll(d.ctx, d.endpoint, "presence", "", d.token, map[string]any{"proofs": proofs}, &rows)
 	if err != nil {
@@ -221,7 +223,7 @@ func (a *Account) ForgetDevice(id string) error {
 }
 
 func (d deviceAccess) join(v deviceIdentity, g grant, request string, relayOnly bool) (*Link, error) {
-	if !g.valid() || g.Claim != "" || d.ctx.Err() != nil {
+	if !g.valid() || g.Rights == nil || !g.Rights.Enabled || g.Claim != "" || d.ctx.Err() != nil {
 		return nil, invalidResponse
 	}
 	secret, err := encoding.DecodeString(v.Secret)

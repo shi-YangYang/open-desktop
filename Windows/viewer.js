@@ -229,6 +229,10 @@ class Viewer {
   aux(msg){
     if(msg.type==='hello'){
       this.virtual=!!msg.virtual;
+      this.readOnly=!!msg.readOnly;
+      this.find('.keys').hidden=this.readOnly;
+      this.find('.read-only').hidden=!this.readOnly;
+      if(this.readOnly)this.find('.keyboard').hidden=true;
       this.canSuspend=!!msg.suspend;
       if(this.backgrounded)this.background(true);
       this.sound.hidden=!msg.sound;
@@ -341,7 +345,7 @@ class Viewer {
     this.decoder.decode(new EncodedVideoChunk({type:sets.length?'key':'delta',timestamp:item.id,data:annexB(bytes,sets)}));
   }
   gesture(name,...values){
-    if(!this.info||this.root.hidden||$('control').hidden)return;
+    if(this.readOnly||!this.info||this.root.hidden||$('control').hidden)return;
     const gesture={[name]:Object.fromEntries(values.map((v,i)=>['_'+i,v]))};
     this.send('action',JSON.stringify({id:crypto.randomUUID(),instance:this.info.instance,frame:this.info.id,gesture}));
   }

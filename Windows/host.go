@@ -261,6 +261,9 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 		case "list":
 			if e.Body == session.DesktopExtensions && !extended {
 				extended = true
+				h.options.Clipboard = h.options.Clipboard && l.Allows("clipboard")
+				h.options.Sound = h.options.Sound && l.Allows("sound")
+				h.options.Files = h.options.Files && l.Allows("files")
 				if h.clip != nil && h.options.Clipboard {
 					h.clip.enable(l)
 				}

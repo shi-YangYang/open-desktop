@@ -32,12 +32,18 @@ function takeDeviceName(role){
     for(const row of latest){
       const host=row.role==='host',online=host?row.viewerOnline:row.hostOnline;
       const name=host?row.viewer:row.host;
+      const allowed=key=>row.rights?.[key]!==false;
+      const disabled=!allowed('enabled'),readOnly=!allowed('control');
       const card=document.createElement('article');
       card.className='card';
       const title=document.createElement('h3'),detail=document.createElement('small'),tools=document.createElement('div');
       title.textContent=name;
       detail.textContent=(online?'在线':'离线')+' · '+(host?'可请求控制本机':'可发起连接')+' · '+row.id.slice(0,8);
-      if(online)detail.className='online';
+      if(disabled)detail.textContent='管理员已停用 · '+row.id.slice(0,8);
+      else{
+        if(readOnly)detail.textContent=(online?'在线':'离线')+' · 仅查看 · '+row.id.slice(0,8);
+        if(online)detail.className='online';
+      }
       tools.className='tools';
       function button(label,style,action,disabled=false){
         const node=document.createElement('button');
@@ -47,8 +53,8 @@ function takeDeviceName(role){
       button('解除绑定','text forget',()=>{
         if(confirm('解除与「'+name+'」的绑定？相关连接将立即断开。'))act('forget',row);
       });
-      if(!host)button('连接','',()=>openRemote({device:row.id,relayOnly:$('relay-only').checked},row.host),!online||!canView);
-      if(host){
+      if(!host)button('连接','',()=>openRemote({device:row.id,relayOnly:$('relay-only').checked},row.host),disabled||!online||!canView);
+      if(host&&!disabled&&allowed("unattended")){
         if(row.trustedUntil*1000>Date.now()){
           detail.textContent+=' · 无人值守至 '+new Date(row.trustedUntil*1000).toLocaleString();
           button('撤销无人值守','light',()=>act('disarm',row));
@@ -60,9 +66,9 @@ function takeDeviceName(role){
           button('授权无人值守','light',()=>act('arm',row,Number(hours.value)),locked);
         }
       }
-      if(host&&row.request){
+      if(host&&!disabled&&row.request){
         const prompt=document.createElement('p');
-        prompt.textContent='此设备请求查看桌面并控制键鼠，同意仅对本次有效。';
+        prompt.textContent=readOnly?'此设备请求查看桌面（不能控制键鼠），同意仅对本次有效。':'此设备请求查看桌面并控制键鼠，同意仅对本次有效。';
         card.append(prompt);
         button('拒绝','light',()=>act('decline',row));
         const clip=document.createElement('input'),label=document.createElement('label');
@@ -71,6 +77,7 @@ function takeDeviceName(role){
         files.type='checkbox';fileLabel.className='checkline';fileLabel.append(files,'允许文件传输');card.append(fileLabel);
         const sound=document.createElement('input'),soundLabel=document.createElement('label');
         sound.type='checkbox';soundLabel.className='checkline';soundLabel.append(sound,'允许共享所有系统声音（不含麦克风）');card.append(soundLabel);
+        label.hidden=!allowed('clipboard');fileLabel.hidden=!allowed('files');soundLabel.hidden=!allowed('sound');
         const privacy=document.createElement('input'),screenLabel=document.createElement('label');
         privacy.type='checkbox';screenLabel.className='checkline';screenLabel.append(privacy,'本机隐私屏 · Ctrl + Shift + F11 断开恢复');card.append(screenLabel);
         button('同意本次','',()=>{

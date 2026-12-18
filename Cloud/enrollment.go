@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"spark-sharkode/Session/devicepolicy"
 )
 
 const reconnectWindow = 5 * time.Minute
@@ -19,6 +20,7 @@ const reconnectWindow = 5 * time.Minute
 // The HTTPS token authorizes only one role on one device. The independent
 // media key in the invitation fragment never passes through this service.
 type pairing struct {
+	rights                 devicepolicy.Rights
 	created                time.Time
 	toViewer, toHost       atomic.Uint64
 	id, session            string
@@ -88,6 +90,11 @@ func (g *gateway) begin(w http.ResponseWriter, r *http.Request) {
 	if g.draining {
 		g.mu.Unlock()
 		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if g.accessPolicy.BoundOnly {
+		g.mu.Unlock()
+		fail(w, 423, "管理后台仅允许已绑定设备连接")
 		return
 	}
 	p.hostLogin = digest(r.Header.Get("X-Spark-Session"))

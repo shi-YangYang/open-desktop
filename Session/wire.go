@@ -67,7 +67,11 @@ func (l *Link) dial(ctx context.Context) (*wire, error) {
 		role, other = other, role
 	}
 	path := "/v1/preview/" + l.grant.Device + "/" + l.grant.Session + "/"
-	d := *websocket.DefaultDialer
+	dialer := l.dialer
+	if dialer == nil {
+		dialer = websocket.DefaultDialer
+	}
+	d := *dialer
 	d.HandshakeTimeout = 6 * time.Second
 	if l.host {
 		d.WriteBufferSize = 32 << 10

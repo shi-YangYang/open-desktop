@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/gorilla/websocket"
+	"net/http"
 	"spark-sharkode/Peer"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,8 @@ type invitation struct {
 }
 
 type Link struct {
+	client          *http.Client
+	dialer          *websocket.Dialer
 	ctx             context.Context
 	cancel          context.CancelFunc
 	once            sync.Once
@@ -55,7 +59,7 @@ func start(endpoint string, g grant, key [32]byte, invite string, relayOnly bool
 
 func startRole(endpoint string, g grant, key [32]byte, invite string, host, relayOnly bool) *Link {
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Link{ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: host, relayOnly: relayOnly, events: make(chan *Event, 8)}
+	l := &Link{client: sessionClient(), dialer: websocket.DefaultDialer, ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: host, relayOnly: relayOnly, events: make(chan *Event, 8)}
 	if invite != "" {
 		l.invite.Store(&invitation{value: invite, deadline: time.Now().Add(connectWindow)})
 	}
@@ -108,7 +112,7 @@ func (l *Link) Close() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_ = post(ctx, l.endpoint, "stop", l.grant.Token, map[string]string{"device": l.grant.Device}, nil)
+			_ = l.post(ctx, "stop", map[string]string{"device": l.grant.Device}, nil)
 		}()
 	})
 }
@@ -299,6 +303,10 @@ func (c *connection) watch() {
 }
 
 func (c *connection) handle(e *Event, direct bool) error {
+	if !c.owner.permitted(e.Kind, e.Body) {
+		// An out-of-policy message from a peer has no effect on the host.
+		return nil
+	}
 	// A list request with a capability marker is safe on legacy hosts, which
 	// ignore its body. Never send an extension packet to an old viewer.
 	if c.owner.host && e.Kind == "list" && e.Body == DesktopExtensions {
@@ -378,6 +386,9 @@ func (l *Link) Send(kind, body string, data []byte) error {
 	}
 	if len(body) > maxBody || len(data) > maxVideo {
 		return badPacket
+	}
+	if !l.permitted(kind, body) {
+		return errRestricted
 	}
 	if l.host && kind == "frame" {
 		return c.publish(body, data)

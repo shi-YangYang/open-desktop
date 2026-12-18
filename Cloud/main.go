@@ -20,6 +20,7 @@ type gateway struct {
 	admin            *console
 	login            logins
 	registry         directory
+	accessPolicy     accessPolicy
 	toViewer, toHost atomic.Uint64
 	mu               sync.Mutex
 	draining         bool
