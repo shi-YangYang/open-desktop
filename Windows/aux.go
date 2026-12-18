@@ -33,7 +33,7 @@ func sendAux(l *session.Link, v any) error {
 	return l.Send("aux", string(b), nil)
 }
 func (h *host) capabilities(l *session.Link) object {
-	return object{"type": "hello", "sound": h.audio != nil && h.audio.allowed(l), "keyboard": "physical", "tune": true, "clipboard": h.clip != nil && h.clip.enabled(l)}
+	return object{"type": "hello", "suspend": true, "sound": h.audio != nil && h.audio.allowed(l), "keyboard": "physical", "tune": true, "clipboard": h.clip != nil && h.clip.enabled(l)}
 }
 func (h *host) handleAux(l *session.Link, body string) {
 	msg := parseAux(body)

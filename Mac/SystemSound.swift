@@ -5,6 +5,7 @@ import ScreenCaptureKit
 struct DesktopHello: Encodable {
     let type = "hello"
     let tune = true
+    let suspend = true
     let sound:Bool
 }
 

@@ -8,7 +8,7 @@ function takeDeviceName(role){
 }
 
 (()=>{
-  let enabled=false,version=0,busy=false,latest=[],timer,locked=false;
+  let enabled=false,version=0,busy=false,latest=[],timer,locked=false,canView=true;
   const list=$('device-list');
   for(const role of ['host','viewer']){
     const mark=$(role+'-bind'),input=$(role+'-name');
@@ -47,7 +47,7 @@ function takeDeviceName(role){
       button('解除绑定','text forget',()=>{
         if(confirm('解除与「'+name+'」的绑定？相关连接将立即断开。'))act('forget',row);
       });
-      if(!host)button('连接','',()=>openRemote({device:row.id,relayOnly:$('relay-only').checked}),!online||locked);
+      if(!host)button('连接','',()=>openRemote({device:row.id,relayOnly:$('relay-only').checked},row.host),!online||!canView);
       if(host){
         if(row.trustedUntil*1000>Date.now()){
           detail.textContent+=' · 无人值守至 '+new Date(row.trustedUntil*1000).toLocaleString();
@@ -118,7 +118,8 @@ function takeDeviceName(role){
   }
   window.deviceStatus=data=>{
     const next=!!(data.viewers||data.active||data.installed);
-    if(locked!==next){locked=next;render();}
+    const ok=!data.active&&!data.installed&&!(data.viewers>=6);
+    if(locked!==next||canView!==ok){locked=next;canView=ok;render();}
   };
   window.devicesAvailable=ready=>{
     if(ready===enabled)return;

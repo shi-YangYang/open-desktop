@@ -14,6 +14,9 @@ final class Viewer: ObservableObject {
     private let player = RemoteAudioPlayer()
     @Published private(set) var canTune = false
     private var resumeAfterList = false
+    private var canSuspend = false
+    private var visibleTab = true
+    private var suspended = false
 
     // Window identifiers can be reused. Never switch to a different window
     // or to the whole desktop if a previous source is no longer listed.
@@ -47,6 +50,7 @@ final class Viewer: ObservableObject {
                     try Task.checkCancellation()
                     switch event.kind {
                     case "connected":
+                        canSuspend=false;suspended=false
                         online = true
                         error = ""
                         resumeAfterList = selected.id != Self.main.id
@@ -61,6 +65,8 @@ final class Viewer: ObservableObject {
                         if let msg = try? JSONSerialization.jsonObject(with:Data(event.body.utf8)) as? [String:Any] {
                             switch msg["type"] as? String {
                             case "hello":
+                                canSuspend = msg["suspend"] as? Bool == true
+                                if !visibleTab {activateTab(false)}
                                 supportsSound = msg["sound"] as? Bool == true
                                 canTune = msg["tune"] as? Bool == true
                                 if canTune && settings != PictureSettings() {try? await link.send("aux",json:settings)}
@@ -112,7 +118,7 @@ final class Viewer: ObservableObject {
         let epoch = selection
         do {
             let info = try event.decode(FrameInfo.self)
-            guard online, pictureIssue.isEmpty, !resumeAfterList, info.source == selected.id else {
+            guard online, !suspended, pictureIssue.isEmpty, !resumeAfterList, info.source == selected.id else {
                 try await link.send("seen",info.id.uuidString)
                 return
             }
@@ -156,6 +162,20 @@ final class Viewer: ObservableObject {
         pictureIssue = reason.isEmpty ? "请选择可用的显示器或窗口。" : reason
         status = "画面已暂停"
     }
+    func activateTab(_ visible:Bool) {
+        visibleTab=visible
+        if !visible && listening {toggleSound()}
+        guard online,canSuspend,let socket else {return}
+        if visible && suspended {
+            suspended=false;resumeAfterList=true
+            Task {try? await socket.send("list","spark-desktop/2")}
+        } else if !visible && !suspended {
+            suspended=true
+            clearFrame()
+            Task {try? await socket.send("suspend")}
+        }
+    }
+
     func toggleSound() {
         guard supportsSound,online,let socket else {return}
         if listening {player.stop()} else {
@@ -174,7 +194,7 @@ final class Viewer: ObservableObject {
         Task {try? await socket.send("list")}
     }
     func select(_ target: WindowTarget) {
-        guard online, let socket, targets.contains(where: {
+        guard online, !suspended, let socket, targets.contains(where: {
             $0.id == target.id && $0.app == target.app && $0.title == target.title
         }) else { return }
         clearFrame()

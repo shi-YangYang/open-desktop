@@ -20,7 +20,7 @@ private enum Destination: String, CaseIterable {
 
 struct ClientWorkspace: View {
     @EnvironmentObject private var account: AccessModel
-    @StateObject private var viewer = Viewer()
+    @StateObject private var tabs = ViewerTabs()
     @State private var page: Destination
     #if os(macOS)
     @StateObject private var host = Host()
@@ -45,17 +45,17 @@ struct ClientWorkspace: View {
     }
     private var locked: Bool {
         #if os(macOS)
-        host.active || viewer.active
+        host.active || tabs.busy
         #else
-        viewer.active
+        tabs.busy
         #endif
     }
 
     var body: some View {
         HStack(spacing:0) {
-            if !viewer.active { sidebar }
+            if !tabs.busy { sidebar }
             VStack(alignment:.leading,spacing:0) {
-                if !viewer.active {
+                if !tabs.busy {
                     Text(page.rawValue)
                         .font(.system(size:compact ? 21 : 24,weight:.bold))
                         .padding(.horizontal,compact ? 16 : 34).padding(.top,compact ? 20 : 28)
@@ -73,9 +73,9 @@ struct ClientWorkspace: View {
                     case .share: SharePanel(host:host)
                     #endif
                     case .control:
-                        Controller(model:viewer,compact:compact)
+                        ViewerPager(tabs:tabs,compact:compact)
                             #if os(macOS)
-                            .padding(.top,viewer.active ? 40 : 0)
+                            .padding(.top,tabs.busy ? 40 : 0)
                             #endif
                     case .settings: EmptyView()
                     }
@@ -85,14 +85,14 @@ struct ClientWorkspace: View {
         .foregroundStyle(SparkStyle.ink)
         .background(SparkStyle.canvas)
         .onDisappear {
-            viewer.disconnect()
+            tabs.closeAll()
             #if os(macOS)
             host.stop()
             #endif
         }
         #if os(macOS)
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in
-            viewer.disconnect()
+            tabs.closeAll()
             host.stop()
         }
         #endif

@@ -62,6 +62,9 @@ final class Host: ObservableObject {
                         reset()
                         status = event.body
                     case "ended": stop(event.body); return
+                    case "suspend":
+                        reset()
+                        status = "主控端已暂停画面"
                     case "aux":
                         if let message=try? event.decode(SoundRequest.self),message.type=="sound" {
                             handleSound(message.enabled,socket)

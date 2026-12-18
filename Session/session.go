@@ -343,6 +343,12 @@ func (c *connection) handle(e *Event, direct bool) error {
 				return c.deliver(e)
 			}
 			return nil
+		case "suspend":
+			if !c.extended.Load() {
+				return badPacket
+			}
+			c.flow.refresh()
+			return c.deliver(e)
 		case "list", "action":
 			return c.deliver(e)
 		}
@@ -410,6 +416,14 @@ func (l *Link) Send(kind, body string, data []byte) error {
 			c.paused = false
 			now := time.Now()
 			c.lastPicture.Store(&now)
+			c.frameMu.Unlock()
+		case "suspend":
+			if !c.extended.Load() || !c.stats.ready.Load() {
+				return badPacket
+			}
+			c.frameMu.Lock()
+			c.paused = true
+			c.lastPicture.Store(nil)
 			c.frameMu.Unlock()
 		case "list", "refresh":
 		case "seen", "action":

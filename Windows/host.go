@@ -211,6 +211,9 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 		case "ended":
 			status(e.Body)
 			return
+		case "suspend":
+			h.reset()
+			status("主控端已暂停画面")
 		case "aux":
 			if extended {
 				h.handleAux(l, e.Body)

@@ -143,6 +143,15 @@ section{width:min(100%,670px);margin:auto}
 .keyboard input{flex:1;margin:0;padding:7px 11px}
 .keyboard .shortcuts{max-height:116px;overflow:auto}
 .keyboard .shortcuts button{padding:3px 10px;min-height:30px}
+#view-tabs{display:flex;gap:6px;margin-bottom:10px;overflow:auto;padding-bottom:3px;scrollbar-width:thin}
+#view-tabs .tab{display:flex;align-items:center;background:white;border:1px solid var(--line);border-radius:11px;flex:none}
+#view-tabs .tab[aria-current]{background:var(--tint);border-color:#91acff}
+#view-tabs button{background:transparent;color:var(--muted);min-height:32px;padding:5px 10px;max-width:160px;white-space:nowrap;overflow:hidden;font-size:14px;display:block;text-overflow:ellipsis;flex:none}
+#view-tabs .tab[aria-current] button,#view-tabs #new-view{color:var(--blue)}
+#view-tabs button:hover{background:var(--tint)}
+#view-tabs button.dismiss:hover{color:var(--red)}
+#tab-note{margin-bottom:10px;color:var(--red);overflow-wrap:anywhere}
+#tab-note:empty{display:none}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 4 14h7l-1 9 10-13h-7z"/></symbol>
@@ -206,6 +215,8 @@ section{width:min(100%,670px);margin:auto}
       </div>
     </section>
     <section id="control" hidden>
+      <div id="view-tabs" aria-label="设备标签" hidden><button id="new-view">＋ 新连接</button></div>
+      <p id="tab-note" role="status"></p>
       <form id="control-launch" class="card">
         <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>连接另一台电脑</h2><small>请先获得对方授权，仅连接你信任的设备。</small></div></div>
         <label>一次性配对链接<input type="password" id="control-link" placeholder="粘贴对方的 spark-sharkode:// 链接" maxlength="2048" autocomplete="off" required></label>
@@ -338,6 +349,7 @@ function selectPage(settings,control=false,device=false){
   $('device').hidden=!device;
   $('settings').hidden=!settings;
   $('sharing').hidden=settings||control||device;
+  window.showControl?.(control);
   $('control').hidden=!control;
   const page=settings?'settings':control?'control':device?'device':'share';
   $('page-title').textContent=$(page+'-tab').textContent;

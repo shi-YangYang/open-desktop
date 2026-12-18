@@ -124,7 +124,26 @@ class Viewer {
     this.root.remove();
     this.done(reason);
   }
+  background(hidden){
+    if(hidden){
+      this.releaseKeys();
+      this.stopAudio();
+      if(this.syncing)this.send('clip','off');
+      this.setClipboard(false);
+      if(this.online&&this.canSuspend&&!this.suspended){
+        this.suspended=true;
+        this.clear('已暂停');
+        this.send('suspend');
+      }
+    }else if(this.online&&this.suspended){
+      this.suspended=false;this.resuming=true;
+      this.send('list','spark-desktop/2');
+    }
+    this.backgrounded=hidden;
+  }
   select(id){
+    this.identity=this.targets.selectedOptions[0]?.textContent;
+    if(this.backgrounded&&this.canSuspend){this.source=id;return;}
     this.clear('正在请求画面…');
     this.source=id;
     this.failures=0;
@@ -135,6 +154,7 @@ class Viewer {
     if(kind==='pending')this.clear(body);
     else if(kind==='connected'){
       this.online=true;
+      this.canSuspend=this.suspended=false;
       this.resuming=true;
       this.clear('连接成功，正在获取画面列表…');
       this.send('list','spark-desktop/2');
@@ -169,7 +189,10 @@ class Viewer {
       // Never silently switch to sharing the full display when a specific
       // window vanished while the transport was reconnecting.
       this.targets.value=this.source;
-      if(!indexes.has(this.source))this.clear('原画面不可用，请重新选择。');
+      if(!indexes.has(this.source)||(this.resuming&&this.identity&&this.identity!==indexes.get(this.source))){
+        this.targets.selectedIndex=-1;
+        this.clear('原画面已关闭或变更，请重新选择。');
+      }
       else if(this.resuming)this.select(this.source);
       this.resuming=false;
     }
@@ -205,6 +228,8 @@ class Viewer {
   }
   aux(msg){
     if(msg.type==='hello'){
+      this.canSuspend=!!msg.suspend;
+      if(this.backgrounded)this.background(true);
       this.sound.hidden=!msg.sound;
       this.tune.hidden=!msg.tune;
       if(msg.tune&&this.preferences)this.send('tune',JSON.stringify(this.preferences));
@@ -266,7 +291,7 @@ class Viewer {
     const header=new DataView(buffer),len=header.getUint32(1);
     if(len>16384||buffer.byteLength<=5+len)throw Error();
     const meta=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,5,len)));
-    if(!this.online||this.resuming||this.failures>3||meta.source!==this.source){
+    if(!this.online||this.suspended||this.resuming||this.failures>3||meta.source!==this.source){
       this.send('seen',meta.id);return;
     }
     const generation=this.generation;
@@ -399,12 +424,32 @@ class Viewer {
   }
 }
 
-let activeViewer;
+const sessions=new Map();
+let activeViewer,sequence=0;
+function activate(view){
+  if(activeViewer&&activeViewer!==view){
+    activeViewer.background(true);
+    activeViewer.root.hidden=true;
+    sessions.get(activeViewer)?.removeAttribute('aria-current');
+  }
+  activeViewer=view;
+  $('control-launch').hidden=!!view;
+  if(view){
+    view.root.hidden=false;
+    view.background($('control').hidden);
+    const tab=sessions.get(view);
+    tab.setAttribute('aria-current','page');
+    tab.scrollIntoView?.({block:'nearest',inline:'nearest'});
+  }
+}
+window.showControl=visible=>activeViewer?.background(!visible);
 window.closeViewers=()=>{
-  activeViewer?.close();
+  for(const view of [...sessions.keys()])view.close();
   $('control-link').value='';
+  $('tab-note').textContent='';
 };
 window.addEventListener('pagehide',closeViewers);
+$('new-view').onclick=()=>{activate(null);$('control-link').focus();};
 $('control-launch').onsubmit=e=>{
   e.preventDefault();
   if(phase!=='ready'||activeViewer)return;
@@ -413,17 +458,33 @@ $('control-launch').onsubmit=e=>{
   $('control-link').value='';
   openRemote({link,relayOnly:$('relay-only').checked,bindName:takeDeviceName('viewer')});
 };
-function openRemote(request){
-  if(activeViewer||phase!=='ready')return;
+function openRemote(request,name){
+  if(phase!=='ready')return;
   selectPage(false,true);
-  $('control-error').textContent='';
-  $('control-launch').hidden=true;
+  if(sessions.size>=6){$('tab-note').textContent='最多同时连接 6 台设备。';return;}
+  $('control-error').textContent=$('tab-note').textContent='';
+  const tab=document.createElement('div'),label=document.createElement('button'),close=document.createElement('button');
+  tab.className='tab';
+  label.textContent=name||'设备 '+(++sequence);
+  label.title=label.textContent;
+  close.textContent='×';close.className='dismiss';
+  close.setAttribute('aria-label','断开 '+label.textContent);
+  tab.append(label,close);
+  $('view-tabs').insertBefore(tab,$('new-view'));$('view-tabs').hidden=false;
   const root=$('viewer-template').content.firstElementChild.cloneNode(true);
   $('viewers').append(root);
-  activeViewer=new Viewer(root,request,reason=>{
-    activeViewer=null;
-    $('control-launch').hidden=false;
-    $('control-error').textContent=reason;
+  const view=new Viewer(root,request,reason=>{
+    tab.remove();
+    sessions.delete(view);
+    if(activeViewer===view){activeViewer=null;activate([...sessions.keys()].at(-1));}
+    $('view-tabs').hidden=!sessions.size;
+    $('new-view').disabled=sessions.size>=6;
+    if(reason)$('tab-note').textContent=label.textContent+' · '+reason;
     statusNow();
   });
-};
+  sessions.set(view,tab);
+  label.onclick=()=>activate(view);
+  close.onclick=()=>view.close();
+  $('new-view').disabled=sessions.size>=6;
+  activate(view);
+}

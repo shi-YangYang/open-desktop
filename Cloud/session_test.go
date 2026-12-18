@@ -141,6 +141,10 @@ func TestNativeSession(t *testing.T) {
 			if json.Unmarshal([]byte(next(t, viewer, "stats").Body), &second) != nil || second.RTT < 0 {
 				t.Fatal("no round trip", second)
 			}
+			send(viewer, "suspend", "", nil)
+			next(t, host, "suspend")
+			send(viewer, "select", "$main-display", nil)
+			next(t, host, "select")
 			t.Logf("video rate %d kbps, observed interactive RTT %dms", first.Kbps, second.RTT)
 			t.Logf("1280x720 JPEG: %d bytes intact, decoded, frame ACK and mock control receipt", len(got.Data))
 			if relayOnly {
