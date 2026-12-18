@@ -529,7 +529,8 @@ struct Controller: View {
             }
         }
         .onChange(of:model.targets) {_,_ in findingSource=false}
-        .onChange(of:model.online) {_,online in if !online {findingSource=false}}
+        .onChange(of:model.online) {_,online in if !online {findingSource=false;text=""}}
+        .onChange(of:model.pictureIssue) {_,issue in if !issue.isEmpty {text=""}}
         .onChange(of:model.selected) {_,_ in viewport=LocalViewport();text=""}
         .onChange(of:model.active) {_,active in
             if !active {viewport=LocalViewport();focusPicture=false;findingSource=false;text=""}
