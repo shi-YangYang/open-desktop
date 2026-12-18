@@ -135,13 +135,7 @@ final class Viewer: ObservableObject {
                         status = event.body
                     case "ended": disconnect(event.body);return
                     case "targets":
-                        var ids: Set<String> = [Self.main.id]
-                        let fresh = try event.decode([WindowTarget].self)
-                        targets = [Self.main] + fresh.filter { !$0.id.isEmpty && ids.insert($0.id).inserted }
-                        if resumeAfterList {
-                            if canRetry { select(selected) }
-                            else { pausePicture("原窗口已关闭或发生变化，请从“画面”重新选择。") }
-                        }
+                        updateTargets(try event.decode([WindowTarget].self))
                     case "receipt":
                         if let reason = try event.decode(Receipt.self).reason {error = reason}
                     case "problem": pausePicture(event.body)
@@ -154,6 +148,22 @@ final class Viewer: ObservableObject {
             } catch {
                 if !Task.isCancelled {disconnect(error.localizedDescription)}
             }
+        }
+    }
+
+    private func updateTargets(_ fresh:[WindowTarget]) {
+        var ids: Set<String> = [Self.main.id]
+        targets = [Self.main] + fresh.filter { !$0.id.isEmpty && ids.insert($0.id).inserted }
+        #if os(macOS)
+        // The window may have changed while the local picker was open.
+        if online && !canRetry {
+            pausePicture("原窗口已关闭或发生变化，请从“画面”重新选择。")
+            return
+        }
+        #endif
+        if resumeAfterList {
+            if canRetry { select(selected) }
+            else { pausePicture("原窗口已关闭或发生变化，请从“画面”重新选择。") }
         }
     }
 
@@ -359,6 +369,7 @@ struct Controller: View {
     #if os(macOS)
     @State private var viewport = LocalViewport()
     @State private var focusPicture = false
+    @State private var findingSource = false
     #endif
     @Environment(\.scenePhase) private var scene
 
@@ -370,6 +381,12 @@ struct Controller: View {
             if model.active {
                 HStack {
                     Menu {
+                        #if os(macOS)
+                        if model.targets.count>1 {
+                            Button("查找画面…",systemImage:"magnifyingglass"){findingSource=true}
+                            Divider()
+                        }
+                        #endif
                         ForEach(model.targets) { target in
                             Button { model.select(target) } label: {
                                 Label(target.title.isEmpty ? target.app : "\(target.app) · \(target.title)",
@@ -505,11 +522,19 @@ struct Controller: View {
         }
         .onDisappear { if model.active {model.disconnect()} }
         #if os(macOS)
-        .onChange(of:model.selected) {_,_ in viewport=LocalViewport()}
-        .onChange(of:model.active) {_,active in
-            if !active {viewport=LocalViewport();focusPicture=false;text=""}
+        .sheet(isPresented:$findingSource) {
+            DesktopSourcePicker(targets:model.targets,selected:model.selected) { target in
+                guard model.active,model.online,model.visibleTab else{return}
+                model.select(target)
+            }
         }
-        .onChange(of:model.visibleTab) {_,visible in if !visible {focusPicture=false} }
+        .onChange(of:model.targets) {_,_ in findingSource=false}
+        .onChange(of:model.online) {_,online in if !online {findingSource=false}}
+        .onChange(of:model.selected) {_,_ in viewport=LocalViewport();text=""}
+        .onChange(of:model.active) {_,active in
+            if !active {viewport=LocalViewport();focusPicture=false;findingSource=false;text=""}
+        }
+        .onChange(of:model.visibleTab) {_,visible in if !visible {focusPicture=false;findingSource=false;text=""} }
         #endif
         #if os(iOS)
         .onChange(of:scene) { _,phase in
