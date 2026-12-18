@@ -68,7 +68,8 @@ class SessionTrend {
     }
     const times=series.map(s=>s.rtt).filter(n=>n>=0).sort((a,b)=>a-b);
     const avg=k=>Math.round(series.reduce((n,s)=>n+s[k],0)/series.length);
-    return {series,last,state,warning,valid:times.length,p95:times[Math.ceil(times.length*.95)-1],
+    return {series,last,state,warning,recent:recent.length,high:times.filter(ms=>ms>=150).length,
+      valid:times.length,p95:times[Math.ceil(times.length*.95)-1],
       ceiling:Math.max(100,Math.ceil((times.at(-1)||0)/50)*50),fps:avg('fps'),kbps:avg('kbps')};
   }
 }
@@ -109,10 +110,10 @@ class TrendPanel {
     this.button.toggleAttribute('data-warning',!!s?.warning);
     if(!this.panel.open)return;
     const el=selector=>this.panel.querySelector(selector);
-    el('strong').textContent=s?.state||'暂无新采样';
+    el('strong').textContent=s?'近 '+s.recent+' 次 · '+s.state:'暂无新采样';
     el('strong').toggleAttribute('data-warning',!!s?.warning);
     el('.scale').textContent=s?'操作往返 · 0–'+s.ceiling+' ms':'等待下一次回报';
-    el('.sample-count').textContent=s?'最近 60 秒 · 有效延迟 '+s.valid+' / '+s.series.length+' 次':'';
+    el('.sample-count').textContent=s?'最近 60 秒 · 有效 '+s.valid+' / '+s.series.length+' 次 · ≥150 ms：'+s.high+' 次':'';
     el('.p95').textContent=s?.p95==null?'—':s.p95+' ms';
     el('.avg-fps').textContent=s?s.fps+' FPS':'—';
     el('.avg-speed').textContent=s?speed(s.kbps):'—';
