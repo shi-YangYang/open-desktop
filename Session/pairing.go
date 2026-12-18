@@ -60,7 +60,11 @@ func enroll(ctx context.Context, endpoint, op, token, login string, data any, re
 	switch resp.StatusCode {
 	case 200:
 		if reply != nil {
-			return json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(reply)
+			limit := int64(4096)
+			if op == "presence" {
+				limit = 64 << 10
+			}
+			return json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(reply)
 		}
 	case 204:
 	case 403:
@@ -70,6 +74,8 @@ func enroll(ctx context.Context, endpoint, op, token, login string, data any, re
 			return errors.New("中转密钥不正确")
 		}
 		return expired
+	case 409:
+		return errors.New("设备离线、正在使用或另一端未同意绑定")
 	case 429:
 		return errors.New("中转连接已满，请稍后再试")
 	default:

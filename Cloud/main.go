@@ -19,6 +19,7 @@ import (
 type gateway struct {
 	admin            *console
 	login            logins
+	registry         directory
 	toViewer, toHost atomic.Uint64
 	mu               sync.Mutex
 	draining         bool
@@ -35,6 +36,7 @@ func newGateway(key string) *gateway {
 func (g *gateway) handler() http.Handler {
 	mux := http.NewServeMux()
 	g.loginRoutes(mux)
+	g.deviceRoutes(mux)
 	if g.admin != nil {
 		g.admin.routes(mux)
 	}

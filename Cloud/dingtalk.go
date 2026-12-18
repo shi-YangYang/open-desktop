@@ -150,8 +150,10 @@ func (g *gateway) loginOverview() map[string]any {
 	}
 }
 
-func writePolicy(file string, policy loginPolicy) error {
-	f, err := os.CreateTemp(filepath.Dir(file), ".login-*")
+func writePolicy(file string, policy loginPolicy) error { return saveJSON(file, policy) }
+
+func saveJSON(file string, policy any) error {
+	f, err := os.CreateTemp(filepath.Dir(file), ".pending-*")
 	if err != nil {
 		return err
 	}

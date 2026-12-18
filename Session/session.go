@@ -48,9 +48,13 @@ type connection struct {
 }
 
 func start(endpoint string, g grant, key [32]byte, invite string, relayOnly bool) *Link {
+	return startRole(endpoint, g, key, invite, invite != "", relayOnly)
+}
+
+func startRole(endpoint string, g grant, key [32]byte, invite string, host, relayOnly bool) *Link {
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Link{ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: invite != "", relayOnly: relayOnly, events: make(chan *Event, 8)}
-	if l.host {
+	l := &Link{ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: host, relayOnly: relayOnly, events: make(chan *Event, 8)}
+	if invite != "" {
 		l.invite.Store(&invitation{value: invite, deadline: time.Now().Add(connectWindow)})
 	}
 	go l.run()
@@ -121,7 +125,7 @@ func (l *Link) run() {
 	// serve waits for its direct readers before returning.
 	defer close(l.events)
 	defer l.invite.Store(nil)
-	wait, offline := l.host, false
+	wait, offline := l.invite.Load() != nil, false
 	backoff := time.Second
 	limit := time.Now().Add(connectWindow)
 	if p := l.invite.Load(); p != nil {

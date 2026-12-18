@@ -22,6 +22,8 @@ type pairing struct {
 	created                time.Time
 	toViewer, toHost       atomic.Uint64
 	id, session            string
+	binding, request       string
+	registration           *registration
 	claim, host, viewer    [32]byte
 	hostLogin, viewerLogin [32]byte
 	claimed, done          chan struct{}

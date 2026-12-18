@@ -38,6 +38,9 @@ func (g *gateway) configureAdmin(key, dir string) error {
 	if err := g.loadLogin(dir); err != nil {
 		return err
 	}
+	if err := g.loadDevices(dir); err != nil {
+		return err
+	}
 	if key == "" {
 		return nil
 	}
@@ -80,6 +83,7 @@ func (a *console) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/admin/login", a.protect(a.login, false))
 	mux.HandleFunc("POST /v1/admin/dingtalk", a.protect(a.changeLogin, true))
 	mux.HandleFunc("POST /v1/admin/logout", a.protect(a.logout, true))
+	mux.HandleFunc("GET /v1/admin/devices", a.protect(a.devices, true))
 	mux.HandleFunc("GET /v1/admin/overview", a.protect(a.overview, true))
 	mux.HandleFunc("POST /v1/admin/sessions/{id}/end", a.protect(a.end, true))
 	mux.HandleFunc("POST /v1/admin/releases", a.protect(a.upload, true))

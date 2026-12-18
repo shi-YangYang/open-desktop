@@ -1,0 +1,208 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"spark-sharkode/Session"
+)
+
+type deviceFixture struct {
+	t            *testing.T
+	g            *gateway
+	dir, owner   string
+	srv          *httptest.Server
+	admin        *consoleTester
+	host, viewer *session.Account
+	hv, vv       testLoginStore
+	device       string
+}
+
+func pairDevices(t *testing.T) *deviceFixture {
+	t.Helper()
+	f := &deviceFixture{t: t, dir: t.TempDir(), owner: secret(), host: session.NewAccount(), viewer: session.NewAccount(), hv: testLoginStore{}, vv: testLoginStore{}}
+	f.g = newGateway(f.owner)
+	admin := secret()
+	if e := f.g.configureAdmin(admin, f.dir); e != nil {
+		t.Fatal(e)
+	}
+	f.srv = httptest.NewTLSServer(f.g.handler())
+	f.admin = &consoleTester{t, f.srv.URL, f.srv.Client(), admin, nil}
+	f.admin.do("POST", "/v1/admin/login", "", nil, 204)
+	transport, dialer := http.DefaultTransport, websocket.DefaultDialer
+	http.DefaultTransport = f.srv.Client().Transport
+	ws := *dialer
+	ws.TLSClientConfig = f.srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	websocket.DefaultDialer = &ws
+	t.Cleanup(func() {
+		f.host.Close()
+		f.viewer.Close()
+		f.g.mu.Lock()
+		for _, p := range f.g.devices {
+			f.g.remove(p)
+		}
+		f.g.mu.Unlock()
+		f.srv.Close()
+		http.DefaultTransport, websocket.DefaultDialer = transport, dialer
+	})
+	f.host.SetLoginStore(f.hv)
+	f.viewer.SetLoginStore(f.vv)
+	for _, a := range []*session.Account{f.host, f.viewer} {
+		if !strings.Contains(a.Action("connect", f.srv.URL), `"phase":"ready"`) {
+			t.Fatal("connect")
+		}
+	}
+	host, e := f.host.OpenHost(f.srv.URL, f.owner)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer host.Close()
+	viewer, e := f.viewer.OpenViewer(host.Invite(), true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer viewer.Close()
+	next(t, host, "connected")
+	next(t, viewer, "connected")
+	done := make(chan error, 1)
+	go func() { done <- f.host.BindDevice(host, "工作室") }()
+	if e = f.viewer.BindDevice(viewer, "笔记本"); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; e != nil {
+		t.Fatal(e)
+	}
+	raw, e := f.host.Devices()
+	var rows []deviceView
+	if e != nil || json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 1 || rows[0].Role != "host" || !rows[0].ViewerOnline || rows[0].Viewer != "笔记本" {
+		t.Fatal("invalid directory", e)
+	}
+	f.device = rows[0].ID
+	return f
+}
+
+type answerResult struct {
+	link *session.Link
+	err  error
+}
+
+func (f *deviceFixture) request() (string, chan answerResult, *session.DeviceCall) {
+	f.t.Helper()
+	call, e := f.viewer.RequestDevice(f.device, true)
+	if e != nil {
+		f.t.Fatal(e)
+	}
+	ch := make(chan answerResult, 1)
+	go func() { l, e := call.Wait(); ch <- answerResult{l, e} }()
+	limit := time.Now().Add(3 * time.Second)
+	for time.Now().Before(limit) {
+		raw, err := f.host.Devices()
+		var rows []deviceView
+		if err != nil || json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 1 {
+			f.t.Fatal("host presence", err)
+		}
+		if rows[0].Request != "" {
+			return rows[0].Request, ch, call
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	call.Cancel()
+	f.t.Fatal("missing request")
+	return "", nil, nil
+}
+func TestRememberedDeviceApproval(t *testing.T) {
+	f := pairDevices(t)
+	disk, e := os.ReadFile(filepath.Join(f.dir, "devices", f.device+".json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	admin := string(f.admin.do("GET", "/v1/admin/devices", "", nil, 200))
+	if !strings.Contains(admin, "工作室") || strings.Contains(admin, "Proof") || strings.Contains(admin, "Scope") {
+		t.Fatal("admin device summary")
+	}
+	for _, vault := range []testLoginStore{f.hv, f.vv} {
+		for _, raw := range vault {
+			var saved []struct{ Token, Secret string }
+			if json.Unmarshal([]byte(raw), &saved) != nil || len(saved) != 1 {
+				t.Fatal("expected secure vault entry")
+			}
+			for _, s := range []string{saved[0].Token, saved[0].Secret} {
+				if len(s) != 43 || strings.Contains(string(disk), s) || strings.Contains(admin, s) {
+					t.Fatal("stored plaintext proof or device key")
+				}
+			}
+		}
+	}
+	g2 := newGateway(f.owner)
+	if e = g2.configureAdmin(secret(), f.dir); e != nil {
+		t.Fatal(e)
+	}
+	entry := g2.registry.entries[f.device]
+	if entry == nil || entry.view(time.Now()).HostOnline {
+		t.Fatal("presence persisted across restart")
+	}
+	if _, e = f.host.RequestDevice(f.device, true); e == nil {
+		t.Fatal("role escalation")
+	}
+	req, done, _ := f.request()
+	if _, e = f.viewer.AnswerDevice(f.device, req, true); e == nil {
+		t.Fatal("viewer accepted its own request")
+	}
+	if _, e = f.host.AnswerDevice(f.device, req, false); e != nil {
+		t.Fatal(e)
+	}
+	if result := <-done; result.err == nil || result.link != nil {
+		t.Fatal("decline ignored")
+	}
+	req, done, cancel := f.request()
+	cancel.Cancel()
+	if result := <-done; result.err == nil {
+		t.Fatal("cancel ignored")
+	}
+	if _, e = f.host.AnswerDevice(f.device, req, true); e == nil {
+		t.Fatal("late approval")
+	}
+	req, done, _ = f.request()
+	host, e := f.host.AnswerDevice(f.device, req, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer host.Close()
+	viewer := <-done
+	if viewer.err != nil {
+		t.Fatal(viewer.err)
+	}
+	defer viewer.link.Close()
+	next(t, host, "connected")
+	next(t, viewer.link, "connected")
+	if host.Invite() != "" || host.InviteSeconds() != 0 {
+		t.Fatal("reusable invite")
+	}
+	if e = viewer.link.Send("list", "", nil); e != nil {
+		t.Fatal(e)
+	}
+	next(t, host, "list")
+	if _, e = f.host.AnswerDevice(f.device, req, true); e == nil {
+		t.Fatal("approval replay")
+	}
+	if e = f.host.ForgetDevice(f.device); e != nil {
+		t.Fatal(e)
+	}
+	if rows, e := f.viewer.Devices(); e != nil || rows != "[]" || len(f.vv) != 0 || len(f.hv) != 0 {
+		t.Fatal("revoke not propagated", e)
+	}
+	f.g.mu.Lock()
+	defer f.g.mu.Unlock()
+	for _, p := range f.g.devices {
+		if p.binding == f.device {
+			t.Fatal("room survived revoke")
+		}
+	}
+}

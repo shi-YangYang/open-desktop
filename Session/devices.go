@@ -1,0 +1,308 @@
+package session
+
+import (
+	"context"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+var noDevice = errors.New("设备未绑定或绑定已撤销，请重新配对")
+var noVault = errors.New("无法使用本机安全存储，未保存绑定")
+
+type deviceIdentity struct {
+	ID     string `json:"id"`
+	Token  string `json:"token"`
+	Secret string `json:"secret"`
+	Role   string `json:"role"`
+}
+type deviceAccess struct {
+	permission
+	endpoint string
+	devices  []deviceIdentity
+}
+
+func devicesKey(server string) string { return "devices-" + loginKey(server) }
+func (a *Account) directory() (deviceAccess, error) {
+	a.op.Lock()
+	defer a.op.Unlock()
+	a.mu.Lock()
+	server := a.server
+	a.mu.Unlock()
+	permit, err := a.permit(server)
+	if err != nil {
+		return deviceAccess{}, err
+	}
+	access := deviceAccess{permission: permit, endpoint: server}
+	if a.store == nil {
+		return access, noVault
+	}
+	raw := a.store.ReadLogin(devicesKey(server))
+	if raw != "" && (json.Unmarshal([]byte(raw), &access.devices) != nil || len(access.devices) > 16) {
+		return access, noVault
+	}
+	return access, nil
+}
+func (a *Account) saveDevice(d deviceAccess, entry deviceIdentity, remove bool) error {
+	a.op.Lock()
+	defer a.op.Unlock()
+	if d.ctx.Err() != nil || a.store == nil {
+		return loginRequired
+	}
+	key := devicesKey(d.endpoint)
+	var list []deviceIdentity
+	if raw := a.store.ReadLogin(key); raw != "" && json.Unmarshal([]byte(raw), &list) != nil {
+		return noVault
+	}
+	for i, v := range list {
+		if v.ID == entry.ID {
+			if remove {
+				list = append(list[:i], list[i+1:]...)
+			} else {
+				return noDevice
+			}
+			break
+		}
+	}
+	if !remove {
+		list = append(list, entry)
+	}
+	if len(list) > 16 {
+		return errors.New("本机最多绑定 16 台设备，请先解除旧绑定")
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return noVault
+	}
+	want := string(raw)
+	if len(list) == 0 {
+		want = ""
+	}
+	a.store.WriteLogin(key, want)
+	if a.store.ReadLogin(key) != want {
+		return noVault
+	}
+	return nil
+}
+
+func (d deviceAccess) lookup(id string) (deviceIdentity, error) {
+	for _, v := range d.devices {
+		if v.ID == id && isLoginToken(v.Token) && isLoginToken(v.Secret) {
+			return v, nil
+		}
+	}
+	return deviceIdentity{}, noDevice
+}
+func randomDeviceToken() string {
+	var b [32]byte
+	rand.Read(b[:])
+	return encoding.EncodeToString(b[:])
+}
+
+// BindDevice is called only for an opt-in made before the attended connection.
+// The directory gets a random role-specific proof, never the shared media key.
+func (a *Account) BindDevice(l *Link, name string) error {
+	d, err := a.directory()
+	if err != nil {
+		return err
+	}
+	if l == nil || l.endpoint != d.endpoint || l.active.Load() == nil || len(d.devices) >= 16 {
+		return noDevice
+	}
+	role := "viewer"
+	if l.host {
+		role = "host"
+	}
+	key, err := hkdf.Key(sha256.New, l.key[:], []byte(l.grant.Session), "spark-sharkode/binding/v1/"+l.grant.Device, 32)
+	if err != nil {
+		return err
+	}
+	entry := deviceIdentity{l.grant.Device, randomDeviceToken(), encoding.EncodeToString(key), role}
+	var ack struct{ ID string }
+	ctx, cancel := context.WithTimeout(l.ctx, 12*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(d.ctx, cancel)
+	defer stop()
+	err = enroll(ctx, d.endpoint, "bind", l.grant.Token, d.token, map[string]string{"id": entry.ID, "role": role, "name": strings.TrimSpace(name), "token": entry.Token}, &ack)
+	if err != nil {
+		return err
+	}
+	if ack.ID != entry.ID {
+		return invalidResponse
+	}
+	if err = a.saveDevice(d, entry, false); err != nil {
+		_ = enroll(d.ctx, d.endpoint, "unbind", entry.Token, d.token, map[string]string{"id": entry.ID}, nil)
+		return err
+	}
+	return nil
+}
+
+// Devices sends only role proofs. Restrict the response to known identifiers,
+// never let a relay substitute a role or expose credentials to the web panel.
+func (a *Account) Devices() (string, error) {
+	d, err := a.directory()
+	if err != nil {
+		return "", err
+	}
+	if len(d.devices) == 0 {
+		return "[]", nil
+	}
+	proofs := make([]map[string]string, 0, len(d.devices))
+	for _, v := range d.devices {
+		proofs = append(proofs, map[string]string{"id": v.ID, "token": v.Token})
+	}
+	var rows []struct {
+		ID           string `json:"id"`
+		Role         string `json:"role"`
+		Host         string `json:"host"`
+		Viewer       string `json:"viewer"`
+		Request      string `json:"request,omitempty"`
+		HostOnline   bool   `json:"hostOnline"`
+		ViewerOnline bool   `json:"viewerOnline"`
+	}
+	err = enroll(d.ctx, d.endpoint, "presence", "", d.token, map[string]any{"proofs": proofs}, &rows)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) > len(d.devices) {
+		return "", invalidResponse
+	}
+	seen := map[string]bool{}
+	for _, v := range rows {
+		own, err := d.lookup(v.ID)
+		if err != nil || v.Role != own.Role || seen[v.ID] {
+			return "", invalidResponse
+		}
+		seen[v.ID] = true
+	}
+	for _, v := range d.devices {
+		if !seen[v.ID] {
+			if err = a.saveDevice(d, v, true); err != nil {
+				return "", err
+			}
+		}
+	}
+	if len(rows) == 0 {
+		return "[]", nil
+	}
+	raw, err := json.Marshal(rows)
+	return string(raw), err
+}
+func (a *Account) ForgetDevice(id string) error {
+	d, err := a.directory()
+	if err != nil {
+		return err
+	}
+	v, err := d.lookup(id)
+	if err != nil {
+		return err
+	}
+	err = enroll(d.ctx, d.endpoint, "unbind", v.Token, d.token, map[string]string{"id": id}, nil)
+	if err != nil && !errors.Is(err, expired) {
+		return err
+	}
+	return a.saveDevice(d, v, true)
+}
+
+func (d deviceAccess) join(v deviceIdentity, g grant, request string, relayOnly bool) (*Link, error) {
+	if !g.valid() || g.Claim != "" || d.ctx.Err() != nil {
+		return nil, invalidResponse
+	}
+	secret, err := encoding.DecodeString(v.Secret)
+	if err != nil || len(secret) != 32 {
+		return nil, noDevice
+	}
+	// The shared device secret is local-only. Fresh request and grant identities
+	// isolate every approved connection, including after reconnects.
+	key, err := hkdf.Key(sha256.New, secret, []byte(g.Session), "spark-sharkode/room/v1/"+g.Device+"/"+request, 32)
+	if err != nil {
+		return nil, err
+	}
+	return d.protect(startRole(d.endpoint, g, [32]byte(key), "", v.Role == "host", relayOnly)), nil
+}
+
+func (a *Account) AnswerDevice(id, request string, allow bool) (*Link, error) {
+	d, err := a.directory()
+	if err != nil {
+		return nil, err
+	}
+	v, err := d.lookup(id)
+	if err != nil || v.Role != "host" {
+		return nil, noDevice
+	}
+	data := map[string]string{"id": id, "request": request}
+	if !allow {
+		return nil, enroll(d.ctx, d.endpoint, "decline", v.Token, d.token, data, nil)
+	}
+	var g grant
+	if err = enroll(d.ctx, d.endpoint, "accept", v.Token, d.token, data, &g); err != nil {
+		return nil, err
+	}
+	return d.join(v, g, request, false)
+}
+
+// DeviceCall allows a closed tab or cancelled request to terminate a long poll
+// without leaving a late approval connected in the background.
+type DeviceCall struct {
+	d         deviceAccess
+	v         deviceIdentity
+	ctx       context.Context
+	cancel    context.CancelFunc
+	once      sync.Once
+	relayOnly bool
+}
+
+func (a *Account) RequestDevice(id string, relayOnly bool) (*DeviceCall, error) {
+	d, err := a.directory()
+	if err != nil {
+		return nil, err
+	}
+	v, err := d.lookup(id)
+	if err != nil || v.Role != "viewer" {
+		return nil, noDevice
+	}
+	ctx, cancel := context.WithTimeout(d.ctx, 46*time.Second)
+	return &DeviceCall{d: d, v: v, ctx: ctx, cancel: cancel, relayOnly: relayOnly}, nil
+}
+func (c *DeviceCall) Cancel() { c.cancel() }
+func (c *DeviceCall) Wait() (*Link, error) {
+	first := false
+	c.once.Do(func() { first = true })
+	if !first {
+		return nil, noDevice
+	}
+	defer c.cancel()
+	request, token := uuid.NewString(), randomDeviceToken()
+	d, v := c.d, c.v
+	data := map[string]string{"id": v.ID, "request": request, "token": token}
+	if err := enroll(c.ctx, d.endpoint, "request", v.Token, d.token, data, nil); err != nil {
+		return nil, err
+	}
+	var g grant
+	for c.ctx.Err() == nil {
+		err := enroll(c.ctx, d.endpoint, "collect", v.Token, d.token, data, &g)
+		if err != nil {
+			break
+		}
+		if g.Device != "" {
+			if g.Token != token {
+				return nil, invalidResponse
+			}
+			if c.ctx.Err() != nil {
+				break
+			}
+			return d.join(v, g, request, c.relayOnly)
+		}
+	}
+	ctx, cancel := context.WithTimeout(d.ctx, 2*time.Second)
+	defer cancel()
+	_ = enroll(ctx, d.endpoint, "cancel", v.Token, d.token, data, nil)
+	return nil, errors.New("对方已拒绝、取消或请求已超时")
+}
