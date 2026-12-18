@@ -42,7 +42,7 @@ func mode(l *session.Link) string {
 	if l.Direct() {
 		return "direct"
 	}
-	if l.Bitrate() < 2_000_000 {
+	if l.Bitrate() < 1_500_000 {
 		return "relay-low"
 	}
 	return "relay-auto"
@@ -83,6 +83,7 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 	t := tuning(ctx)
 	var pixels pixelCache
 	var sent, lastKey time.Time
+	var pace frameClock
 	var retry time.Time
 	var priorMode string
 	var avc bool
@@ -94,7 +95,11 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 		quality := mode(l)
 		fps := t.fps(captureFPS(quality, avc), avc)
 		delay := time.Second / time.Duration(fps)
-		if l.WantsFrame() {
+		if l.WaitForFrame(40) {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			start = time.Now()
 			profile := t.profile(quality)
 			profile.cache = &pixels
 			data, sc, _, err := h.desktop.captureWindow(target, profile)
@@ -115,7 +120,7 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 				var sets [][]byte
 				if len(pixels.bgra) > 0 {
 					if t.Codec != "jpeg" && h.codec != nil && !start.Before(retry) && pixels.width >= 16 && pixels.height >= 16 {
-						wantKey := !avc || key || time.Since(lastKey) >= time.Second
+						wantKey := !avc || key || time.Since(lastKey) >= gopDuration(quality)
 						data, sets, err = h.codec.encode(ctx, &pixels, t.fps(captureFPS(quality, true), true), t.rate(l.Bitrate()), wantKey)
 						if err == nil {
 							codec = "avc"
@@ -149,31 +154,73 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 				delay = max(delay, 100*time.Millisecond)
 			}
 		} else {
-			delay = 16 * time.Millisecond
+			// A timeout has already spent this tick. Suspended/closed
+			// links may return immediately; never spin on either.
+			if wait := 16*time.Millisecond - time.Since(start); wait > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(wait):
+				}
+			}
+			continue
 		}
-		// Capture and encoding are part of, not additional to, the frame period.
+		wake := pace.advance(start, delay, t.FPS == 0 && avc && delay < 40*time.Millisecond)
+		if !wake.After(time.Now()) {
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(max(2*time.Millisecond, delay-time.Since(start))):
+		case <-time.After(time.Until(wake)):
 		}
 	}
 	return ctx.Err()
 }
 
-// Leave headroom for capture, pacing and display jitter. A slow ACK should
-// change compression first, not keep resizing the decoder during a scroll.
+// Use an absolute clock. Recover ordinary timer and keyframe jitter over
+// several intervals, but never pay off a long stall with a burst of frames.
+type frameClock struct {
+	next   time.Time
+	period time.Duration
+}
+
+func (p *frameClock) advance(start time.Time, period time.Duration, catchUp bool) time.Time {
+	if p.period != period || !catchUp || start.Sub(p.next) > 4*period {
+		p.next = start
+		p.period = period
+	}
+	p.next = p.next.Add(period)
+	floor := start.Add(period * 4 / 5)
+	if p.next.Before(floor) {
+		return floor
+	}
+	return p.next
+}
+
+func gopDuration(mode string) time.Duration {
+	if mode == "direct" {
+		return time.Second
+	}
+	// WSS is ordered. Loss of decoder state requests a fresh IDR
+	// immediately via NeedsKeyframe; periodic insurance can be sparse.
+	return 8 * time.Second
+}
+
+// A slow ACK should change compression first, not keep resizing the decoder.
 func captureFPS(quality string, avc bool) int {
 	if !avc {
 		// JPEG is a compatibility path. It also obeys the byte window.
 		return 30
 	}
-	switch quality {
-	case "direct":
-		return 60
-	case "relay-low":
+	if quality == "relay-low" {
 		return 36
-	default:
-		return 48
 	}
+	if quality == "relay-auto" {
+		// 4 samples of headroom for jitter at a 60 Hz viewer. Static
+		// captures are still skipped before encoding. A requested cap
+		// replaces this value, including an explicit 60 FPS selection.
+		return 64
+	}
+	return 60
 }

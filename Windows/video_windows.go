@@ -104,7 +104,8 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, plan ca
 	// Source selection is a validated native handle; never substitute the display
 	// for a closed or protected window. The software MF encoder also works on PCs
 	// without an accessible hardware encoder.
-	fps := t.fps(captureFPS(plan.mode, true), true)
+	// Native Media Foundation devices may accept 60 Hz but not 64 Hz.
+	fps := t.fps(min(60, captureFPS(plan.mode, true)), true)
 	format := "format=nv12"
 	if dedup {
 		format = relayFilter(fps)
