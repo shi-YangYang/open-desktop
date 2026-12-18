@@ -99,6 +99,25 @@ section{width:min(100%,670px);margin:auto}
 #chrome #close:hover{background:#da3749;color:white}
 #restore,[data-maximized] #maximize{display:none}
 [data-maximized] #restore{display:block}
+#control{width:100%;max-width:1500px}
+#control-launch{max-width:670px;margin:auto}
+.checkline{display:flex;align-items:center;gap:8px;font-weight:400}
+.checkline input{width:16px;height:16px;margin:0;accent-color:var(--blue)}
+.viewer{display:grid;gap:10px;min-width:0}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tools button,.tools select{font:inherit;font-size:14px;border-radius:9px;min-height:36px;padding:7px 11px}
+.tools select{max-width:min(55%,320px);color:var(--ink);background:white;border:1px solid var(--line)}
+.tools .end{background:var(--red);margin-left:auto}
+.stage{background:#142032;display:grid;place-items:center;border-radius:14px;height:max(260px,calc(100dvh - 250px));overflow:hidden;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.stage>*{grid-area:1/1}
+.stage p{color:#e2ecff;text-align:center;padding:8px 20px}
+.stage canvas{max-height:100%;max-width:100%;touch-action:none;outline:0}
+.stage:focus-within{box-shadow:0 0 0 2px #598eff}
+.stage:fullscreen{width:100vw;height:100vh;border-radius:0}
+.viewer-status{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.viewer-status span,#control-error{color:var(--red);overflow-wrap:anywhere}
+.viewer-status small{font-variant-numeric:tabular-nums}
+#control-error:empty{display:none}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 4 14h7l-1 9 10-13h-7z"/></symbol>
@@ -138,6 +157,7 @@ section{width:min(100%,670px);margin:auto}
 <div id="desktop" hidden>
   <aside>
     <div class="brand"><svg><use href="#bolt"/></svg>spark-sharkode</div>
+    <button id="control-tab"><svg class="icon"><use href="#bolt"/></svg>远程控制</button>
     <button id="share-tab" aria-current="page"><svg class="icon"><use href="#monitor"/></svg>共享本机</button>
     <button id="settings-tab"><svg class="icon"><use href="#gear"/></svg>设置</button>
     <div class="account">
@@ -148,6 +168,31 @@ section{width:min(100%,670px);margin:auto}
   <main>
     <h1 id="page-title">共享本机</h1>
     <p id="local-service" role="status">本机服务暂时无响应，正在重试。若持续断开，请重新打开程序。</p>
+    <section id="control" hidden>
+      <form id="control-launch" class="card">
+        <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>连接另一台电脑</h2><small>请先获得对方授权，仅连接你信任的设备。</small></div></div>
+        <label>一次性配对链接<input type="password" id="control-link" placeholder="粘贴对方的 spark-sharkode:// 链接" maxlength="2048" autocomplete="off" required></label>
+        <label class="checkline"><input id="relay-only" type="checkbox">仅通过中转连接，不尝试直连</label>
+        <button id="connect-peer">连接设备</button>
+        <p id="control-error" role="alert"></p>
+      </form>
+      <div id="viewers"></div>
+      <template id="viewer-template">
+        <article class="viewer">
+          <div class="tools">
+            <select class="targets" aria-label="共享画面" disabled></select>
+            <button class="light reload" disabled>刷新</button>
+            <button class="light full">全屏</button>
+            <button class="end">断开</button>
+          </div>
+          <div class="stage">
+            <canvas tabindex="0" hidden aria-label="远程画面，点击后可操作键鼠"></canvas>
+            <p role="status">正在建立安全连接…</p>
+          </div>
+          <div class="viewer-status"><small class="transport"></small><span role="status"></span></div>
+        </article>
+      </template>
+    </section>
     <section id="sharing">
       <div class="card">
         <div class="head">
@@ -204,13 +249,18 @@ if(window.chrome?.webview){
     if(e.button===0){e.preventDefault();send(e.detail===2?'zoom':'drag');}
   };
 }
-function selectPage(settings){
+function selectPage(settings,control=false){
   $('settings').hidden=!settings;
-  $('sharing').hidden=settings;
-  $('page-title').textContent=settings?'设置':'共享本机';
-  $(settings?'settings-tab':'share-tab').setAttribute('aria-current','page');
-  $(settings?'share-tab':'settings-tab').removeAttribute('aria-current');
+  $('sharing').hidden=settings||control;
+  $('control').hidden=!control;
+  const page=settings?'settings':control?'control':'share';
+  $('page-title').textContent=$(page+'-tab').textContent;
+  for(const key of ['settings','control','share']){
+    if(key===page)$(key+'-tab').setAttribute('aria-current','page');
+    else $(key+'-tab').removeAttribute('aria-current');
+  }
 }
+$('control-tab').onclick=()=>selectPage(false,true);
 $('settings-tab').onclick=()=>selectPage(true);
 $('share-tab').onclick=()=>selectPage(false);
 let invitation = '', revision = 0, phase = '', authBusy = false;
@@ -301,6 +351,7 @@ function renderAccess(a) {
     loadUpdates();
   }
   if(!ready){
+    window.closeViewers?.();
     $('secret').value=''; clearInvite();
     updateEpoch++;
     checkRequest?.abort();
@@ -362,6 +413,8 @@ async function statusNow() {
     if(phase!=='ready')return;
     $('logout').hidden=data.active || (data.account.fixed&&!data.account.authenticated);
     $('settings-tab').disabled=data.active || !!data.installed;
+    $('control-tab').disabled=data.active || !!data.installed;
+    $('share-tab').disabled=!!data.viewers;
     if(data.active || data.installed)selectPage(false);
     $('state').toggleAttribute('data-live',data.active);
     $('state').textContent = data.status;
@@ -537,4 +590,5 @@ async function loadUpdates(){
   finally{if(stamp===updateEpoch)$('auto').disabled=false;}
 }
 </script>
+<script src="viewer.js"></script>
 </html>

@@ -28,6 +28,7 @@ type panel struct {
 	status      string
 	generation  int
 	opening     bool
+	viewers     int
 	link        *session.Link
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -60,7 +61,7 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Lock()
-	if p.link != nil || p.opening || p.update.busy || p.update.installed != "" {
+	if p.link != nil || p.opening || p.viewers != 0 || p.update.busy || p.update.installed != "" {
 		p.mu.Unlock()
 		w.WriteHeader(409)
 		return
@@ -121,9 +122,10 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 func (p *panel) handler(addr, route string) http.Handler {
 	mux := http.NewServeMux()
 	p.accountRoutes(mux, route)
+	p.viewerRoutes(mux, addr, route)
 	mux.HandleFunc("GET "+route+"{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self' ws://"+addr+"; img-src data: blob:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Write(page)
 	})
@@ -142,8 +144,8 @@ func (p *panel) handler(addr, route string) http.Handler {
 			download = object{"received": task.Received(), "size": offer.Size}
 		}
 		status := object{
-			"download": download,
-			"account":  p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
+			"download": download, "viewers": p.viewers,
+			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
 			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
 		}
 		p.mu.Unlock()

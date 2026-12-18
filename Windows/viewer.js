@@ -1,0 +1,267 @@
+'use strict';
+
+// Both host platforms publish four-byte length-prefixed NAL units. WebCodecs
+// accepts Annex B without a description. Prefix SPS/PPS only for sync frames.
+function annexB(bytes,sets) {
+  const parts=[],view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  let size=0;
+  const add=part=>{if(!part.length||parts.length>=2048)throw Error();parts.push(part);size+=4+part.length;};
+  for(const set of sets)add(set);
+  for(let i=0;i<bytes.length;){
+    const n=view.getUint32(i);i+=4;
+    if(!n||i+n>bytes.length)throw Error();
+    add(bytes.subarray(i,i+n));i+=n;
+  }
+  const data=new Uint8Array(size);
+  let offset=0;
+  for(const part of parts){
+    data[offset+3]=1;offset+=4;
+    data.set(part,offset);offset+=part.length;
+  }
+  return data;
+}
+
+class Viewer {
+  constructor(root,request,done){
+    this.root=root;
+    this.done=done;
+    this.find=selector=>root.querySelector(selector);
+    this.canvas=this.find('canvas');
+    this.paint=this.canvas.getContext('2d',{alpha:false});
+    this.stage=this.find('.stage');
+    this.msg=this.find('.stage p');
+    this.targets=this.find('.targets');
+    this.warn=this.find('.viewer-status span');
+    this.transport=this.find('.transport');
+    this.source='$main-display';
+    this.generation=0;
+    this.clock=0;
+    this.frames=new Map();
+    this.targets.onchange=()=>this.select(this.targets.value);
+    this.find('.reload').onclick=()=>{this.send('list');this.select(this.source);};
+    this.find('.end').onclick=()=>this.close();
+    this.find('.full').onclick=async()=>{
+      try{
+        if(document.fullscreenElement)await document.exitFullscreen();
+        else await this.stage.requestFullscreen();
+        this.canvas.focus();
+      }catch{this.warn.textContent='当前环境无法切换全屏。';}
+    };
+    this.bindInput();
+    const url=new URL('viewer',location.href);
+    url.protocol='ws:';
+    const ws=this.ws=new WebSocket(url);
+    ws.binaryType='arraybuffer';
+    ws.onopen=()=>{ws.send(JSON.stringify(request));request=null;};
+    ws.onmessage=event=>{
+      if(this.closed)return;
+      try{
+        if(typeof event.data==='string')this.event(JSON.parse(event.data));
+        else this.frame(event.data);
+      }catch{this.recover();}
+    };
+    ws.onclose=()=>this.close('连接已关闭。请确认服务和登录状态，再重新配对。');
+  }
+  send(kind,body=''){
+    if(this.closed||this.ws.readyState!==WebSocket.OPEN)return false;
+    this.ws.send(JSON.stringify({kind,body}));
+    return true;
+  }
+  clear(message){
+    this.generation++;
+    this.info=this.down=null;
+    this.msg.textContent=message;
+    this.msg.hidden=false;
+    this.canvas.hidden=true;
+    this.canvas.width=1;
+    this.transport.textContent='';
+    this.frames.clear();
+    if(this.decoder&&this.decoder.state!=='closed')this.decoder.close();
+    this.decoder=null;
+    clearTimeout(this.watchdog);
+  }
+  close(reason=''){
+    if(this.closed)return;
+    this.closed=true;
+    this.clear('');
+    this.ws.close();
+    this.root.remove();
+    this.done(reason);
+  }
+  select(id){
+    this.clear('正在请求画面…');
+    this.source=id;
+    this.failures=0;
+    this.warn.textContent='';
+    this.send('select',id);
+  }
+  event({kind,body}){
+    if(kind==='connected'){
+      this.online=true;
+      this.resuming=true;
+      this.clear('连接成功，正在获取画面列表…');
+      this.send('list');
+    }else if(kind==='offline'){
+      this.online=false;
+      this.targets.disabled=this.find('.reload').disabled=true;
+      this.clear(body);
+    }else if(kind==='ended')this.close(body);
+    else if(kind==='problem')this.clear(body);
+    else if(kind==='receipt'){
+      const {reason}=JSON.parse(body);
+      if(reason)this.warn.textContent=reason;
+    }else if(kind==='targets'){
+      const indexes=new Map([['$main-display','主显示器']]);
+      for(const t of JSON.parse(body)||[]){
+        if(t?.id&&!indexes.has(t.id))indexes.set(t.id,[t.app,t.title].filter(Boolean).join(' · ').slice(0,150));
+      }
+      this.targets.replaceChildren(...Array.from(indexes,([id,name])=>new Option(name,id)));
+      this.targets.disabled=this.find('.reload').disabled=false;
+      // Never silently switch to sharing the full display when a specific
+      // window vanished while the transport was reconnecting.
+      this.targets.value=this.source;
+      if(!indexes.has(this.source))this.clear('原画面不可用，请重新选择。');
+      else if(this.resuming)this.select(this.source);
+      this.resuming=false;
+    }
+  }
+  recover(){
+    if(this.closed||!this.online)return;
+    if(++this.failures>3){this.clear('无法解码，请升级 WebView2 或切换画面。');return;}
+    this.clear('正在恢复画面…');
+    this.send('refresh');
+  }
+  draw(picture,item){
+    const {meta,direct,id,generation}=item;
+    if(this.closed||this.generation!==generation)return;
+    if(id>this.lastDrawn||!this.lastDrawn){
+      const w=picture.displayWidth||picture.width,h=picture.displayHeight||picture.height;
+      if(!w||!h||w>8192||h>8192||w*h>24000000)throw Error();
+      if(this.canvas.width!==w||this.canvas.height!==h){
+        this.canvas.width=w;this.canvas.height=h;
+      }
+      this.paint.drawImage(picture,0,0,w,h);
+      this.lastDrawn=id;
+      this.info=meta;
+      this.failures=0;
+      this.msg.hidden=true;
+      this.canvas.hidden=false;
+      this.transport.textContent=[direct?'P2P 直连':'中转',w+' × '+h,meta.codec==='avc'?'H.264':'JPEG'].join(' · ');
+    }
+    this.send('seen',meta.id);
+  }
+  frame(buffer){
+    const header=new DataView(buffer),len=header.getUint32(1);
+    if(len>16384||buffer.byteLength<=5+len)throw Error();
+    const meta=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,5,len)));
+    if(!this.online||this.resuming||this.failures>3||meta.source!==this.source){
+      this.send('seen',meta.id);return;
+    }
+    const generation=this.generation;
+    const item={meta,direct:header.getUint8(0)===1,id:++this.clock,generation};
+    const bytes=new Uint8Array(buffer,5+len);
+    const bad=()=>{if(this.generation===generation)this.recover();};
+    if(meta.codec==='jpeg'){
+      createImageBitmap(new Blob([bytes],{type:'image/jpeg'})).then(bitmap=>{
+        try{this.draw(bitmap,item);}finally{bitmap.close();}
+      }).catch(bad);
+      return;
+    }
+    const sets=(meta.avcParameterSets||[]).map(b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0)));
+    if(sets.length){
+      const codec='avc1.'+Array.from(sets[0].slice(1,4),n=>n.toString(16).padStart(2,'0')).join('');
+      const signature=meta.avcParameterSets.join(',');
+      if(!this.decoder||this.signature!==signature){
+        if(this.decoder){
+          this.decoder.close();
+          this.frames.clear();
+          clearTimeout(this.watchdog);
+        }
+        this.signature=signature;
+        this.decoder=new VideoDecoder({
+          output:picture=>{
+            try{
+              const pending=this.frames.get(picture.timestamp);
+              this.frames.delete(picture.timestamp);
+              if(!this.frames.size)clearTimeout(this.watchdog);
+              if(pending)this.draw(picture,pending);
+            }catch{bad();}finally{picture.close();}
+          },
+          error:bad
+        });
+        this.decoder.configure({codec,optimizeForLatency:true});
+      }
+    }
+    if(!this.decoder||this.frames.size>=16)throw Error();
+    if(!this.frames.size)this.watchdog=setTimeout(bad,2500);
+    this.frames.set(item.id,item);
+    this.decoder.decode(new EncodedVideoChunk({type:sets.length?'key':'delta',timestamp:item.id,data:annexB(bytes,sets)}));
+  }
+  gesture(name,...values){
+    if(!this.info||this.root.hidden||$('control').hidden)return;
+    const gesture={[name]:Object.fromEntries(values.map((v,i)=>['_'+i,v]))};
+    this.send('action',JSON.stringify({id:crypto.randomUUID(),instance:this.info.instance,frame:this.info.id,gesture}));
+  }
+  bindInput(){
+    const c=this.canvas;
+    const pos=e=>{
+      const r=c.getBoundingClientRect(),unit=x=>Math.max(0,Math.min(1,x));
+      return [unit((e.clientX-r.left)/r.width),unit((e.clientY-r.top)/r.height)];
+    };
+    c.oncontextmenu=e=>e.preventDefault();
+    c.onpointerdown=e=>{
+      if(!e.isPrimary||![0,2].includes(e.button))return;
+      c.focus({preventScroll:true});c.setPointerCapture(e.pointerId);
+      this.down={id:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,start:pos(e)};
+    };
+    c.onpointerup=e=>{
+      const d=this.down;
+      if(!d||d.id!==e.pointerId)return;
+      this.down=null;
+      if(d.button===2)this.gesture('secondaryClick',...pos(e));
+      else if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>4)this.gesture('padDrag',...d.start,...pos(e));
+      else this.gesture('click',...pos(e));
+    };
+    c.onlostpointercapture=c.onpointercancel=()=>{this.down=null;};
+    c.onpointermove=e=>{
+      if(this.down||!e.isPrimary||e.timeStamp-this.lastMove<24)return;
+      this.lastMove=e.timeStamp;this.gesture('pointerMove',...pos(e));
+    };
+    c.addEventListener('wheel',e=>{
+      e.preventDefault();
+      const pixels=e.deltaMode===1?32:e.deltaMode===2?c.clientHeight:1;
+      const d=Math.round(-e.deltaY*pixels*10000/c.clientHeight);
+      if(d)this.gesture('scrollPixels',...pos(e),Math.min(12000,Math.max(-12000,d)));
+    },{passive:false});
+    c.onkeydown=e=>{
+      if(e.isComposing||e.altKey||e.ctrlKey||e.metaKey)return;
+      const key={Enter:'↩',Backspace:'⌫',Delete:'Del',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Escape:'Esc'}[e.key];
+      if(!key&&e.key.length!==1)return;
+      e.preventDefault();this.gesture(key?'manualKey':'manualText',key||e.key);
+    };
+  }
+}
+
+let activeViewer;
+window.closeViewers=()=>{
+  activeViewer?.close();
+  $('control-link').value='';
+};
+window.addEventListener('pagehide',closeViewers);
+$('control-launch').onsubmit=e=>{
+  e.preventDefault();
+  if(phase!=='ready'||activeViewer)return;
+  const link=$('control-link').value.trim();
+  if(!link)return;
+  $('control-link').value='';
+  $('control-error').textContent='';
+  $('control-launch').hidden=true;
+  const root=$('viewer-template').content.firstElementChild.cloneNode(true);
+  $('viewers').append(root);
+  activeViewer=new Viewer(root,{link,relayOnly:$('relay-only').checked},reason=>{
+    activeViewer=null;
+    $('control-launch').hidden=false;
+    $('control-error').textContent=reason;
+    statusNow();
+  });
+};

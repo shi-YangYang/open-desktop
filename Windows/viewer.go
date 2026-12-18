@@ -1,0 +1,118 @@
+package main
+
+import (
+	_ "embed"
+	"encoding/binary"
+	"net/http"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"spark-sharkode/Session"
+)
+
+//go:embed viewer.js
+var viewerScript []byte
+
+func localSocket(addr string, w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+	up := websocket.Upgrader{
+		CheckOrigin:      func(r *http.Request) bool { return r.Header.Get("Origin") == "http://"+addr },
+		HandshakeTimeout: 4 * time.Second,
+		WriteBufferSize:  32 << 10,
+	}
+	return up.Upgrade(w, r, nil)
+}
+
+func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
+	mux.HandleFunc("GET "+route+"viewer.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(viewerScript)
+	})
+	mux.HandleFunc("GET "+route+"viewer", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := localSocket(addr, w, r)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		ws.SetReadLimit(4096)
+		_ = ws.SetReadDeadline(time.Now().Add(6 * time.Second))
+		var request struct {
+			Link      string
+			RelayOnly bool
+		}
+		if ws.ReadJSON(&request) != nil {
+			return
+		}
+		p.mu.Lock()
+		if p.link != nil || p.opening || p.viewers >= 1 || p.update.busy || p.update.installed != "" {
+			p.mu.Unlock()
+			_ = ws.WriteJSON(object{"kind": "ended", "body": "请先结束本机共享、远程连接或更新。"})
+			return
+		}
+		p.viewers++
+		p.mu.Unlock()
+		defer func() { p.mu.Lock(); p.viewers--; p.mu.Unlock() }()
+		// Invitations never enter the URL, browser history or logs. Account
+		// binds them to the selected HTTPS origin and cancels on logout.
+		l, err := p.account.OpenViewer(request.Link, request.RelayOnly)
+		if err != nil {
+			_ = ws.WriteJSON(object{"kind": "ended", "body": err.Error()})
+			return
+		}
+		defer l.Close()
+		ws.SetReadLimit(128 << 10)
+		_ = ws.SetReadDeadline(time.Time{})
+		go func() {
+			defer l.Close()
+			for {
+				var m struct{ Kind, Body string }
+				if ws.ReadJSON(&m) != nil {
+					return
+				}
+				switch m.Kind {
+				case "list", "select", "seen", "action", "refresh":
+					if l.Send(m.Kind, m.Body, nil) != nil && l.Bitrate() != 0 {
+						return
+					}
+				default:
+					return
+				}
+			}
+		}()
+		for {
+			event := l.Next()
+			if event == nil || sendViewerEvent(ws, event, l.Direct()) != nil {
+				return
+			}
+		}
+	}))
+}
+
+// JPEG and AVCC stay binary throughout the loopback bridge; only the small
+// metadata header is JSON. Write through the WebSocket writer to avoid a
+// full-frame copy, including on constrained relay links.
+func sendViewerEvent(ws *websocket.Conn, e *session.Event, direct bool) error {
+	_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if e.Kind != "frame" && e.Kind != "directFrame" {
+		return ws.WriteJSON(object{"kind": e.Kind, "body": e.Body, "direct": direct})
+	}
+	w, err := ws.NextWriter(websocket.BinaryMessage)
+	if err != nil {
+		return err
+	}
+	var header [5]byte
+	if e.Kind == "directFrame" {
+		header[0] = 1
+	}
+	binary.BigEndian.PutUint32(header[1:], uint32(len(e.Body)))
+	if _, err = w.Write(header[:]); err != nil {
+		return err
+	}
+	if _, err = w.Write([]byte(e.Body)); err != nil {
+		return err
+	}
+	if _, err = w.Write(e.Data); err != nil {
+		return err
+	}
+	return w.Close()
+}
