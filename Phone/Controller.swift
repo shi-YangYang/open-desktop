@@ -11,6 +11,8 @@ final class Viewer: ObservableObject {
     @Published private(set) var statistics = ""
     @Published private(set) var supportsSound = false
     @Published private(set) var listening = false
+    @Published private(set) var readOnly = false
+    @Published private(set) var binding = ""
     private let player = RemoteAudioPlayer()
     @Published private(set) var canTune = false
     private var resumeAfterList = false
@@ -36,20 +38,37 @@ final class Viewer: ObservableObject {
     private var queue:[DesktopAction] = []
     private var selection = UUID()
 
-    func connect(_ text:String, onlyRelay:Bool) {
+    func connect(_ text:String, onlyRelay:Bool, name:String = "", device:String? = nil) {
         guard !active else { return }
         active = true
-        status = "正在配对…"
+        status = device == nil ? "正在配对…" : "等待对方同意，45 秒内有效…"
         error = ""
         task = Task {
             do {
-                let link = try await Transport.viewer(text,onlyRelay:onlyRelay)
+                let link:Transport
+                if let device { link = try await Transport.request(device,onlyRelay:onlyRelay) }
+                else { link = try await Transport.viewer(text,onlyRelay:onlyRelay) }
+                var pendingName = name
                 guard !Task.isCancelled else {link.close();return}
                 socket = link
+                readOnly = !link.allows("control")
                 while !Task.isCancelled, let event = await link.next() {
                     try Task.checkCancellation()
                     switch event.kind {
                     case "connected":
+                        if !pendingName.isEmpty {
+                            let request = pendingName
+                            pendingName = ""
+                            binding = "等待对方确认绑定…"
+                            Task {
+                                do {
+                                    try await link.bind(request)
+                                    if socket === link { binding = "已绑定" }
+                                } catch {
+                                    if socket === link { binding = ""; self.error = "本次未绑定：" + error.localizedDescription }
+                                }
+                            }
+                        }
                         canSuspend=false;suspended=false
                         online = true
                         error = ""
@@ -67,7 +86,7 @@ final class Viewer: ObservableObject {
                             case "hello":
                                 canSuspend = msg["suspend"] as? Bool == true
                                 if !visibleTab {activateTab(false)}
-                                supportsSound = msg["sound"] as? Bool == true
+                                supportsSound = link.allows("sound") && msg["sound"] as? Bool == true
                                 canTune = msg["tune"] as? Bool == true
                                 if canTune && settings != PictureSettings() {try? await link.send("aux",json:settings)}
                             case "sound":
@@ -210,7 +229,7 @@ final class Viewer: ObservableObject {
         }
     }
     func send(_ gesture:Gesture) {
-        guard let frame = current, let link = socket, online else {return}
+        guard !readOnly, let frame = current, let link = socket, online else {return}
         let action = DesktopAction(id:UUID(),instance:frame.instance,frame:frame.id,gesture:gesture)
         if case .pointerMove = gesture, case .pointerMove = queue.last?.gesture { _ = queue.popLast() }
         guard queue.count < 24 else {error = "网络繁忙，请稍后操作。";return}
@@ -250,6 +269,7 @@ final class Viewer: ObservableObject {
         socket = nil
         player.stop();listening=false;supportsSound=false
         active = false
+        binding = ""; readOnly = false
         statistics = ""
         canTune = false
         online = false
@@ -268,6 +288,7 @@ struct Controller: View {
     @EnvironmentObject private var account: AccessModel
     @State private var link = ""
     @State private var relayOnly = false
+    @State private var binding = BindChoice()
     @State private var text = ""
     @State private var scanning = false
     @State private var mode = Mode.click
@@ -299,6 +320,7 @@ struct Controller: View {
                     Spacer()
                     VStack(spacing:2) {
                         Text(model.status)
+                        if !model.binding.isEmpty { Text(model.binding) }
                         if !model.statistics.isEmpty { Text(model.statistics) }
                     }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).minimumScaleFactor(0.7)
                     Spacer()
@@ -320,7 +342,8 @@ struct Controller: View {
                     } else if let image = model.image { canvas(image) }
                     else { ProgressView().tint(.white) }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:10))
-                inputBar.disabled(model.image == nil)
+                if model.readOnly { Label("仅查看 · 已禁用键鼠",systemImage:"eye") }
+                else { inputBar.disabled(model.image == nil) }
             } else {
                 ScrollView {
                     FeatureCard(compact:compact) {
@@ -331,10 +354,15 @@ struct Controller: View {
                             SecureField("spark-sharkode://…",text:$link).sparkInput()
                                 .onSubmit { if !link.isEmpty {connect()} }
                         }
+                        BindingFields(choice:$binding)
                         Toggle("仅使用中转",isOn:$relayOnly).toggleStyle(.switch)
                         Text(relayOnly ? "画面和操作通过中转服务传输。" : "优先尝试 P2P 直连，无法直连时自动使用中转。")
                             .foregroundStyle(SparkStyle.muted).font(.callout).fixedSize(horizontal:false,vertical:true)
-                        Button("开始远控") { connect() }.disabled(link.isEmpty).buttonStyle(SparkButtonStyle())
+                        Button("开始远控") { connect() }.disabled(link.isEmpty || !binding.valid).buttonStyle(SparkButtonStyle())
+                        QuickDevices { id in
+                            binding = BindChoice()
+                            model.connect("",onlyRelay:relayOnly,device:id)
+                        }
                         #if os(iOS)
                         if Scanner.supported {
                             Button("扫描二维码",systemImage:"qrcode.viewfinder"){scanning=true}
@@ -374,7 +402,9 @@ struct Controller: View {
     }
 
     private func connect() {
-        model.connect(link,onlyRelay:relayOnly)
+        guard binding.valid else {return}
+        model.connect(link,onlyRelay:relayOnly,name:binding.value)
+        binding = BindChoice()
         link = ""
     }
 

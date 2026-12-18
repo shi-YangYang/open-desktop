@@ -5,6 +5,7 @@ private enum Destination: String, CaseIterable {
     case share = "共享本机"
     #endif
     case control = "远程控制"
+    case devices = "设备"
     case settings = "设置"
 
     var symbol: String {
@@ -13,6 +14,7 @@ private enum Destination: String, CaseIterable {
         case .share: return "display"
         #endif
         case .control: return "cursorarrow.rays"
+        case .devices: return "desktopcomputer"
         case .settings: return "gearshape"
         }
     }
@@ -21,6 +23,7 @@ private enum Destination: String, CaseIterable {
 struct ClientWorkspace: View {
     @EnvironmentObject private var account: AccessModel
     @StateObject private var tabs = ViewerTabs()
+    @StateObject private var directory = DeviceDirectory()
     @State private var page: Destination
     #if os(macOS)
     @StateObject private var host = Host()
@@ -60,6 +63,19 @@ struct ClientWorkspace: View {
                         .font(.system(size:compact ? 21 : 24,weight:.bold))
                         .padding(.horizontal,compact ? 16 : 34).padding(.top,compact ? 20 : 28)
                 }
+                #if os(macOS)
+                if !tabs.busy && !directory.armed.isEmpty {
+                    HStack {
+                        Label("无人值守已授权：" + directory.armed.map(\.viewer).joined(separator:"、"),systemImage:"clock.badge.checkmark")
+                            .lineLimit(1).foregroundStyle(.orange)
+                        Spacer()
+                        Button("全部撤销",role:.destructive) { directory.reset(); host.stop() }
+                    }.padding(.horizontal,30).padding(.top,8)
+                }
+                if !locked && page != .devices && directory.pending {
+                    Button("收到设备连接申请 · 查看") { page = .devices }.padding(.horizontal,30).padding(.top,8)
+                }
+                #endif
                 ZStack {
                     // Keep auto-check mounted, without displaying an update button
                     // outside Settings or interrupting a remote session.
@@ -77,20 +93,50 @@ struct ClientWorkspace: View {
                             #if os(macOS)
                             .padding(.top,tabs.busy ? 40 : 0)
                             #endif
+                    case .devices:
+                        DevicesPane(compact:compact) { row,relay in
+                            guard !locked, let viewer = tabs.items.first(where: { $0.id == tabs.selected })?.model else { return }
+                            page = .control
+                            viewer.connect("",onlyRelay:relay,device:row.id)
+                        } accept: { row, sound in
+                            #if os(macOS)
+                            guard !locked else {return}
+                            page = .share
+                            host.start(sound:sound,device:row)
+                            #endif
+                        }
                     case .settings: EmptyView()
                     }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
+        .environmentObject(directory)
+        .task {
+            await directory.watch {
+                #if os(macOS)
+                guard !locked, !directory.busy, let row = directory.armed.first(where: { $0.request != nil }) else {return}
+                guard DeviceDirectory.localDesktop else {directory.reset();return}
+                page = .share
+                host.start(device:row,automatic:true)
+                #endif
+            }
+        }
         .foregroundStyle(SparkStyle.ink)
         .background(SparkStyle.canvas)
         .onDisappear {
+            directory.reset()
             tabs.closeAll()
             #if os(macOS)
             host.stop()
             #endif
         }
         #if os(macOS)
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.sessionDidResignActiveNotification)) { _ in
+            directory.reset(); host.stop()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.screensDidSleepNotification)) { _ in
+            directory.reset(); host.stop()
+        }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in
             tabs.closeAll()
             host.stop()
@@ -122,7 +168,7 @@ struct ClientWorkspace: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(NavigationStyle(selected:selected))
-                .disabled(locked && !selected)
+                .disabled(directory.busy || locked && !selected)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             if !compact {

@@ -23,7 +23,9 @@ char *sparkReadLogin(const char *key) {
         CFTypeRef result = NULL;
         if (SecItemCopyMatching((CFDictionaryRef)query, &result) != errSecSuccess || !result) return NULL;
         NSData *data = (NSData *)result;
-        char *token = data.length == 43 ? strndup(data.bytes, data.length) : NULL;
+        BOOL devices = strncmp(key, "devices-", 8) == 0;
+        BOOL valid = devices ? (data.length > 0 && data.length <= 8192) : data.length == 43;
+        char *token = valid && !memchr(data.bytes, 0, data.length) ? strndup(data.bytes, data.length) : NULL;
         CFRelease(result);
         return token;
     }

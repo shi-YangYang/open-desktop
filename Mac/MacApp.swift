@@ -29,9 +29,11 @@ struct DesktopApp: App {
 struct SharePanel: View {
     @ObservedObject var host: Host
     @EnvironmentObject private var account: AccessModel
+    @EnvironmentObject private var directory: DeviceDirectory
     @State private var key = ""
     @State private var copied = false
     @State private var shareSound = false
+    @State private var binding = BindChoice()
 
     var body: some View {
         ScrollView {
@@ -46,18 +48,21 @@ struct SharePanel: View {
                     }
                     Label("配对成功后，对方可查看画面并操作键鼠。",systemImage:"lock.shield")
                         .font(.callout).foregroundStyle(SparkStyle.muted)
+                    BindingFields(choice:$binding)
                     Toggle("允许对方收听系统声音（所有应用，不含麦克风）",isOn:$shareSound)
-                    Button("开启共享",action:start).buttonStyle(SparkButtonStyle()).disabled(key.isEmpty)
+                    Button("开启共享",action:start).buttonStyle(SparkButtonStyle()).disabled(key.isEmpty || !binding.valid)
                 } else {
+                    if !host.binding.isEmpty { Text(host.binding).font(.callout) }
+                    if !host.remoteName.isEmpty { Label(host.remoteName, systemImage:"laptopcomputer") }
                     if !host.invite.isEmpty {
                         invitation
                     } else if host.viewing {
-                        Label("对方正在查看画面，可以操作键鼠。",systemImage:"eye").foregroundStyle(SparkStyle.muted)
+                        Label(host.readOnly ? "对方只能查看画面。" : "对方正在查看画面，可以操作键鼠。",systemImage:"eye").foregroundStyle(SparkStyle.muted)
                     }
                     if host.allowSound {
                         Button(host.sharingSound ? "正在共享系统声音 · 关闭" : "撤销声音授权") {host.revokeSound()}
                     }
-                    Button("停止共享",role:.destructive) {host.stop()}
+                    Button("停止共享",role:.destructive) {directory.reset(); host.stop()}
                         .buttonStyle(SparkButtonStyle(destructive:true))
                         .keyboardShortcut(.escape,modifiers:[])
                 }
@@ -100,9 +105,10 @@ struct SharePanel: View {
     }
 
     private func start() {
-        guard !key.isEmpty, !host.active else {return}
+        guard !key.isEmpty, binding.valid, !host.active else {return}
         copied = false
-        host.start(server:account.server,key:key,sound:shareSound)
+        host.start(server:account.server,key:key,sound:shareSound,bindName:binding.value)
+        binding = BindChoice()
         shareSound=false
         key = ""
     }

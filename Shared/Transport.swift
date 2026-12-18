@@ -43,6 +43,49 @@ final class Transport: @unchecked Sendable {
         }
     }
 
+    func allows(_ feature: String) -> Bool {
+        feature.withCString { SparkAllows(handle, UnsafeMutablePointer(mutating:$0)) != 0 }
+    }
+
+    func bind(_ name: String) async throws {
+        try await Task.detached(priority:.utility) { [self] in
+            if let raw = name.withCString({ SparkBind(handle,UnsafeMutablePointer(mutating:$0)) }) {
+                defer { free(raw) }
+                throw LinkError(String(cString:raw))
+            }
+        }.value
+    }
+
+    static func answer(_ device: DeviceRow, automatic: Bool) async throws -> Transport {
+        guard let request = device.request else { throw LinkError("请求已失效") }
+        return try await open { device.id.withCString { id in request.withCString { req in
+            SparkAnswerDevice(UnsafeMutablePointer(mutating:id), UnsafeMutablePointer(mutating:req), automatic ? 1 : 0)
+        }} }
+    }
+
+    // Cancellation retains the handle until the long poll and the
+    // cancellation callback have both returned.
+    private final class Call: @unchecked Sendable {
+        let id: UInt
+        init(_ key: String, _ relay: Bool) throws {
+            let result = key.withCString { SparkDeviceRequest(UnsafeMutablePointer(mutating:$0),relay ? 1 : 0) }
+            if let message = result.error {
+                defer { free(message) }
+                throw LinkError(String(cString:message))
+            }
+            id = result.handle
+        }
+        deinit { SparkReleaseDevice(id) }
+    }
+    static func request(_ key: String, onlyRelay: Bool) async throws -> Transport {
+        let call = try await Task.detached(priority:.userInitiated) { try Call(key,onlyRelay) }.value
+        return try await withTaskCancellationHandler {
+            try await open { SparkAwaitDevice(call.id) }
+        } onCancel: {
+            SparkCancelDevice(call.id)
+        }
+    }
+
     var invite: String {
         guard let raw = SparkInvite(handle) else { return "" }
         defer { free(raw) }

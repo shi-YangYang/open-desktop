@@ -13,6 +13,7 @@ typedef struct { int direct; int bitrate; int wantsFrame; int keyframe; } SparkB
 */
 import "C"
 import (
+	"errors"
 	"runtime/cgo"
 	"spark-sharkode/Session"
 	"unsafe"
@@ -46,6 +47,75 @@ func SparkHost(address, key *C.char) C.SparkResult {
 func SparkViewer(link *C.char, only C.int) C.SparkResult {
 	return result(account.OpenViewer(C.GoString(link), only != 0))
 }
+
+func message(err error) *C.char {
+	if err != nil {
+		return C.CString(err.Error())
+	}
+	return nil
+}
+
+//export SparkAllows
+func SparkAllows(n C.uintptr_t, feature *C.char) C.int {
+	if lookup(n).Allows(C.GoString(feature)) {
+		return 1
+	}
+	return 0
+}
+
+//export SparkBind
+func SparkBind(n C.uintptr_t, name *C.char) *C.char {
+	return message(account.BindDevice(lookup(n), C.GoString(name)))
+}
+
+//export SparkDevices
+func SparkDevices() C.SparkUpdateResult { return updateResult(account.Devices()) }
+
+//export SparkClearApprovals
+func SparkClearApprovals() { account.ClearApprovals() }
+
+//export SparkManageDevice
+func SparkManageDevice(op, id, request *C.char, hours C.int) *C.char {
+	key := C.GoString(id)
+	switch C.GoString(op) {
+	case "decline":
+		_, err := account.AnswerDevice(key, C.GoString(request), false)
+		return message(err)
+	case "forget":
+		return message(account.ForgetDevice(key))
+	case "arm":
+		return message(account.AuthorizeDevice(key, int(hours)))
+	}
+	return message(errors.New("无效的设备操作"))
+}
+
+//export SparkAnswerDevice
+func SparkAnswerDevice(id, request *C.char, automatic C.int) C.SparkResult {
+	if automatic != 0 {
+		return result(account.OpenAuthorized(C.GoString(id), C.GoString(request)))
+	}
+	return result(account.AnswerDevice(C.GoString(id), C.GoString(request), true))
+}
+
+//export SparkDeviceRequest
+func SparkDeviceRequest(id *C.char, only C.int) C.SparkResult {
+	c, err := account.RequestDevice(C.GoString(id), only != 0)
+	if err != nil {
+		return C.SparkResult{error: C.CString(err.Error())}
+	}
+	return C.SparkResult{handle: C.uintptr_t(cgo.NewHandle(c))}
+}
+
+func call(n C.uintptr_t) *session.DeviceCall { return cgo.Handle(n).Value().(*session.DeviceCall) }
+
+//export SparkAwaitDevice
+func SparkAwaitDevice(n C.uintptr_t) C.SparkResult { return result(call(n).AwaitConnection()) }
+
+//export SparkCancelDevice
+func SparkCancelDevice(n C.uintptr_t) { call(n).Cancel() }
+
+//export SparkReleaseDevice
+func SparkReleaseDevice(n C.uintptr_t) { call(n).Cancel(); cgo.Handle(n).Delete() }
 
 //export SparkInvite
 func SparkInvite(n C.uintptr_t) *C.char { return C.CString(lookup(n).Invite()) }

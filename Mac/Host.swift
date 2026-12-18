@@ -9,6 +9,9 @@ final class Host: ObservableObject {
     var inviteSeconds: Int { link?.inviteSeconds ?? 0 }
     @Published private(set) var active = false
     @Published private(set) var viewing = false
+    @Published private(set) var readOnly = false
+    @Published private(set) var binding = ""
+    @Published private(set) var remoteName = ""
     private let desktop = MacDesktop()
     private var link: Transport?
     private var worker: Task<Void,Never>?
@@ -24,32 +27,55 @@ final class Host: ObservableObject {
     private var audio: SystemSound?
     private var choices: [WindowTarget] = []
 
-    func start(server:String, key:String, sound:Bool = false) {
+    func start(server:String = "", key:String = "", sound:Bool = false, bindName:String = "", device:DeviceRow? = nil, automatic:Bool = false) {
         guard !active else { return }
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+        guard CGPreflightScreenCaptureAccess() || (!automatic && CGRequestScreenCaptureAccess()) else {
             status = "请在系统设置中允许屏幕录制后重新打开应用。"
             return
         }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
-        guard AXIsProcessTrustedWithOptions(options as CFDictionary) else {
+        guard device?.rights.control == false || (automatic ? AXIsProcessTrusted() : AXIsProcessTrustedWithOptions(options as CFDictionary)) else {
             status = "请在系统设置 › 隐私与安全性 › 辅助功能中授权。"
             return
         }
         picture = PictureSettings()
-        allowSound = sound
+        allowSound = sound && !automatic
+        remoteName = device?.viewer ?? ""
+        binding = ""
         active = true
         status = "正在连接中转服务器…"
         worker = Task {
             do {
-                let socket = try await Transport.host(server,key:key)
+                let socket: Transport
+                if let device {
+                    socket = try await Transport.answer(device,automatic:automatic)
+                } else {
+                    socket = try await Transport.host(server,key:key)
+                }
+                var pendingName = bindName
                 guard !Task.isCancelled else { socket.close(); return }
                 link = socket
+                readOnly = !socket.allows("control")
+                allowSound = allowSound && socket.allows("sound")
                 invite = socket.invite
-                status = "等待配对"
+                status = device == nil ? "等待配对" : "正在接入已绑定设备…"
                 while !Task.isCancelled, let event = await socket.next() {
                     try Task.checkCancellation()
                     switch event.kind {
                     case "connected":
+                        if !pendingName.isEmpty {
+                            let name = pendingName
+                            pendingName = ""
+                            binding = "等待对方确认绑定…"
+                            Task {
+                                do {
+                                    try await socket.bind(name)
+                                    if link === socket { binding = "已绑定，后续连接请前往设备列表。" }
+                                } catch {
+                                    if link === socket { binding = "本次未绑定：" + error.localizedDescription }
+                                }
+                            }
+                        }
                         choices = []
                         invite = ""
                         reset()
@@ -74,7 +100,7 @@ final class Host: ObservableObject {
                         }
                     case "list":
                         if event.body == "spark-desktop/2" {
-                            try await socket.send("aux",json:DesktopHello(sound:allowSound))
+                            try await socket.send("aux",json:DesktopHello(sound:allowSound,readOnly:readOnly))
                         }
                         do {
                             choices = try await desktop.windows()
@@ -99,7 +125,7 @@ final class Host: ObservableObject {
                         }
                         select(event.body, socket)
                     case "action":
-                        guard let action = try? event.decode(DesktopAction.self) else { continue }
+                        guard !readOnly, let action = try? event.decode(DesktopAction.self) else { continue }
                         let receipt = await perform(action)
                         try? await socket.send("receipt",json:receipt)
                     default: break
@@ -153,6 +179,7 @@ final class Host: ObservableObject {
         invite = ""
         choices = []
         active = false
+        remoteName = ""; binding = ""; readOnly = false
         status = message
     }
 
