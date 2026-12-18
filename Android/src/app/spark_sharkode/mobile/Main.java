@@ -47,6 +47,9 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private Button retry,source,quality,sound;
     private final RemoteAudio audio=new RemoteAudio();
     private ClipboardSync clipboard;
+    private FileSharing files;
+    private boolean pickerPaused;
+    private final Runnable pickerTimeout=()->{if(pickerPaused)disconnect("文件选择超时，请重新连接。");};
     private final PictureSettings settings=new PictureSettings();
     private AlertDialog chooser;
     private JSONObject current;
@@ -122,6 +125,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         statistics=label("",12);statistics.setVisibility(View.GONE);
         metrics.addView(statistics);
         remote.addView(metrics);
+        files=new FileSharing(this,bar,remote);
         stage=new FrameLayout(this);
         stage.setBackgroundColor(Color.BLACK);
         video=new TextureView(this);video.setSurfaceTextureListener(this);
@@ -198,6 +202,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(files.result(request,result,data))return;
         if(request==SCAN&&result==RESULT_OK&&data!=null){
             if(access.ready())code.setText(data.getStringExtra("pair"));
             else access.scanned(data.getStringExtra("pair"));
@@ -246,6 +251,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
             boolean restricted=!channel.allows("control");
             boolean audioAllowed=channel.allows("sound");
             boolean clipAllowed=channel.allows("clipboard");
+            boolean filesAllowed=channel.allows("files");
             boolean binding=!name.isEmpty()&&device.isEmpty();
             synchronized(this){if(epoch!=generation)return;link=channel;}
             meter.reset();
@@ -284,6 +290,8 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
                 }else if(kind.equals("aux")){
                     JSONObject ext=new JSONObject(body);
                     String op=ext.optString("type");
+                    if(filesAllowed&&"share".equals(op))ui(epoch,()->files.configure(link,ext.optBoolean("files")));
+                    if(filesAllowed&&"file".equals(op))ui(epoch,()->files.receive(body));
                     if(clipAllowed&&("hello".equals(op)||"clipState".equals(op)||"clipText".equals(op)))
                         ui(epoch,()->clipboard.receive(ext));
                     if(audioAllowed&&"hello".equals(op)&&ext.optBoolean("sound"))ui(epoch,()->sound.setVisibility(View.VISIBLE));
@@ -404,6 +412,9 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         sound.setText(audio.enabled()?"静音":"声音");
     }
     private void offline(){
+        pickerPaused=false;
+        remote.removeCallbacks(pickerTimeout);
+        files.reset();
         clipboard.reset();
         audio.stop();sound.setText("声音");sound.setVisibility(View.GONE);
         statistics.setVisibility(View.GONE);
@@ -536,7 +547,32 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         super.onConfigurationChanged(next);
         if(workspace!=null)workspace.resize();
     }
-    @Override protected void onResume(){super.onResume();if(access!=null)access.resume();workspace.devices.foreground(true);}
-    @Override protected void onStop(){workspace.devices.foreground(false);if(access!=null)access.pause();if(connecting)disconnect("已断开，请重新配对。");super.onStop();}
-    @Override protected void onDestroy(){workspace.devices.close();if(access!=null)access.close();if(updates!=null)updates.close();writer.shutdownNow();reader.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){
+        super.onResume();
+        if(access!=null)access.resume();
+        workspace.devices.foreground(true);
+        if(pickerPaused){
+            remote.removeCallbacks(pickerTimeout);
+            pickerPaused=false;
+            if(online)select(target);
+        }
+    }
+    @Override protected void onStop(){
+        workspace.devices.foreground(false);
+        if(access!=null)access.pause();
+        if(connecting){
+            // Only the explicit OS document picker gets a short grace period.
+            // Suspend the remote display, audio and clipboard during the handoff.
+            if(online&&files.picking()){
+                pickerPaused=true;
+                clearFrame();
+                clipboard.pause();
+                if(audio.enabled())toggleSound();
+                if(!send("suspend",""))disconnect("无法暂停画面，已断开。");
+                else remote.postDelayed(pickerTimeout,60000);
+            }else disconnect("已断开，请重新配对。");
+        }
+        super.onStop();
+    }
+    @Override protected void onDestroy(){if(connecting)disconnect("");files.close();workspace.devices.close();if(access!=null)access.close();if(updates!=null)updates.close();writer.shutdownNow();reader.shutdownNow();super.onDestroy();}
 }

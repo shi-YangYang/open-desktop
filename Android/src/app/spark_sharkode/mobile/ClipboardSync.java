@@ -54,6 +54,10 @@ final class ClipboardSync {
         button.setText("剪贴板");
         if(confirm!=null){confirm.dismiss();confirm=null;}
     }
+    void pause(){
+        if(requested||enabled)host.auxiliary("{\"type\":\"clipState\",\"enabled\":false}");
+        stop();
+    }
     void reset(){
         stop();available=false;button.setVisibility(View.GONE);
     }
