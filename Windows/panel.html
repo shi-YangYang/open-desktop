@@ -146,6 +146,10 @@ section{width:min(100%,670px);margin:auto}
 #control-error:empty{display:none}
 #device-tab[data-waiting]::after{content:"";width:9px;height:9px;background:var(--red);margin-left:auto;border-radius:50%}
 #device-list,.remember{display:grid;gap:12px}
+#device-filters input[type=search]{flex:1 1 180px;min-width:0;margin:0;padding:8px 12px}
+#device-filters select{max-width:none}
+#device-count{flex-basis:100%;font-variant-numeric:tabular-nums}
+#device-list .priority{order:-1;border-color:#adbeff}
 #device-list .card{padding:18px 20px;gap:10px;margin:0}
 #device-list h3{overflow-wrap:anywhere}
 #device-list .online{color:var(--green)}
@@ -236,6 +240,15 @@ section{width:min(100%,670px);margin:auto}
       <div class="card">
         <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>已绑定设备</h2><small>在两端配对前勾选「绑定设备」。绑定后默认逐次确认。无人值守须在被控端单独授权，仅在本次运行且桌面已解锁时可用。</small></div></div>
         <p id="device-error" role="alert"></p>
+        <div class="tools" id="device-filters" hidden>
+          <input type="search" id="device-search" aria-label="搜索设备名或编号" placeholder="搜索设备名或编号" maxlength="64" autocomplete="off">
+          <select id="device-role" aria-label="连接方向">
+            <option value="">全部方向</option><option value="viewer">我连接的电脑</option><option value="host">连接本机的设备</option>
+          </select>
+          <label class="checkline"><input type="checkbox" id="device-online">仅在线</label>
+          <button class="text" id="device-clear">重置</button>
+          <small id="device-count" role="status"></small>
+        </div>
         <div id="device-list"></div>
         <button id="device-refresh" class="light">刷新设备</button>
       </div>

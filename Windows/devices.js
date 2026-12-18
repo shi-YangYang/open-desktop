@@ -9,7 +9,34 @@ function takeDeviceName(role){
 
 (()=>{
   let enabled=false,version=0,busy=false,latest=[],timer,locked=false,canView=true;
-  const list=$('device-list');
+  const list=$('device-list'),search=$('device-search'),onlineOnly=$('device-online'),role=$('device-role');
+  const cards=[];
+  function filter(){
+    const query=search.value.trim().toLowerCase();
+    let shown=0,online=0,pinned=false;
+    for(const {card,row,name,available} of cards){
+      const priority=row.role==='host'&&(!!row.request||row.trustedUntil*1000>Date.now());
+      const match=(!onlineOnly.checked||available)&&(!role.value||row.role===role.value)&&
+        (!query||name.toLowerCase().includes(query)||row.id.toLowerCase().includes(query));
+      card.classList.toggle('priority',priority);
+      card.hidden=!priority&&!match;
+      if(priority&&!match)pinned=true;
+      if(available)online++;
+      if(!card.hidden)shown++;
+    }
+    $('device-filters').hidden=!cards.length;
+    $('device-count').textContent='在线 '+online+' / '+cards.length+' · '+(shown?'显示 '+shown+' 台':'没有匹配的设备')+
+      (pinned?' · 连接请求和有效授权始终显示':'');
+    $('device-clear').disabled=!search.value&&!onlineOnly.checked&&!role.value;
+  }
+  function resetFilter(){
+    search.value=role.value='';
+    onlineOnly.checked=false;
+    filter();
+  }
+  // Keep the actual request cards and their consent fields intact while typing.
+  search.oninput=onlineOnly.onchange=role.onchange=filter;
+  $('device-clear').onclick=resetFilter;
   for(const role of ['host','viewer']){
     const mark=$(role+'-bind'),input=$(role+'-name');
     mark.onchange=()=>{
@@ -28,6 +55,7 @@ function takeDeviceName(role){
     $('device-tab').toggleAttribute('data-waiting',!!requests.length);
     $('show-request').textContent=requests.length?requests[0].viewer+' 请求连接 · 查看并授权':'';
     list.replaceChildren();
+    cards.length=0;
     if(!latest.length)list.textContent='还没有绑定设备';
     for(const row of latest){
       const host=row.role==='host',online=host?row.viewerOnline:row.hostOnline;
@@ -86,8 +114,10 @@ function takeDeviceName(role){
         },locked);
       }
       card.prepend(title,detail);card.append(tools);
+      cards.push({card,row,name,available:!!online&&!disabled});
       list.append(card);
     }
+    filter();
   }
   async function refresh(){
     if(!enabled||busy)return;
@@ -139,7 +169,7 @@ function takeDeviceName(role){
     if(ready)refresh();
     else{
       ++version;clearTimeout(timer);
-      latest=[];render();$('bind-state').textContent='';
+      latest=[];render();resetFilter();$('bind-state').textContent='';
       for(const role of ['viewer','host'])takeDeviceName(role);
     }
   };
