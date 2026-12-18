@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -37,8 +38,8 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 		ws.SetReadLimit(4096)
 		_ = ws.SetReadDeadline(time.Now().Add(6 * time.Second))
 		var request struct {
-			Link      string
-			RelayOnly bool
+			Link, Device, BindName string
+			RelayOnly              bool
 		}
 		if ws.ReadJSON(&request) != nil {
 			return
@@ -54,19 +55,36 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 		defer func() { p.mu.Lock(); p.viewers--; p.mu.Unlock() }()
 		// Invitations never enter the URL, browser history or logs. Account
 		// binds them to the selected HTTPS origin and cancels on logout.
-		l, err := p.account.OpenViewer(request.Link, request.RelayOnly)
-		if err != nil {
-			_ = ws.WriteJSON(object{"kind": "ended", "body": err.Error()})
-			return
+		var call *session.DeviceCall
+		if request.Device != "" {
+			call, err = p.account.RequestDevice(request.Device, request.RelayOnly)
+			if err != nil {
+				_ = ws.WriteJSON(object{"kind": "ended", "body": err.Error()})
+				return
+			}
+			request.BindName = ""
 		}
-		defer l.Close()
 		ws.SetReadLimit(128 << 10)
 		_ = ws.SetReadDeadline(time.Time{})
+		var current atomic.Pointer[session.Link]
+		disconnected := make(chan struct{})
 		go func() {
-			defer l.Close()
+			defer func() {
+				close(disconnected)
+				if call != nil {
+					call.Cancel()
+				}
+				if l := current.Load(); l != nil {
+					l.Close()
+				}
+			}()
 			for {
 				var m struct{ Kind, Body string }
 				if ws.ReadJSON(&m) != nil {
+					return
+				}
+				l := current.Load()
+				if l == nil {
 					return
 				}
 				switch m.Kind {
@@ -79,8 +97,31 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 				}
 			}
 		}()
+		var l *session.Link
+		if call != nil {
+			_ = ws.WriteJSON(object{"kind": "pending", "body": "正在等待对方同意，45 秒内有效…"})
+			l, err = call.Wait()
+		} else {
+			l, err = p.account.OpenViewer(request.Link, request.RelayOnly)
+		}
+		if err != nil {
+			_ = ws.WriteJSON(object{"kind": "ended", "body": err.Error()})
+			return
+		}
+		defer l.Close()
+		current.Store(l)
+		select {
+		case <-disconnected:
+			return
+		default:
+		}
+		bind := p.bindOnce(request.BindName)
 		for {
 			event := l.Next()
+			if event != nil && event.Kind == "connected" && bind != nil {
+				bind(l)
+				bind = nil
+			}
 			if event == nil || sendViewerEvent(ws, event, l.Direct()) != nil {
 				return
 			}

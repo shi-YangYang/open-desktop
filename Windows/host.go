@@ -70,6 +70,7 @@ type host struct {
 	mu        sync.Mutex
 	desktop   desktop
 	codec     *encoderBridge
+	bind      func(*session.Link)
 	instance  string
 	frames    map[string]screenContext
 	nextSweep time.Time
@@ -170,6 +171,10 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 		}
 		switch e.Kind {
 		case "connected":
+			if h.bind != nil {
+				h.bind(l)
+				h.bind = nil
+			}
 			known = map[string]bool{mainDisplay: true}
 			h.reset()
 			status("已配对，等待选择画面")

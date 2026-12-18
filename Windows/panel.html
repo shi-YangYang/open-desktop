@@ -118,6 +118,18 @@ section{width:min(100%,670px);margin:auto}
 .viewer-status span,#control-error{color:var(--red);overflow-wrap:anywhere}
 .viewer-status small{font-variant-numeric:tabular-nums}
 #control-error:empty{display:none}
+#device-tab[data-waiting]::after{content:"";width:9px;height:9px;background:var(--red);margin-left:auto;border-radius:50%}
+#device-list,.remember{display:grid;gap:12px}
+#device-list .card{padding:18px 20px;gap:10px;margin:0}
+#device-list h3{overflow-wrap:anywhere}
+#device-list .online{color:var(--green)}
+#device-list .tools{justify-content:flex-end}
+#device-list .forget{margin-right:auto;color:var(--red)}
+#requests{margin-bottom:14px}
+#requests button{width:100%;font-size:14px;background:#e4f0ff;color:#2149be}
+#bind-state,#device-error{overflow-wrap:anywhere;margin-bottom:14px}
+#bind-state:empty,#device-error:empty{display:none}
+#device-error{color:var(--red)}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 4 14h7l-1 9 10-13h-7z"/></symbol>
@@ -159,6 +171,7 @@ section{width:min(100%,670px);margin:auto}
     <div class="brand"><svg><use href="#bolt"/></svg>spark-sharkode</div>
     <button id="control-tab"><svg class="icon"><use href="#bolt"/></svg>远程控制</button>
     <button id="share-tab" aria-current="page"><svg class="icon"><use href="#monitor"/></svg>共享本机</button>
+    <button id="device-tab"><svg class="icon"><use href="#badge"/></svg>设备列表</button>
     <button id="settings-tab"><svg class="icon"><use href="#gear"/></svg>设置</button>
     <div class="account">
       <svg class="icon"><use href="#badge"/></svg>
@@ -168,11 +181,25 @@ section{width:min(100%,670px);margin:auto}
   <main>
     <h1 id="page-title">共享本机</h1>
     <p id="local-service" role="status">本机服务暂时无响应，正在重试。若持续断开，请重新打开程序。</p>
+    <div id="requests" hidden><button id="show-request"></button></div>
+    <p id="bind-state" role="status"></p>
+    <section id="device" hidden>
+      <div class="card">
+        <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>已绑定设备</h2><small>在两端配对前勾选「绑定设备」。绑定后再次连接仍需对方同意。</small></div></div>
+        <p id="device-error" role="alert"></p>
+        <div id="device-list"></div>
+        <button id="device-refresh" class="light">刷新设备</button>
+      </div>
+    </section>
     <section id="control" hidden>
       <form id="control-launch" class="card">
         <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>连接另一台电脑</h2><small>请先获得对方授权，仅连接你信任的设备。</small></div></div>
         <label>一次性配对链接<input type="password" id="control-link" placeholder="粘贴对方的 spark-sharkode:// 链接" maxlength="2048" autocomplete="off" required></label>
         <label class="checkline"><input id="relay-only" type="checkbox">仅通过中转连接，不尝试直连</label>
+        <div class="remember">
+          <label class="checkline"><input id="viewer-bind" type="checkbox">绑定设备（需双方勾选）</label>
+          <input id="viewer-name" hidden maxlength="32" placeholder="本机名称，如：办公笔记本" aria-label="主控设备名称">
+        </div>
         <button id="connect-peer">连接设备</button>
         <p id="control-error" role="alert"></p>
       </form>
@@ -203,6 +230,10 @@ section{width:min(100%,670px);margin:auto}
           <input id="address" type="hidden">
           <label>中转密钥<input id="secret" type="password" placeholder="输入中转密钥，仅本次使用" autocomplete="off" minlength="32" required></label>
           <p>配对成功后，对方可查看画面并操作键鼠。</p>
+          <div class="remember">
+            <label class="checkline"><input id="host-bind" type="checkbox">绑定设备（需双方勾选，不授予无人值守）</label>
+            <input id="host-name" hidden maxlength="32" placeholder="本机名称，如：工作室电脑" aria-label="被控设备名称">
+          </div>
           <button class="wide" id="start">开启共享</button>
         </form>
         <div id="active" hidden>
@@ -249,13 +280,14 @@ if(window.chrome?.webview){
     if(e.button===0){e.preventDefault();send(e.detail===2?'zoom':'drag');}
   };
 }
-function selectPage(settings,control=false){
+function selectPage(settings,control=false,device=false){
+  $('device').hidden=!device;
   $('settings').hidden=!settings;
-  $('sharing').hidden=settings||control;
+  $('sharing').hidden=settings||control||device;
   $('control').hidden=!control;
-  const page=settings?'settings':control?'control':'share';
+  const page=settings?'settings':control?'control':device?'device':'share';
   $('page-title').textContent=$(page+'-tab').textContent;
-  for(const key of ['settings','control','share']){
+  for(const key of ['settings','control','share','device']){
     if(key===page)$(key+'-tab').setAttribute('aria-current','page');
     else $(key+'-tab').removeAttribute('aria-current');
   }
@@ -316,6 +348,7 @@ function renderLoginHealth(a) {
 }
 function renderAccess(a) {
   window.encoderAvailable?.(a.phase==='ready');
+  window.devicesAvailable?.(a.phase==='ready');
   if(a.phase==='ready')renderLoginHealth(a);
   if (a.phase===phase && !authBusy) return;
   const next=a.phase, ready=next==='ready';
@@ -416,6 +449,9 @@ async function statusNow() {
     $('settings-tab').disabled=data.active || !!data.installed;
     $('control-tab').disabled=data.active || !!data.installed;
     $('share-tab').disabled=!!data.viewers;
+    $('device-tab').disabled=data.active||!!data.installed;
+    $('bind-state').textContent=data.binding||'';
+    window.deviceStatus?.(data);
     if(data.active || data.installed)selectPage(false);
     $('state').toggleAttribute('data-live',data.active);
     $('state').textContent = data.status;
@@ -453,7 +489,7 @@ async function changeShare(op,body){
 }
 $('pair').onsubmit=event=>{
   event.preventDefault();
-  const body=JSON.stringify({server:$('address').value,key:$('secret').value});
+  const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host')});
   $('secret').value='';
   changeShare('start',body);
 };
@@ -593,4 +629,5 @@ async function loadUpdates(){
 </script>
 <script src="encoder.js"></script>
 <script src="viewer.js"></script>
+<script src="devices.js"></script>
 </html>

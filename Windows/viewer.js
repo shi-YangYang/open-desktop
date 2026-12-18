@@ -96,7 +96,8 @@ class Viewer {
     this.send('select',id);
   }
   event({kind,body}){
-    if(kind==='connected'){
+    if(kind==='pending')this.clear(body);
+    else if(kind==='connected'){
       this.online=true;
       this.resuming=true;
       this.clear('连接成功，正在获取画面列表…');
@@ -259,11 +260,16 @@ $('control-launch').onsubmit=e=>{
   const link=$('control-link').value.trim();
   if(!link)return;
   $('control-link').value='';
+  openRemote({link,relayOnly:$('relay-only').checked,bindName:takeDeviceName('viewer')});
+};
+function openRemote(request){
+  if(activeViewer||phase!=='ready')return;
+  selectPage(false,true);
   $('control-error').textContent='';
   $('control-launch').hidden=true;
   const root=$('viewer-template').content.firstElementChild.cloneNode(true);
   $('viewers').append(root);
-  activeViewer=new Viewer(root,{link,relayOnly:$('relay-only').checked},reason=>{
+  activeViewer=new Viewer(root,request,reason=>{
     activeViewer=null;
     $('control-launch').hidden=false;
     $('control-error').textContent=reason;

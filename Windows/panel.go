@@ -30,6 +30,7 @@ type panel struct {
 	opening     bool
 	viewers     int
 	codec       encoderBridge
+	binding     string
 	link        *session.Link
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -56,13 +57,23 @@ func (p *panel) stop() {
 }
 
 func (p *panel) open(w http.ResponseWriter, r *http.Request) {
-	var input struct{ Server, Key string }
+	var input struct{ Server, Key, BindName string }
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
 		w.WriteHeader(400)
 		return
 	}
+	p.openHost(w, r, input.BindName, func() (*session.Link, error) {
+		return p.account.OpenHost(input.Server, input.Key)
+	})
+}
+
+func (p *panel) busy() bool {
+	return p.link != nil || p.opening || p.viewers != 0 || p.update.busy || p.update.installed != ""
+}
+
+func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, open func() (*session.Link, error)) {
 	p.mu.Lock()
-	if p.link != nil || p.opening || p.viewers != 0 || p.update.busy || p.update.installed != "" {
+	if p.busy() {
 		p.mu.Unlock()
 		w.WriteHeader(409)
 		return
@@ -72,7 +83,7 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 	p.opening = true
 	p.status = "正在连接中转服务器…"
 	p.mu.Unlock()
-	link, err := p.account.OpenHost(input.Server, input.Key)
+	link, err := open()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.generation != id || r.Context().Err() != nil {
@@ -94,15 +105,18 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	p.link, p.cancel, p.done = link, cancel, done
-	p.status = "等待配对"
-	if img, e := qrcode.Encode(link.Invite(), qrcode.Medium, 260); e == nil {
-		p.qr = "data:image/png;base64," + base64.StdEncoding.EncodeToString(img)
+	p.status = "等待设备连接"
+	if invite := link.Invite(); invite != "" {
+		p.status = "等待配对"
+		if img, e := qrcode.Encode(invite, qrcode.Medium, 260); e == nil {
+			p.qr = "data:image/png;base64," + base64.StdEncoding.EncodeToString(img)
+		}
 	}
 	go func() {
 		defer close(done)
 		defer cancel()
 		defer link.Close()
-		host := &host{desktop: p.desktop, codec: &p.codec}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name)}
 		host.run(ctx, link, func(message string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
@@ -125,6 +139,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 	p.accountRoutes(mux, route)
 	p.viewerRoutes(mux, addr, route)
 	p.encoderRoutes(mux, addr, route)
+	p.deviceRoutes(mux, route)
 	mux.HandleFunc("GET "+route+"{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self' ws://"+addr+"; img-src data: blob:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -146,7 +161,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 			download = object{"received": task.Received(), "size": offer.Size}
 		}
 		status := object{
-			"download": download, "viewers": p.viewers,
+			"download": download, "viewers": p.viewers, "binding": p.binding,
 			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
 			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
 		}
