@@ -39,7 +39,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private FrameLayout stage;
     private TextureView video;
     private ImageView still;
-    private TextView status,statistics;
+    private TextView status;
+    private final TrendPanel trend;
     private EditText keyboard;
     final LinearLayout remote;
     private PictureSource[] choices={PictureSource.MAIN};
@@ -95,8 +96,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         LinearLayout metrics=new LinearLayout(host);
         status=label("",12);status.setMaxLines(2);
         metrics.addView(status,new LinearLayout.LayoutParams(0,-2,1));
-        statistics=label("",12);statistics.setVisibility(View.GONE);
-        metrics.addView(statistics);
+        trend=new TrendPanel(host);
+        metrics.addView(trend.button);
         remote.addView(metrics);
         files=new FileSharing(host,bar,remote);
         stage=new FrameLayout(host);
@@ -289,8 +290,10 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
                 }else if(kind.equals("stats")){
                     JSONObject sample=new JSONObject(body);
                     int ms=sample.optInt("rtt",-1);
-                    String stats=(ms<0?"—":ms+" ms")+" · "+sample.optInt("fps")+" FPS · ↓ "+sample.optInt("kbps")+" kbps";
-                    ui(epoch,()->{statistics.setText(stats);statistics.setVisibility(View.VISIBLE);});
+                    int fps=sample.optInt("fps",-1),kbps=sample.optInt("kbps",-1);
+                    ui(epoch,()->{
+                        if(visible&&online&&current!=null)trend.record(ms,fps,kbps);
+                    });
                 }else if(kind.equals("aux")){
                     JSONObject ext=new JSONObject(body);
                     String op=ext.optString("type");
@@ -440,7 +443,6 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         files.reset();
         clipboard.reset();
         audio.stop();sound.setText("声音");sound.setVisibility(View.GONE);
-        statistics.setVisibility(View.GONE);
         quality.setVisibility(View.GONE);
         if(chooser!=null){chooser.dismiss();chooser=null;}
         online=false;resumeAfterList=false;
@@ -566,6 +568,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     }
     private void clearFrame(){
         releaseKeyboard();
+        trend.reset();
         acceptingFrames=false;
         revision++;current=null;picture.setEmpty();touchInstance=null;
         viewport.cancel();zoom.setEnabled(false);
