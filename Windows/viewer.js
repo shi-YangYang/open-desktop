@@ -230,6 +230,7 @@ class Viewer {
   }
   close(reason=''){
     if(this.closed)return;
+    this.setFocus(false);
     this.releaseKeys();
     this.stopAudio();
     window.removeEventListener('blur',this.releaseKeys);
@@ -243,6 +244,7 @@ class Viewer {
   }
   background(hidden){
     if(hidden){
+      this.setFocus(false);
       this.releaseKeys();
       this.stopAudio();
       if(this.syncing)this.send('clip','off');
@@ -283,6 +285,7 @@ class Viewer {
     }else if(kind==='aux'){
       this.aux(JSON.parse(body));
     }else if(kind==='offline'){
+      this.setFocus(false);
       this.files?.dispose();this.files=null;
       this.tune.hidden=this.quality.hidden=true;
       this.stopAudio(false);
@@ -508,7 +511,19 @@ class Viewer {
     this.frames.set(item.id,item);
     this.decoder.decode(new EncodedVideoChunk({type:sets.length?'key':'delta',timestamp:item.id,data:annexB(bytes,sets)}));
   }
+  setFocus(enabled){
+    if(this.focused===enabled||enabled&&(!this.online||this.backgrounded||this.root.hidden))return;
+    this.releaseKeys();
+    this.focused=enabled;
+    $('desktop').toggleAttribute('data-focus',enabled);
+    const button=this.find('.focus-view');
+    button.setAttribute('aria-pressed',String(enabled));
+    button.textContent=enabled?'还原':'专注';
+    this.placePicture();
+  }
   bindViewport(){
+    this.focused=false;
+    this.find('.focus-view').onclick=()=>this.setFocus(!this.focused);
     this.viewport=new LocalViewport();
     const screen=this.find('.screen'),full=this.find('.full');
     full.onclick=async()=>{
@@ -561,6 +576,7 @@ class Viewer {
   updateInput(){
     const locked=this.readOnly||this.inputPaused;
     const toggle=this.find('.pause-input'),state=this.find('.input-state');
+    this.find('.focus-view').hidden=!this.online;
     toggle.hidden=!this.online||this.readOnly;
     toggle.textContent=this.inputPaused?'恢复键鼠':'暂停键鼠';
     toggle.setAttribute('aria-pressed',String(this.inputPaused));

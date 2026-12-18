@@ -101,6 +101,13 @@ section{width:min(100%,670px);margin:auto}
 [data-maximized] #restore{display:block}
 #control{width:100%;max-width:1500px}
 #control-launch{max-width:670px;margin:auto}
+#desktop[data-focus]{grid-template-columns:minmax(0,1fr)}
+#desktop[data-focus] aside,#desktop[data-focus] #page-title,.screen:fullscreen .focus-view{display:none}
+#desktop[data-focus] main{display:flex;flex-direction:column;height:100dvh;padding:10px 12px}
+#chrome:not([hidden])~#desktop[data-focus] main{padding-top:48px}
+#desktop[data-focus] :is(#control,#viewers,.viewer){display:flex;flex:1;flex-direction:column;max-width:none;min-width:0}
+#desktop[data-focus] .screen:not(:fullscreen){flex:1;height:auto;min-height:250px}
+#desktop[data-focus] .focus-view{color:#142032;background:#c8dcff}
 .checkline{display:flex;align-items:center;gap:8px;font-weight:400}
 .checkline input{width:16px;height:16px;margin:0;accent-color:var(--blue)}
 .viewer{display:grid;gap:10px;min-width:0}
@@ -331,6 +338,7 @@ section{width:min(100%,670px);margin:auto}
               <small class="view-hint"></small>
               <small class="input-state" hidden role="status"></small>
               <button class="pause-input" aria-pressed="false" title="只暂停本标签的键鼠和文字输入，不中断画面" hidden>暂停键鼠</button>
+              <button class="focus-view" aria-pressed="false" title="在当前窗口收起侧栏，保留工具和设备标签" hidden>专注</button>
               <button class="full">全屏</button>
             </div>
           </div>
