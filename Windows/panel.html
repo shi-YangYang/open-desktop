@@ -126,7 +126,23 @@ section{width:min(100%,670px);margin:auto}
 .view-controls .pause-input[aria-pressed="true"]{background:#ffe1a8;color:#714006}
 .viewer-status{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
 .viewer-status span,#control-error{color:var(--red);overflow-wrap:anywhere}
-.viewer-status small{font-variant-numeric:tabular-nums}
+.viewer-status small,.viewer-status .stats{font-variant-numeric:tabular-nums}
+.viewer-status .stats{min-height:28px;padding:2px 7px;font-size:13px}
+.viewer-status .stats:hover{background:var(--tint)}
+.viewer-status .stats::after{content:"›";font-size:18px}
+.viewer-status .stats[data-warning],.trend strong[data-warning]{color:#985200}
+.trend{width:min(454px,92vw);max-height:90dvh;border:none;color:var(--ink);padding:22px;border-radius:19px;box-shadow:0 16px 60px #10264c2e}
+.trend::backdrop{background:#14203255}
+.trend .head{margin:0 0 16px}
+.trend .head button{margin-left:auto;min-height:32px;padding:3px 12px;font-size:14px}
+.trend strong{color:var(--green)}
+.trend .range{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.trend svg{display:block;width:100%;margin:8px 0;background:linear-gradient(180deg,#f6f9ff,#edf2ff);border-radius:10px}
+.trend path{fill:none;stroke:var(--blue);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.trend dl{display:grid;grid-template-columns:repeat(3,1fr);margin:18px 0;gap:7px}
+.trend dt{font-size:13px;color:var(--muted)}
+.trend dd{margin:3px 0 0;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.trend p,.trend small{font-size:13px}
 #control-error:empty{display:none}
 #device-tab[data-waiting]::after{content:"";width:9px;height:9px;background:var(--red);margin-left:auto;border-radius:50%}
 #device-list,.remember{display:grid;gap:12px}
@@ -295,7 +311,23 @@ section{width:min(100%,670px);margin:auto}
               <button class="full">全屏</button>
             </div>
           </div>
-          <div class="viewer-status"><small class="transport"></small><small class="stats" title="操作通道往返延迟 · 实际显示帧率 · 画面与附加通道接收速率"></small><span role="status"></span></div>
+          <div class="viewer-status">
+            <small class="transport"></small>
+            <button class="text stats" title="查看最近 60 秒网络详情" aria-haspopup="dialog" hidden></button>
+            <span role="status"></span>
+          </div>
+          <dialog class="trend" aria-label="网络详情">
+            <div class="head"><h2>网络详情</h2><button class="light">关闭</button></div>
+            <div class="range"><strong></strong><small class="scale"></small></div>
+            <svg viewBox="0 0 304 72" aria-hidden="true"><path></path></svg>
+            <small class="sample-count"></small>
+            <dl>
+              <div><dt>延迟 P95</dt><dd class="p95"></dd></div>
+              <div><dt>平均上报帧率</dt><dd class="avg-fps"></dd></div>
+              <div><dt>平均接收</dt><dd class="avg-speed"></dd></div>
+            </dl>
+            <p>延迟是操作通道的往返时间，不是画面延迟。画面静止时帧率可降低，接收速率包含附加通道。</p>
+          </dialog>
         </article>
       </template>
     </section>
