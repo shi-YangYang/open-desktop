@@ -4,7 +4,7 @@
 
 ## 目录
 
-[开发环境](#开发环境) · [启动中转服务](#启动中转服务) · [P2P 直连](#p2p-直连) · [Web 管理后台](#web-管理后台) · [钉钉登录](#钉钉登录) · [构建客户端](#构建客户端) · [客户端在线更新](#客户端在线更新) · [发布新版本](#发布新版本) · [连接](#连接)
+[开发环境](#开发环境) · [启动中转服务](#启动中转服务) · [P2P 直连](#p2p-直连) · [Web 管理后台](#web-管理后台) · [钉钉登录](#钉钉登录) · [构建客户端](#构建客户端) · [客户端在线更新](#客户端在线更新) · [GitHub Actions](#github-actions) · [本地发布](#本地发布) · [连接](#连接)
 
 ## 开发环境
 
@@ -162,7 +162,34 @@ macOS、Windows 和 Android 下载时会显示进度，可在传输阶段选择�
 | Android | 核对应用标识、版本和签名证书，交给系统安装器确认。升级包必须与已安装版本使用同一签名证书 |
 | iOS | 打开签名清单指定的 App Store 或 TestFlight 页面，不分发 IPA |
 
-### 发布新版本
+## GitHub Actions
+
+PR 合并到 `main` 后，**CI** 会构建后台和中转、运行 Go 竞态测试和 Windows 测试，再构建四个客户端。只关闭 PR 或直接推送不会触发这条流程。CI 使用测试地址，不需要发布密钥。
+
+### 首次配置
+
+1. 在仓库 **Settings → Secrets and variables → Actions → Variables** 添加 `SPARK_SHARKODE_PUBLIC_URL`，值为中转的公开 HTTPS 地址。发布时在临时工作区写入 `.env`，不要上传本机 `.env`。
+2. 在 **Settings → Environments** 创建 `release`，将允许的分支限制为 `main`，在 **Environment secrets** 添加：
+
+| Secret | 内容 |
+| --- | --- |
+| `SPARK_SHARKODE_PUBLISHER_KEY` | 与 `Update/release.pub` 配对的 `publisher.key` 文件内容，原本就是 Base64，不要再次编码 |
+| `ANDROID_KEYSTORE_BASE64` | 固定的 Android 发布密钥库（JKS 或 PKCS12），将二进制文件转为单行 Base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | 密钥库密码 |
+| `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 密钥密码，与密钥库密码相同时可不设置 |
+
+Android 覆盖安装必须沿用原签名证书。Windows EXE 未做 Authenticode 签名，Mac DMG 内的应用使用本机临时签名，未做 Apple 公证。升级清单的 Ed25519 签名不替代系统签名。
+
+### 创建发布草稿
+
+在 **Actions → Release → Run workflow** 选择 `main`，填写桌面版 `version`（如 `1.2.3`，标签为 `v1.2.3`）、可选的 `android_version` 和更新说明 `notes`。版本用 `x.y.z`，不加 `v`，不带前导零。Android 留空时跟随桌面版；例如单独填 `2.8.14` 时，APK 的 `versionName` 和签名清单均为 `2.8.14`，`versionCode` 为 `2008014`。版本只在本次构建生效，不改写仓库。
+
+全部检查通过后，**Releases** 中会有一份草稿：Windows x64 EXE、Mac Apple Silicon 和 Intel 各一个 DMG、Android ARM64 APK、四个同名 `.json` 签名清单以及 `SHA256SUMS`。已有同名标签或草稿时不会覆盖。若传输中断，请先检查是否留下不完整草稿。
+
+草稿不会自动公开，也不会推送到中转。确认附件后，按需在 GitHub 发布；要开启在线更新，在管理后台按平台先上传签名 JSON，再选择对应安装包。请提高要发布的平台版本号。
+
+## 本地发布
 
 1. 在构建机把 `Update/version.txt` 改为更高的 `x.y.z`，按上表重新构建目标平台。Mac 使用 `bash Tools/build-mac-dmg.sh` 直接生成 DMG。正式分发前先完成对应平台的正式签名，再签版本清单。
 2. 在项目根目录按目标平台执行对应命令。Intel Mac 将 `darwin-arm64` 改为 `darwin-amd64`；iOS 的 `IOS_STORE_URL` 使用自己的商店或内测链接。
@@ -176,7 +203,7 @@ go run ./Tools/release sign -target ios -store "$IOS_STORE_URL" -notes "更新�
 
 3. 后台选择「设置 → 客户端更新 → 发布版本」，先选 `build/` 下生成的 JSON 清单，再选对应安装包（iOS 只选清单）。服务端和客户端都校验 Ed25519 签名，下载包还会核对大小和 SHA-256。每个平台只提供最新版本；下架会停止新下载，不会卸载已安装的版本。更改安装包或说明必须提高版本号。
 
-**发布私钥只留在构建机**：请安全备份 `~/.config/spark-sharkode/publisher.key`，不要上传到后台或放进仓库。可用 `SPARK_SHARKODE_SIGNING_KEY` 指定私钥文件路径。服务端和客户端内置的是 `Update/release.pub`，更换公钥后旧客户端无法验证新签名。
+**本地签名**：请安全备份 `~/.config/spark-sharkode/publisher.key`，不要上传到管理后台或提交到 Git。使用 Actions 时只在上述签名环境中配置密钥。可用 `SPARK_SHARKODE_SIGNING_KEY` 指定私钥文件路径。服务端和客户端内置的是 `Update/release.pub`，更换公钥后旧客户端无法验证新签名。
 
 ## 连接
 
