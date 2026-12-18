@@ -1,0 +1,145 @@
+name: Build clients
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+      version:
+        type: string
+      android_version:
+        type: string
+      notes:
+        type: string
+    outputs:
+      version:
+        value: ${{ jobs.check.outputs.version }}
+      android_version:
+        value: ${{ jobs.check.outputs.android_version }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      android_version: ${{ steps.plan.outputs.android_version }}
+      android_code: ${{ steps.plan.outputs.android_code }}
+      origin: ${{ steps.plan.outputs.origin }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: ${{ !inputs.release }}
+      - name: Validate versions and public origin
+        id: plan
+        env:
+          VERSION: ${{ inputs.version }}
+          ANDROID_VERSION: ${{ inputs.android_version }}
+          NOTES: ${{ inputs.notes }}
+          SPARK_SHARKODE_PUBLIC_URL: ${{ !inputs.release && 'https://ci.example.invalid' || vars.SPARK_SHARKODE_PUBLIC_URL }}
+        run: |
+          go run ./Tools/release plan -version "$VERSION" -android-version "$ANDROID_VERSION" \
+            -notes "$NOTES" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Build and check embedded admin UI
+        run: |
+          npm --prefix Cloud/admin ci --no-audit --no-fund
+          npm --prefix Cloud/admin run build
+          git diff --exit-code --stat -- Cloud/admin/dist
+      - name: Test shared code and build relay
+        run: |
+          go mod verify
+          go test -race ./Cloud/... ./Peer ./Session ./Tools/release ./Update
+          go build -trimpath -o build/spark-sharkode-relay ./Cloud
+
+  clients:
+    needs: check
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-amd64
+            runner: windows-2025
+          - target: darwin-arm64
+            runner: macos-26
+          - target: darwin-amd64
+            runner: macos-26-intel
+          - target: android-arm64
+            runner: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ matrix.target == 'android-arm64' && needs.check.outputs.android_version || needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: ${{ !inputs.release }}
+      - name: Set this checkout's version and bundled relay
+        env:
+          ORIGIN: ${{ needs.check.outputs.origin }}
+        run: |
+          test ! -e .env
+          printf 'SPARK_SHARKODE_PUBLIC_URL=%s\n' "$ORIGIN" > .env
+          printf '%s\n' "$VERSION" > Update/version.txt
+          mkdir -p build/packages
+      - name: Test and build Windows x64
+        if: matrix.target == 'windows-amd64'
+        run: |
+          go test ./Windows
+          go run ./Tools/release windows
+          mv build/spark-sharkode.exe "build/packages/$TARGET.exe"
+      - name: Build and verify macOS disk image
+        if: startsWith(matrix.target, 'darwin-')
+        run: |
+          test "darwin-$(go env GOARCH)" = "$TARGET"
+          bash Tools/build-mac-dmg.sh
+          codesign --verify --strict build/spark-sharkode.app
+          hdiutil verify build/spark-sharkode.dmg
+          mv build/spark-sharkode.dmg "build/packages/$TARGET.dmg"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.target == 'android-arm64'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and check unsigned Android ARM64 APK
+        if: matrix.target == 'android-arm64'
+        env:
+          VERSION_CODE: ${{ needs.check.outputs.android_code }}
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;29.0.14206865'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          bash Android/build-preview.sh --unsigned
+          apk=build/spark-sharkode-unsigned.apk
+          info=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" | sed -n '1p')
+          [[ "$info" == "package: name='app.spark_sharkode.mobile' versionCode='$VERSION_CODE' versionName='$VERSION'"* ]]
+          mv "$apk" "build/packages/$TARGET.unsigned.apk"
+      - name: Stage one installer for the signing job
+        if: inputs.release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-${{ matrix.target }}
+          path: build/packages/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
