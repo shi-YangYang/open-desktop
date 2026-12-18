@@ -107,6 +107,7 @@ class Viewer {
     this.canvas.width=1;
     this.transport.textContent='';
     this.find('.stats').textContent='';
+    this.cancelPresentation();
     this.frames.clear();
     if(this.decoder&&this.decoder.state!=='closed')this.decoder.close();
     this.decoder=null;
@@ -274,6 +275,49 @@ class Viewer {
     this.clear('正在恢复画面…');
     this.send('refresh');
   }
+  cancelPresentation(){
+    if(this.boundary!=null)cancelAnimationFrame(this.boundary);
+    this.boundary=null;
+    clearTimeout(this.drainTimer);
+    this.staged?.picture.close();
+    this.staged=null;
+  }
+  drainPicture(){
+    const staged=this.staged;
+    this.staged=null;
+    this.cancelPresentation();
+    if(!staged)return;
+    try{this.present(staged.picture,staged.item);}
+    catch{this.recover();}
+    finally{staged.picture.close();}
+  }
+  // Don't overwrite an unpainted picture just because two TCP messages
+  // arrived in one display interval. Only a decoded surface may wait; never
+  // drop an encoded reference. Bound the hold on slow/hidden displays.
+  present(picture,item){
+    if(this.closed||this.generation!==item.generation)return;
+    if(item.direct||document.hidden||!picture.clone){
+      this.cancelPresentation();
+      this.draw(picture,item);
+      return;
+    }
+    if(this.boundary!=null){
+      if(this.staged){
+        this.send('seen',this.staged.item.meta.id);
+        this.staged.picture.close();
+      }else{
+        this.drainTimer=setTimeout(()=>this.drainPicture(),7);
+      }
+      this.staged={picture:picture.clone(),item};
+      return;
+    }
+    this.draw(picture,item);
+    this.boundary=requestAnimationFrame(()=>{
+      if(!this.staged){this.boundary=null;return;}
+      clearTimeout(this.drainTimer);
+      this.drainTimer=setTimeout(()=>this.drainPicture(),0);
+    });
+  }
   draw(picture,item){
     const {meta,direct,id,generation}=item;
     if(this.closed||this.generation!==generation)return;
@@ -290,7 +334,8 @@ class Viewer {
       this.failures=0;
       this.msg.hidden=true;
       this.canvas.hidden=false;
-      this.transport.textContent=[direct?'P2P 直连':'中转',w+' × '+h,meta.codec==='avc'?'H.264':'JPEG'].join(' · ');
+      const label=[direct?'P2P 直连':'中转',w+' × '+h,meta.codec==='avc'?'H.264':'JPEG'].join(' · ');
+      if(this.transport.textContent!==label)this.transport.textContent=label;
     }else this.send('seen',meta.id);
   }
   frame(buffer){
@@ -331,7 +376,7 @@ class Viewer {
               const pending=this.frames.get(picture.timestamp);
               this.frames.delete(picture.timestamp);
               if(!this.frames.size)clearTimeout(this.watchdog);
-              if(pending)this.draw(picture,pending);
+              if(pending)this.present(picture,pending);
             }catch{bad();}finally{picture.close();}
           },
           error:bad
