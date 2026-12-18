@@ -37,6 +37,7 @@ type connection struct {
 	*wire
 	owner       *Link
 	extended    atomic.Bool
+	stats       telemetry
 	ctx         context.Context
 	cancel      context.CancelFunc
 	signals     chan *Event
@@ -250,12 +251,17 @@ func (c *connection) watch() {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	ping := time.Now()
+	lastStats := ping
 	var lastRefresh time.Time
 	for {
 		select {
 		case <-c.ctx.Done():
 			return
 		case now := <-tick.C:
+			if !c.owner.host && c.stats.ready.Load() && now.Sub(lastStats) >= time.Second {
+				c.publishStats(now, now.Sub(lastStats))
+				lastStats = now
+			}
 			// A healthy socket or a stream of input receipts is not proof that
 			// video is still arriving. Recover only after a target was selected.
 			if last := c.lastPicture.Load(); last != nil && now.Sub(*last) > 4*time.Second {
@@ -298,9 +304,29 @@ func (c *connection) handle(e *Event, direct bool) error {
 	if c.owner.host && e.Kind == "list" && e.Body == DesktopExtensions {
 		c.extended.Store(true)
 	}
+	if e.Kind == "probe" || e.Kind == "echo" {
+		if !c.extended.Load() || len(e.Body) > 24 || len(e.Body) == 0 {
+			return badPacket
+		}
+		if c.owner.host && e.Kind == "probe" {
+			return c.timingMessage("echo", e.Body, direct)
+		}
+		if !c.owner.host && e.Kind == "echo" {
+			c.stats.observe(e.Body, direct, time.Now())
+			return nil
+		}
+		return badPacket
+	}
 	if e.Kind == "aux" {
 		if !c.extended.Load() || len(e.Body) > maxBody || len(e.Data) > 0 {
 			return badPacket
+		}
+		if !c.owner.host {
+			var m struct{ Type string }
+			if !c.stats.ready.Load() && json.Unmarshal([]byte(e.Body), &m) == nil && m.Type == "hello" {
+				c.stats.ready.Store(true)
+			}
+			c.stats.received.Add(uint64(len(e.Body)))
 		}
 		return c.deliver(e)
 	}
@@ -352,6 +378,10 @@ func (l *Link) Send(kind, body string, data []byte) error {
 	}
 	if len(data) > 0 {
 		return badPacket
+	}
+	if !l.host && kind == "shown" {
+		kind = "seen"
+		c.stats.drawn.Add(1)
 	}
 	input := false
 	if !l.host && kind == "list" && body == DesktopExtensions {
@@ -478,6 +508,7 @@ func parsePicture(body string, data []byte) (picture, error) {
 func (f picture) key() bool { return f.Codec == "jpeg" || len(f.Sets) == 2 }
 
 func (c *connection) receiveFrame(e *Event, direct bool) error {
+	c.stats.received.Add(uint64(len(e.Body) + len(e.Data)))
 	f, err := parsePicture(e.Body, e.Data)
 	if err != nil {
 		return err

@@ -94,6 +94,7 @@ class Viewer {
     this.canvas.hidden=true;
     this.canvas.width=1;
     this.transport.textContent='';
+    this.find('.stats').textContent='';
     this.frames.clear();
     if(this.decoder&&this.decoder.state!=='closed')this.decoder.close();
     this.decoder=null;
@@ -124,6 +125,10 @@ class Viewer {
       this.resuming=true;
       this.clear('连接成功，正在获取画面列表…');
       this.send('list','spark-desktop/2');
+    }else if(kind==='stats'){
+      const {rtt,fps,kbps}=JSON.parse(body);
+      const speed=kbps>=1000?(kbps/1000).toFixed(2)+' Mbps':kbps+' kbps';
+      this.find('.stats').textContent=(rtt<0?'—':rtt+' ms')+' · '+fps+' FPS · ↓ '+speed;
     }else if(kind==='aux'){
       this.aux(JSON.parse(body));
     }else if(kind==='offline'){
@@ -201,14 +206,14 @@ class Viewer {
         this.canvas.width=w;this.canvas.height=h;
       }
       this.paint.drawImage(picture,0,0,w,h);
+      this.send('shown',meta.id);
       this.lastDrawn=id;
       this.info=meta;
       this.failures=0;
       this.msg.hidden=true;
       this.canvas.hidden=false;
       this.transport.textContent=[direct?'P2P 直连':'中转',w+' × '+h,meta.codec==='avc'?'H.264':'JPEG'].join(' · ');
-    }
-    this.send('seen',meta.id);
+    }else this.send('seen',meta.id);
   }
   frame(buffer){
     const header=new DataView(buffer),len=header.getUint32(1);

@@ -8,6 +8,7 @@ final class Viewer: ObservableObject {
     @Published private(set) var selected = main
     @Published private(set) var pictureIssue = ""
     @Published var settings = PictureSettings()
+    @Published private(set) var statistics = ""
     @Published private(set) var canTune = false
     private var resumeAfterList = false
 
@@ -49,6 +50,10 @@ final class Viewer: ObservableObject {
                         status = resumeAfterList ? "正在确认原画面…" : "正在获取画面…"
                         if !resumeAfterList { try? await link.send("select", selected.id) }
                         try? await link.send("list","spark-desktop/2")
+                    case "stats":
+                        if let stats = try? event.decode([String:Int].self), let rtt=stats["rtt"],let fps=stats["fps"],let kbps=stats["kbps"] {
+                            statistics=(rtt<0 ? "—" : "\(rtt) ms")+" · \(fps) FPS · ↓ \(kbps) kbps"
+                        }
                     case "aux":
                         if let msg = try? JSONSerialization.jsonObject(with:Data(event.body.utf8)) as? [String:Any] {
                             switch msg["type"] as? String {
@@ -60,6 +65,7 @@ final class Viewer: ObservableObject {
                             }
                         }
                     case "offline":
+                        statistics = ""
                         canTune = false
                         clearFrame()
                         online = false
@@ -121,8 +127,10 @@ final class Viewer: ObservableObject {
                 let route = event.kind == "directFrame" ? "直连" : "中转"
                 let label = "\(route) · \(picture.width) × \(picture.height)"
                 if status != label {status = label}
+                try await link.send("shown",info.id.uuidString)
+            } else {
+                try await link.send("seen",info.id.uuidString)
             }
-            try await link.send("seen",info.id.uuidString)
         } catch {
             guard socket === link, epoch == selection, !Task.isCancelled else {return}
             clearFrame()
@@ -201,6 +209,7 @@ final class Viewer: ObservableObject {
         socket?.close()
         socket = nil
         active = false
+        statistics = ""
         canTune = false
         online = false
         status = ""
@@ -243,7 +252,10 @@ struct Controller: View {
                     .disabled(!model.online)
                     if model.canTune {pictureMenu}
                     Spacer()
-                    Text(model.status).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    VStack(spacing:2) {
+                        Text(model.status)
+                        if !model.statistics.isEmpty { Text(model.statistics) }
+                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).minimumScaleFactor(0.7)
                     Spacer()
                     Button("断开", role:.destructive) {text="";model.disconnect()}
                 }

@@ -31,7 +31,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private FrameLayout stage;
     private TextureView video;
     private ImageView still;
-    private TextView status,notice;
+    private TextView status,notice,statistics;
     private EditText code,keyboard;
     private Switch relay;
     private LinearLayout lobby,remote;
@@ -104,6 +104,8 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         bar.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         bar.addView(button("断开",v->disconnect("已断开")));
         remote.addView(bar);
+        statistics=label("",12);statistics.setVisibility(View.GONE);
+        remote.addView(statistics);
         stage=new FrameLayout(this);
         stage.setBackgroundColor(Color.BLACK);
         video=new TextureView(this);video.setSurfaceTextureListener(this);
@@ -228,6 +230,11 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
                 }else if(kind.equals("offline")){
                     decoder.close();pending.clear();
                     ui(epoch,()->{offline();status.setText(body);});
+                }else if(kind.equals("stats")){
+                    JSONObject sample=new JSONObject(body);
+                    int ms=sample.optInt("rtt",-1);
+                    String stats=(ms<0?"—":ms+" ms")+" · "+sample.optInt("fps")+" FPS · ↓ "+sample.optInt("kbps")+" kbps";
+                    ui(epoch,()->{statistics.setText(stats);statistics.setVisibility(View.VISIBLE);});
                 }else if(kind.equals("aux")){
                     JSONObject ext=new JSONObject(body);
                     String op=ext.optString("type");
@@ -313,7 +320,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         fit();
         String label=(next.direct?"直连":"中转")+" · "+w+" × "+h;
         if(!label.contentEquals(status.getText()))status.setText(label);
-        send("seen",current.optString("id"));
+        send("shown",current.optString("id"));
     }
     private void fit(){
         int w=stage.getWidth(),h=stage.getHeight();
@@ -334,6 +341,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         send("list","spark-desktop/2");
     }
     private void offline(){
+        statistics.setVisibility(View.GONE);
         quality.setVisibility(View.GONE);
         if(chooser!=null){chooser.dismiss();chooser=null;}
         online=false;resumeAfterList=false;

@@ -83,7 +83,7 @@ func (c *connection) negotiate() {
 				continue
 			}
 			e, err := unpack(packet)
-			if err != nil || e.Kind != "action" && e.Kind != "receipt" && e.Kind != "seen" || c.handle(e, true) != nil {
+			if err != nil || e.Kind != "action" && e.Kind != "receipt" && e.Kind != "seen" && e.Kind != "probe" && e.Kind != "echo" || c.handle(e, true) != nil {
 				return
 			}
 		}

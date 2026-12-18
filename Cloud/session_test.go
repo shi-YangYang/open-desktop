@@ -122,7 +122,7 @@ func TestNativeSession(t *testing.T) {
 			if err != nil || imageOut.Bounds() != frame.Bounds() {
 				t.Fatal("JPEG output", err)
 			}
-			send(viewer, "seen", strings.ToUpper(id), nil)
+			send(viewer, "shown", strings.ToUpper(id), nil)
 			action := `{"gesture":{"click":{"_0":0.25,"_1":0.5}}}`
 			send(viewer, "action", action, nil)
 			if next(t, host, "action").Body != action {
@@ -130,6 +130,18 @@ func TestNativeSession(t *testing.T) {
 			}
 			send(host, "receipt", `{"id":"fixture"}`, nil)
 			next(t, viewer, "receipt")
+			send(viewer, "list", session.DesktopExtensions, nil)
+			next(t, host, "list")
+			send(host, "aux", `{"type":"hello","tune":true}`, nil)
+			next(t, viewer, "aux")
+			var first, second struct{ RTT, FPS, Kbps int }
+			if json.Unmarshal([]byte(next(t, viewer, "stats").Body), &first) != nil || first.Kbps <= 0 {
+				t.Fatal("no received bytes")
+			}
+			if json.Unmarshal([]byte(next(t, viewer, "stats").Body), &second) != nil || second.RTT < 0 {
+				t.Fatal("no round trip", second)
+			}
+			t.Logf("video rate %d kbps, observed interactive RTT %dms", first.Kbps, second.RTT)
 			t.Logf("1280x720 JPEG: %d bytes intact, decoded, frame ACK and mock control receipt", len(got.Data))
 			if relayOnly {
 				g.mu.Lock()

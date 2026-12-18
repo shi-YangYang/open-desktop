@@ -102,7 +102,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 						p.clip.disable(l)
 					}
 					_ = sendAux(l, object{"type": "clipState", "enabled": enabled})
-				case "list", "select", "seen", "action", "refresh":
+				case "list", "select", "seen", "shown", "action", "refresh":
 					if l.Send(m.Kind, m.Body, nil) != nil && l.Bitrate() != 0 {
 						return
 					}
