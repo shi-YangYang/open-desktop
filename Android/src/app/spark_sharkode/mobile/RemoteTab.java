@@ -34,8 +34,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private String pictureLabel="";
     private HorizontalScrollView keys,actions;
     private LinearLayout text,metrics;
-    private Button focus,focusMode,mouse;
-    private boolean focused;
+    private Button focus,focusMode,mouse,keyDrawer;
+    private boolean focused,compact,keysExpanded;
     private static final String[] MODES={"点按","右键","双击","拖动","滚动","指针"};
     private volatile Surface surface;
     private volatile int generation;
@@ -86,6 +86,12 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         fixed.addView(actions,new LinearLayout.LayoutParams(0,-2,1));
         focusMode=button("点按 ▾",v->chooseMouse());
         bar.addView(focusMode);
+        keyDrawer=button("键盘",v->{
+            if(!compact||!visible||!online||readOnly||inputPaused||focused)return;
+            keysExpanded=!keysExpanded;
+            syncKeyboardLayout();
+        });
+        bar.addView(keyDrawer);
         source=button("画面",v->choose());
         source.setEnabled(false);
         bar.addView(source);
@@ -181,6 +187,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
             if(!value.isEmpty()&&action("manualText",value))keyboard.setText("");
         }));
         remote.addView(text);
+        adjustKeyboard(host.getResources().getConfiguration());
         updateInput();
     }
 
@@ -192,6 +199,28 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
             }).show();
     }
 
+    // Avoid spending two 48dp rows on shortcuts on a short landscape screen.
+    void adjustKeyboard(android.content.res.Configuration layout){
+        boolean next=layout.screenWidthDp>layout.screenHeightDp&&layout.screenHeightDp<480;
+        if(compact==next)return;
+        compact=next;
+        keysExpanded=false;
+        syncKeyboardLayout();
+    }
+    private boolean showKeyboard(){return !focused&&(!compact||keysExpanded);}
+    private void closeIme(){
+        keyboard.clearFocus();
+        host.getSystemService(android.view.inputmethod.InputMethodManager.class)
+            .hideSoftInputFromWindow(stage.getWindowToken(),0);
+    }
+    private void syncKeyboardLayout(){
+        touchInstance=null;
+        viewport.cancel();
+        releaseKeyboard();
+        if(!showKeyboard()&&keyboard.hasFocus())closeIme();
+        actions.scrollTo(0,0);
+        updateInput();
+    }
     boolean focused(){return focused;}
     boolean leaveFocus(){
         if(!focused)return false;
@@ -203,11 +232,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         focused=value;
         touchInstance=null;viewport.cancel();
         releaseKeyboard();
-        if(focused){
-            keyboard.clearFocus();
-            host.getSystemService(android.view.inputmethod.InputMethodManager.class)
-                .hideSoftInputFromWindow(stage.getWindowToken(),0);
-        }
+        if(focused)closeIme();
         remote.setPadding(focused?0:dp(10),focused?0:dp(8),focused?0:dp(10),focused?0:dp(8));
         metrics.setVisibility(focused?View.GONE:View.VISIBLE);
         focus.setText(focused?"还原":"专注");
@@ -229,9 +254,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         releaseKeyboard();
         if(inputPaused){
             keyboard.setText("");
-            keyboard.clearFocus();
-            host.getSystemService(android.view.inputmethod.InputMethodManager.class)
-                .hideSoftInputFromWindow(stage.getWindowToken(),0);
+            closeIme();
         }
         updateInput();
     }
@@ -239,13 +262,16 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         pauseInput.setVisibility(online&&!readOnly?View.VISIBLE:View.GONE);
         pauseInput.setText(inputPaused?"恢复键鼠":"暂停键鼠");
         focus.setEnabled(online);
-        focusMode.setVisibility(focused?View.VISIBLE:View.GONE);
+        boolean control=online&&!readOnly&&!inputPaused;
+        keyDrawer.setVisibility(compact&&!focused&&control?View.VISIBLE:View.GONE);
+        keyDrawer.setText(keysExpanded?"收起键盘":"键盘");
+        focusMode.setVisibility(focused||compact&&!keysExpanded&&control?View.VISIBLE:View.GONE);
         focusMode.setEnabled(!readOnly&&!inputPaused);
         focusMode.setText(readOnly?"仅查看":inputPaused?"已暂停":mouse.getText());
-        int show=online&&!readOnly&&!inputPaused&&!focused?View.VISIBLE:View.GONE;
+        int show=control&&showKeyboard()?View.VISIBLE:View.GONE;
         keys.setVisibility(show);
         text.setVisibility(show);
-        keyboard.setEnabled(canInput()&&!focused);
+        keyboard.setEnabled(canInput()&&showKeyboard());
         if(current!=null)showPictureStatus();
     }
     private void showPictureStatus(){
@@ -440,7 +466,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         }
         boolean resize=w!=imageWidth||h!=imageHeight;
         current=next.frame;imageWidth=w;imageHeight=h;
-        if(!focused&&canInput()&&!keyboard.isEnabled())keyboard.setEnabled(true);
+        if(showKeyboard()&&canInput()&&!keyboard.isEnabled())keyboard.setEnabled(true);
         if(resize){touchInstance=null;viewport.cancel();fit();zoom.setEnabled(true);}
         pictureLabel=(next.direct?"直连":"中转")+" · "+w+" × "+h;
         showPictureStatus();

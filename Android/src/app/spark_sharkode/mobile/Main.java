@@ -219,6 +219,7 @@ public final class Main extends Activity {
     @Override public void onConfigurationChanged(android.content.res.Configuration next){
         super.onConfigurationChanged(next);
         if(workspace!=null)workspace.resize();
+        for(RemoteTab tab:tabs)tab.adjustKeyboard(next);
     }
     @Override protected void onResume(){
         super.onResume();
