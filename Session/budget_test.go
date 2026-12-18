@@ -55,7 +55,7 @@ func TestFullHDFeedbackWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var w window
 		w.reset()
-		if w.rate < 3_000_000 || w.rate > relayMaxRate || relayMaxRate > 3_600_000 {
+		if w.rate != relayMaxRate || relayMaxRate > 3_000_000 {
 			t.Fatal("unexpected automatic full HD budget")
 		}
 		start := time.Now()
@@ -79,6 +79,49 @@ func TestFullHDFeedbackWindow(t *testing.T) {
 			t.Fatal("unbounded recovery", w.rate)
 		}
 	})
+}
+
+func TestShortDeltaAllowanceBoundedByLinkHealth(t *testing.T) {
+	now := time.Now()
+	for _, test := range []struct {
+		name         string
+		ack, age     time.Duration
+		frame, delta int
+		open         bool
+	}{
+		{"new peer", 0, 5, 150, 4, false},
+		{"long RTT", 100, 6, 150, 4, false},
+		{"slow keyframe", 20, 56, 150, 4, false},
+		{"burst", 20, 16, 150, 17, false},
+		{"hard cap", 20, 16, 218, 7, false},
+		{"small change", 20, 16, 150, 8, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var w window
+			w.reset()
+			if test.ack > 0 {
+				w.reserve("first", 1024, true, false, now.Add(-test.ack*time.Millisecond))
+				w.seen("first", now)
+			}
+			if !w.reserveLocked("sync", test.frame<<10, true, false, now, true) {
+				t.Fatal("sync picture")
+			}
+			at := now.Add(test.age * time.Millisecond)
+			if got := w.reserve("delta", test.delta<<10, false, false, at); got != test.open {
+				t.Fatal("unexpected room", got)
+			}
+			if !test.open {
+				return
+			}
+			if !w.reserve("last", 8<<10, false, false, at) || w.reserve("overflow", 1, false, false, at) {
+				t.Fatal("allowance not bounded")
+			}
+			w.seen("last", at)
+			if w.bytes != 0 || len(w.pending) != 0 {
+				t.Fatal("ACK did not retire the GOP")
+			}
+		})
+	}
 }
 
 func TestCaptureWaitFollowsAck(t *testing.T) {

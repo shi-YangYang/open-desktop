@@ -501,7 +501,7 @@ func (l *Link) WaitForFrame(milliseconds int) bool {
 	epoch := w.epoch
 	deadline := time.Now().Add(time.Duration(min(milliseconds, 50)) * time.Millisecond)
 	for !w.suspended && epoch == w.epoch && c.ctx.Err() == nil {
-		if !w.blocked(time.Now()) {
+		if !w.blocked(time.Now(), 0) {
 			return true
 		}
 		if milliseconds <= 0 || !time.Now().Before(deadline) {

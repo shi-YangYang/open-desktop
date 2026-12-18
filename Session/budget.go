@@ -7,21 +7,23 @@ import (
 	"time"
 )
 
-// The automatic stream starts at Full HD. Adjust encoder quality to the
+// Begin at the automatic Full HD ceiling so that a healthy connection
+// needs no mid-stream encoder restart. Adjust quality to the
 // measured path rather than repeatedly changing resolution under the decoder.
 const (
-	relayStartRate = 3_200_000
-	relayMaxRate   = 3_600_000
+	relayMaxRate   = 3_000_000
+	relayStartRate = relayMaxRate
 	relayStep      = 400_000
-	relayMaxFPS    = 60
+	relayMaxFPS    = 64
 )
 
 // Count from the very first send (even if the viewer never acknowledges).
 // A backlog can consist of one very large IDR or many tiny P pictures.
 type flight struct {
-	id   string
-	sent time.Time
-	size int
+	id      string
+	sent    time.Time
+	size    int
+	avcSync bool
 }
 type window struct {
 	sync.Mutex
@@ -93,7 +95,7 @@ func (w *window) age(now time.Time) time.Duration {
 	}
 	return now.Sub(w.pending[0].sent)
 }
-func (w *window) blocked(now time.Time) bool {
+func (w *window) blocked(now time.Time, nextBytes int) bool {
 	if w.direct {
 		return len(w.pending) >= 12 || w.bytes >= 384<<10 || w.age(now) >= 300*time.Millisecond
 	}
@@ -103,6 +105,16 @@ func (w *window) blocked(now time.Time) bool {
 	depth := min(12, max(4, int((w.ackTime*relayMaxFPS+time.Second-1)/time.Second)+1))
 	bdp := int(int64(w.rate) * int64(w.ackTime) / int64(8*time.Second))
 	bytes := min(224<<10, max(96<<10, bdp+24<<10))
+	// An occasional sync picture can fill the byte window on a healthy
+	// path. Allow up to two further short samples while its ACK is in
+	// flight. No allowance on startup, missing feedback or slow links.
+	if len(w.pending) > 0 && len(w.pending) < 3 && w.pending[0].avcSync &&
+		w.ackTime > 0 && w.ackTime <= 55*time.Millisecond && w.age(now) < 55*time.Millisecond {
+		extraLimit := min(224<<10, w.pending[0].size+(16<<10))
+		if w.bytes+nextBytes <= extraLimit {
+			bytes = max(bytes, extraLimit)
+		}
+	}
 	age := min(340*time.Millisecond, max(220*time.Millisecond, w.ackTime+70*time.Millisecond))
 	return len(w.pending) >= depth || w.bytes >= bytes || w.age(now) >= age
 }
@@ -111,7 +123,7 @@ func (w *window) blocked(now time.Time) bool {
 func (w *window) reserve(id string, n int, key, direct bool, now time.Time) bool {
 	w.Lock()
 	defer w.Unlock()
-	return w.reserveLocked(id, n, key, direct, now)
+	return w.reserveLocked(id, n, key, direct, now, false)
 }
 
 // An AVC encoder can produce a reference before the previous IDR is ACKed.
@@ -122,13 +134,13 @@ func (w *window) reserveAVC(ctx context.Context, id string, n int, key bool) boo
 	w.Lock()
 	defer w.Unlock()
 	now := time.Now()
-	if !w.direct && !w.keyNeeded && w.blocked(now) {
+	if !w.direct && !w.keyNeeded && w.blocked(now, n) {
 		epoch := w.epoch
 		limit := now.Add(160 * time.Millisecond)
 		if hard := w.pending[0].sent.Add(350 * time.Millisecond); hard.Before(limit) {
 			limit = hard
 		}
-		for w.blocked(now) && now.Before(limit) {
+		for w.blocked(now, n) && now.Before(limit) {
 			wake := w.waitLocked()
 			w.Unlock()
 			select {
@@ -143,10 +155,10 @@ func (w *window) reserveAVC(ctx context.Context, id string, n int, key bool) boo
 			now = time.Now()
 		}
 	}
-	return ctx.Err() == nil && w.reserveLocked(id, n, key, false, now)
+	return ctx.Err() == nil && w.reserveLocked(id, n, key, false, now, true)
 }
 
-func (w *window) reserveLocked(id string, n int, key, direct bool, now time.Time) bool {
+func (w *window) reserveLocked(id string, n int, key, direct bool, now time.Time, avc bool) bool {
 	if w.suspended {
 		return false
 	}
@@ -154,7 +166,7 @@ func (w *window) reserveLocked(id string, n int, key, direct bool, now time.Time
 		w.discardLocked()
 		w.direct = direct
 	}
-	if w.blocked(now) {
+	if w.blocked(now, n) {
 		w.keyNeeded = true
 		return false
 	}
@@ -162,7 +174,7 @@ func (w *window) reserveLocked(id string, n int, key, direct bool, now time.Time
 		return false
 	}
 	w.keyNeeded = false
-	w.pending = append(w.pending, flight{id, now, n})
+	w.pending = append(w.pending, flight{id: id, sent: now, size: n, avcSync: avc && key})
 	w.bytes += n
 	return true
 }
@@ -215,7 +227,7 @@ func (w *window) observe(rtt time.Duration, size int, now time.Time) {
 		if w.healthySince.IsZero() {
 			w.healthySince = now
 		}
-		if now.Sub(w.healthySince) >= 4*time.Second {
+		if w.rate < relayMaxRate && now.Sub(w.healthySince) >= 4*time.Second {
 			w.rate = min(relayMaxRate, w.rate+relayStep)
 			w.changed = now
 			w.healthySince = now
