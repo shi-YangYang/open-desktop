@@ -140,13 +140,13 @@ final class DeviceDirectory: ObservableObject {
 
 struct QuickDevices: View {
     @EnvironmentObject private var directory: DeviceDirectory
-    let connect: (String) -> Void
+    let connect: (DeviceRow) -> Void
     var body: some View {
         let devices = directory.rows.filter { !$0.localHost }
         if !devices.isEmpty {
             Menu("连接已绑定电脑") {
                 ForEach(devices) { row in
-                    Button(row.name + " · " + (row.online ? "在线" : "离线")) {connect(row.id)}
+                    Button(row.name + " · " + (row.online ? "在线" : "离线")) {connect(row)}
                         .disabled(!row.online || !row.rights.enabled || !directory.message.isEmpty)
                 }
             }

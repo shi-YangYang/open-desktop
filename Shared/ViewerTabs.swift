@@ -43,6 +43,64 @@ final class ViewerTabs: ObservableObject {
     func closeAll(){for item in items{item.model.disconnect()}}
 }
 
+#if os(macOS)
+// Keep title updates independent from the video's per-frame redraws.
+@MainActor
+final class DesktopTabLabel: ObservableObject {
+    @Published private(set) var original:String?
+    @Published private(set) var alias=""
+
+    func begin(_ name:String) {
+        alias=""
+        original=name.trimmingCharacters(in:.whitespacesAndNewlines)
+    }
+    func rename(_ value:String) {
+        guard original != nil else{return}
+        alias=String(value.trimmingCharacters(in:.whitespacesAndNewlines).prefix(32))
+    }
+    func end() {original=nil;alias=""}
+}
+
+private struct DesktopTabButtons: View {
+    @ObservedObject var label:DesktopTabLabel
+    let number:Int
+    let selected:Bool
+    let choose:()->Void
+    let close:()->Void
+    @State private var editing=false
+    @State private var draft=""
+
+    var body:some View {
+        let original=label.original.flatMap{$0.isEmpty ? nil:$0} ?? "设备 \(number)"
+        let title=label.alias.isEmpty ? original:label.alias
+        let detail=label.alias.isEmpty ? original:"\(title) · \(original)"
+        Group {
+            Button(action:choose){Text(verbatim:title).lineLimit(1).truncationMode(.middle).frame(maxWidth:160)}
+                .help(detail)
+            if selected && label.original != nil {
+                Button {
+                    draft=label.alias
+                    editing=true
+                } label:{Image(systemName:"pencil")}
+                .accessibilityLabel("备注 \(detail)")
+                .help("标签备注 · 仅本次连接")
+                .alert("标签备注",isPresented:$editing){
+                    TextField("如：办公室主机",text:$draft)
+                    Button("取消",role:.cancel){}
+                    Button("保存"){label.rename(draft)}
+                } message:{
+                    Text("仅本次连接可见，最多 32 个字符。留空恢复为「\(original)」。")
+                }
+            }
+            Button(action:close){Image(systemName:"xmark").font(.caption)}
+                .accessibilityLabel("关闭 \(detail)")
+        }
+        .onChange(of:label.original) {_,_ in editing=false;draft=""}
+        .onChange(of:selected) {_,_ in editing=false;draft=""}
+    }
+}
+#endif
+
 struct ViewerPager: View {
     @ObservedObject var tabs:ViewerTabs
     let compact:Bool
@@ -53,9 +111,14 @@ struct ViewerPager: View {
                     HStack(spacing:8) {
                         ForEach(tabs.items){ item in
                             HStack(spacing:6) {
+                                #if os(macOS)
+                                DesktopTabButtons(label:item.model.tabLabel,number:item.number,selected:tabs.selected==item.id,
+                                                  choose:{tabs.choose(item.id)},close:{tabs.close(item.id)})
+                                #else
                                 Button("设备 \(item.number)"){tabs.choose(item.id)}
                                 Button {tabs.close(item.id)} label:{Image(systemName:"xmark").font(.caption)}
                                     .accessibilityLabel("关闭设备 \(item.number)")
+                                #endif
                             }
                             .buttonStyle(.plain)
                             .padding(.horizontal,12).padding(.vertical,7)

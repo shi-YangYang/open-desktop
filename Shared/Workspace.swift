@@ -97,7 +97,7 @@ struct ClientWorkspace: View {
                         DevicesPane(compact:compact) { row,relay in
                             guard !locked, let viewer = tabs.items.first(where: { $0.id == tabs.selected })?.model else { return }
                             page = .control
-                            viewer.connect("",onlyRelay:relay,device:row.id)
+                            viewer.connect("",onlyRelay:relay,device:row)
                         } accept: { row, options in
                             #if os(macOS)
                             guard !locked else {return}

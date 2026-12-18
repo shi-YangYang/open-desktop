@@ -11,6 +11,7 @@ final class Viewer: ObservableObject {
     @Published private(set) var statistics = ""
     #if os(macOS)
     @Published private(set) var trend = SessionTrend()
+    let tabLabel = DesktopTabLabel()
     #endif
     @Published private(set) var supportsSound = false
     @Published private(set) var listening = false
@@ -45,15 +46,18 @@ final class Viewer: ObservableObject {
     private var selection = UUID()
     private var inputEpoch = UUID()
 
-    func connect(_ text:String, onlyRelay:Bool, name:String = "", device:String? = nil) {
+    func connect(_ text:String, onlyRelay:Bool, name:String = "", device:DeviceRow? = nil) {
         guard !active else { return }
+        #if os(macOS)
+        tabLabel.begin(device?.name ?? "")
+        #endif
         active = true
         status = device == nil ? "正在配对…" : "等待对方同意，45 秒内有效…"
         error = ""
         task = Task {
             do {
                 let link:Transport
-                if let device { link = try await Transport.request(device,onlyRelay:onlyRelay) }
+                if let device { link = try await Transport.request(device.id,onlyRelay:onlyRelay) }
                 else { link = try await Transport.viewer(text,onlyRelay:onlyRelay) }
                 var pendingName = name
                 guard !Task.isCancelled else {link.close();return}
@@ -304,6 +308,9 @@ final class Viewer: ObservableObject {
         socket?.close()
         socket = nil
         player.stop();listening=false;supportsSound=false
+        #if os(macOS)
+        tabLabel.end()
+        #endif
         active = false
         binding = ""; readOnly = false; inputPaused = false
         statistics = ""
@@ -461,9 +468,9 @@ struct Controller: View {
                         Text(relayOnly ? "画面和操作通过中转服务传输。" : "优先尝试 P2P 直连，无法直连时自动使用中转。")
                             .foregroundStyle(SparkStyle.muted).font(.callout).fixedSize(horizontal:false,vertical:true)
                         Button("开始远控") { connect() }.disabled(link.isEmpty || !binding.valid).buttonStyle(SparkButtonStyle())
-                        QuickDevices { id in
+                        QuickDevices { row in
                             binding = BindChoice()
-                            model.connect("",onlyRelay:relayOnly,device:id)
+                            model.connect("",onlyRelay:relayOnly,device:row)
                         }
                         #if os(iOS)
                         if Scanner.supported {
