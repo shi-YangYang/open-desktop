@@ -66,6 +66,7 @@ public final class Main extends Activity {
         workspace=new ClientWorkspace(this,code,relay,notice,update,this::connect,this::scan,()->access.logout());
         tabBar=new HorizontalScrollView(this);
         strip=new LinearLayout(this);tabBar.addView(strip);
+        strip.setPadding(dp(7),0,dp(7),0);
         tabBar.setVisibility(View.GONE);root.addView(tabBar);
         lobby=workspace.root;
         root.addView(lobby,new LinearLayout.LayoutParams(-1,0,1));
@@ -184,16 +185,19 @@ public final class Main extends Activity {
         workspace.sessions(!tabs.isEmpty());
         if(tabs.isEmpty()){getWindow().clearFlags(SESSION_FLAGS);return;}
         Button home=button(selected==null?"连接电脑":"＋ 连接",v->select(null));
-        home.setEnabled(selected!=null);strip.addView(home);
+        ClientStyle style=new ClientStyle(this);
+        style.sessionButton(home,false);
+        home.setEnabled(selected!=null);home.setSelected(selected==null);strip.addView(home);
         for(RemoteTab tab:tabs){
             Button item=button(tab.tabName(),v->{if(tab==selected)rename(tab);else select(tab);});
             item.setContentDescription(tab.tabDetail()+(tab==selected?"，点按备注":"，长按备注"));
             item.setTooltipText(tab.tabDetail()+" · 长按备注");
             item.setOnLongClickListener(v->{rename(tab);return true;});
-            item.setSingleLine(true);item.setMaxWidth(dp(146));
+            style.sessionButton(item,false);
+            item.setMaxWidth(dp(146));
             item.setEllipsize(android.text.TextUtils.TruncateAt.END);
             if(tab==selected){
-                item.setTextColor(ClientStyle.BLUE);item.setSelected(true);
+                item.setSelected(true);
                 item.post(()->{if(selected==tab)tabBar.smoothScrollTo(Math.max(0,item.getRight()-tabBar.getWidth()),0);});
             }
             strip.addView(item);

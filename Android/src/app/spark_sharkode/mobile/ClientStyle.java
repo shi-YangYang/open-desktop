@@ -69,6 +69,26 @@ final class ClientStyle {
         button.setPadding(host.dp(8),host.dp(8),host.dp(8),host.dp(8));
     }
 
+    // Keep a 48dp touch target; the inset is visual spacing, not a smaller hit area.
+    void sessionButton(Button button,boolean disconnect){
+        int[][] states={{-android.R.attr.state_enabled},{android.R.attr.state_selected},{}};
+        int[] foreground={MUTED,Color.WHITE,disconnect?0xffb6313e:INK};
+        int[] background={TINT,BLUE,disconnect?0xffffeeee:Color.WHITE};
+        int[] stroke={LINE,BLUE,disconnect?0xffffc9ce:LINE};
+        GradientDrawable face=rounded(Color.WHITE,10,false);
+        face.setColor(new ColorStateList(states,background));
+        face.setStroke(Math.max(1,host.dp(1)),new ColorStateList(states,stroke));
+        RippleDrawable ripple=new RippleDrawable(ColorStateList.valueOf(0x26002a99),face,null);
+        button.setBackground(new InsetDrawable(ripple,host.dp(3),host.dp(5),host.dp(3),host.dp(5)));
+        button.setStateListAnimator(null);
+        button.setTextColor(new ColorStateList(states,foreground));
+        button.setMinWidth(host.dp(48));button.setMinHeight(host.dp(48));
+        button.setSingleLine(true);
+        button.setTextSize(14);
+        button.setLetterSpacing(0);
+        button.setPadding(host.dp(12),host.dp(5),host.dp(12),host.dp(5));
+    }
+
     View mark(){
         View icon=new View(host){
             final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
