@@ -7,6 +7,7 @@ import android.widget.*;
 
 final class ClientWorkspace {
     final LinearLayout root;
+    final DeviceList devices;
     private final Main host;
     private final ClientStyle ui;
     private final LinearLayout rail,brand,control,settings,connectTab,settingsTab;
@@ -58,6 +59,7 @@ final class ClientWorkspace {
         TextView path=ui.detail(auto);
         control.addView(path);
         relay.setOnCheckedChangeListener((v,only)->path.setText(only?"画面和操作通过中转服务传输。":auto));
+        devices=new DeviceList(host,ui,control);
         Button start=host.button("开始远控",v->connect.run());
         Button scanButton=host.button("扫描二维码",v->scan.run());
         ui.button(start,true);ui.button(scanButton,false);
@@ -65,6 +67,7 @@ final class ClientWorkspace {
         ui.append(control,scanButton,10);
         notice.setTextColor(0xffb6313e);
         control.addView(notice);
+        devices.attachList(control);
 
         settings=host.column();
         ui.append(column,settings,16);

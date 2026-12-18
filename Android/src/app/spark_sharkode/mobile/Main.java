@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.*;
 import org.json.*;
+import session.DeviceCall;
 import session.Event;
 import session.Link;
 
@@ -23,6 +24,10 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private final ThreadPoolExecutor writer = new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(32));
     private volatile Link link;
+    private volatile DeviceCall request;
+    private boolean readOnly;
+    private HorizontalScrollView keys;
+    private LinearLayout text;
     private volatile Surface surface;
     private volatile int generation;
     private volatile PictureSource target=PictureSource.MAIN;
@@ -132,7 +137,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         stage.setOnTouchListener(this::touch);
         stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
         remote.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        HorizontalScrollView keys=new HorizontalScrollView(this);
+        keys=new HorizontalScrollView(this);
         LinearLayout row=new LinearLayout(this);
         String[] modes={"点按","右键","双击","拖动","滚动","指针"};
         Button mouse=button("点按 ▾",null);
@@ -143,7 +148,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
             row.addView(button(key.equals("space")?"空格":key.replace('|','+'),v->action("manualKey",key)));
         }
         keys.addView(row);remote.addView(keys);
-        LinearLayout text=new LinearLayout(this);
+        text=new LinearLayout(this);
         keyboard=input("在当前焦点输入文字");
         keyboard.setEnabled(false);
         text.addView(keyboard,new LinearLayout.LayoutParams(0,-2,1));
@@ -168,6 +173,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         lobby.setVisibility(ready?View.VISIBLE:View.GONE);
         if(updates!=null)updates.close();
         workspace.account(access.server(),access.authenticated());
+        workspace.devices.account(ready?access.account:null);
         updates=ready?new ClientUpdates(this,update,access):null;
     }
 
@@ -192,27 +198,46 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private void connect(){
         String text=code.getText().toString().trim();
         if(!text.startsWith("spark-sharkode://")){notice.setText("请填写完整配对链接。");return;}
-        if(connecting)return;
+        String bind=workspace.devices.bindingName();
+        if(bind==null){notice.setText("请填写本机名称，最多 32 个字符。");return;}
+        open(text,"",bind);
+    }
+    void connectDevice(String id){open("",id,"");}
+    private void open(String text,String device,String name){
+        if(connecting||!access.ready())return;
+        workspace.devices.resetChoice();
         connecting=true;
         int epoch=++generation;
         boolean only=relay.isChecked();
         code.setText("");
-        status.setText("正在配对…");
+        status.setText(device.isEmpty()?"正在配对…":"等待对方同意，45 秒内有效…");
         lobby.setVisibility(View.GONE);remote.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_SECURE);
-        reader.execute(()->read(epoch,text,only));
+        reader.execute(()->read(epoch,text,only,device,name));
     }
     private void ui(int epoch,Runnable r){
         runOnUiThread(()->{if(generation==epoch)r.run();});
     }
-    private void read(int epoch,String code,boolean only){
+    private void read(int epoch,String code,boolean only,String device,String name){
         StreamMeter meter=new StreamMeter();
         AvcViewer decoder=new AvcViewer(meter);
         ConcurrentSkipListMap<Long,Picture> pending=new ConcurrentSkipListMap<>();
         Link channel=null;
         String ending="连接已结束";
         try{
-            channel=access.account.openViewer(code,only);
+            if(device.isEmpty())channel=access.account.openViewer(code,only);
+            else{
+                DeviceCall pendingCall=access.account.requestDevice(device,only);
+                synchronized(this){
+                    if(generation!=epoch){pendingCall.cancel();return;}
+                    request=pendingCall;
+                }
+                try{channel=pendingCall.awaitConnection();}
+                finally{synchronized(this){if(request==pendingCall)request=null;}}
+            }
+            boolean restricted=!channel.allows("control");
+            boolean audioAllowed=channel.allows("sound");
+            boolean binding=!name.isEmpty()&&device.isEmpty();
             synchronized(this){if(epoch!=generation)return;link=channel;}
             meter.reset();
             meter.presentation=(stamp,rendered)->{
@@ -229,7 +254,16 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
                 String body=e.getBody(),kind=e.getKind();
                 if(kind.equals("ended")){ending=body;break;}
                 if(kind.equals("connected")){
-                    ui(epoch,this::connected);
+                    final Link currentLink=channel;
+                    boolean remember=binding;
+                    binding=false;
+                    ui(epoch,()->{
+                        readOnly=restricted;
+                        keys.setVisibility(readOnly?View.GONE:View.VISIBLE);
+                        text.setVisibility(readOnly?View.GONE:View.VISIBLE);
+                        connected();
+                        if(remember)workspace.devices.bind(currentLink,name);
+                    });
                 }else if(kind.equals("offline")){
                     decoder.close();pending.clear();
                     ui(epoch,()->{offline();status.setText(body);});
@@ -241,7 +275,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
                 }else if(kind.equals("aux")){
                     JSONObject ext=new JSONObject(body);
                     String op=ext.optString("type");
-                    if("hello".equals(op)&&ext.optBoolean("sound"))ui(epoch,()->sound.setVisibility(View.VISIBLE));
+                    if(audioAllowed&&"hello".equals(op)&&ext.optBoolean("sound"))ui(epoch,()->sound.setVisibility(View.VISIBLE));
                     if("audio".equals(op))audio.play(ext.optString("data"));
                     if("sound".equals(op)&&!ext.optBoolean("enabled"))ui(epoch,()->{
                         audio.stop();sound.setText("声音");
@@ -326,9 +360,9 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
             still.setVisibility(View.GONE);video.setAlpha(1f);
         }
         current=next.frame;imageWidth=w;imageHeight=h;
-        if(!keyboard.isEnabled())keyboard.setEnabled(true);
+        if(!readOnly&&!keyboard.isEnabled())keyboard.setEnabled(true);
         fit();
-        String label=(next.direct?"直连":"中转")+" · "+w+" × "+h;
+        String label=(readOnly?"仅查看 · ":"")+(next.direct?"直连":"中转")+" · "+w+" × "+h;
         if(!label.contentEquals(status.getText()))status.setText(label);
         send("shown",current.optString("id"));
     }
@@ -426,7 +460,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         }
     }
     private boolean action(String name,Object... values){
-        if(current==null)return false;
+        if(readOnly||current==null)return false;
         try{
             JSONObject args=new JSONObject();
             for(int i=0;i<values.length;i++)args.put("_"+i,values[i]);
@@ -472,6 +506,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     }
     private synchronized void disconnect(String why){
         generation++;connecting=false;
+        DeviceCall pending=request;request=null;if(pending!=null)pending.cancel();
         Link old=link;link=null;if(old!=null)old.close();
         offline();target=PictureSource.MAIN;
         keyboard.setText("");notice.setText(why);
@@ -488,7 +523,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         super.onConfigurationChanged(next);
         if(workspace!=null)workspace.resize();
     }
-    @Override protected void onResume(){super.onResume();if(access!=null)access.resume();}
-    @Override protected void onStop(){if(access!=null)access.pause();if(connecting)disconnect("已断开，请重新配对。");super.onStop();}
-    @Override protected void onDestroy(){if(access!=null)access.close();if(updates!=null)updates.close();writer.shutdownNow();reader.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();if(access!=null)access.resume();workspace.devices.foreground(true);}
+    @Override protected void onStop(){workspace.devices.foreground(false);if(access!=null)access.pause();if(connecting)disconnect("已断开，请重新配对。");super.onStop();}
+    @Override protected void onDestroy(){workspace.devices.close();if(access!=null)access.close();if(updates!=null)updates.close();writer.shutdownNow();reader.shutdownNow();super.onDestroy();}
 }
