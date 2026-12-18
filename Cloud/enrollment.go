@@ -23,6 +23,7 @@ type pairing struct {
 	toViewer, toHost       atomic.Uint64
 	id, session            string
 	binding, request       string
+	automatic              bool
 	registration           *registration
 	claim, host, viewer    [32]byte
 	hostLogin, viewerLogin [32]byte

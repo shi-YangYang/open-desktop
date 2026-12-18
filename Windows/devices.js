@@ -20,6 +20,9 @@ function takeDeviceName(role){
     };
   }
   function render(){
+    const armed=latest.filter(row=>row.role==='host'&&row.trustedUntil*1000>Date.now());
+    $('armed-banner').hidden=!armed.length;
+    $('armed-banner').querySelector('span').textContent=armed.map(row=>row.viewer+' 至 '+new Date(row.trustedUntil*1000).toLocaleTimeString()).join('、');
     const requests=latest.filter(row=>row.request&&row.role==='host');
     $('requests').hidden=!requests.length||locked;
     $('device-tab').toggleAttribute('data-waiting',!!requests.length);
@@ -45,6 +48,18 @@ function takeDeviceName(role){
         if(confirm('解除与「'+name+'」的绑定？相关连接将立即断开。'))act('forget',row);
       });
       if(!host)button('连接','',()=>openRemote({device:row.id,relayOnly:$('relay-only').checked}),!online||locked);
+      if(host){
+        if(row.trustedUntil*1000>Date.now()){
+          detail.textContent+=' · 无人值守至 '+new Date(row.trustedUntil*1000).toLocaleString();
+          button('撤销无人值守','light',()=>act('disarm',row));
+        }else{
+          const hours=document.createElement('select');
+          hours.setAttribute('aria-label','授权时长');
+          for(const n of [1,8,24])hours.add(new Option(n+' 小时',n));
+          tools.append(hours);
+          button('授权无人值守','light',()=>act('arm',row,Number(hours.value)),locked);
+        }
+      }
       if(host&&row.request){
         const prompt=document.createElement('p');
         prompt.textContent='此设备请求查看桌面并控制键鼠，同意仅对本次有效。';
@@ -66,29 +81,32 @@ function takeDeviceName(role){
       const rows=await res.json();
       if(stamp!==version)return;
       if(!Array.isArray(rows))throw Error();
+      const trusted=rows.find(row=>row.role==='host'&&row.request&&row.trustedUntil*1000>Date.now());
+      if(trusted&&!locked){await act('automatic',trusted);return;}
       if(JSON.stringify(rows)!==JSON.stringify(latest)||!list.childNodes.length){
         latest=rows;render();
       }
       $('device-error').textContent='';
     }catch{
-      if(stamp===version){latest=[];render();$('device-error').textContent='暂时无法获取设备状态，正在重试。';}
+      if(stamp===version){latest=latest.filter(row=>row.role==='host'&&row.trustedUntil*1000>Date.now()).map(row=>({...row,request:'',viewerOnline:false}));render();$('device-error').textContent='暂时无法获取设备状态，正在重试。';}
     }finally{
       if(enabled&&stamp===version)timer=setTimeout(refresh,6000);
     }
   }
-  async function act(op,row){
+  async function act(op,row,hours=0){
     if(busy||!enabled)return;
     busy=true;++version;render();
     let message='';
     try{
-      const res=await fetch('devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,id:row.id,request:row.request})});
+      const res=await fetch('devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,id:row.id,request:row.request,hours})});
       if(!res.ok)throw Error();
-      if(op==='accept')selectPage(false);
+      if(op==='accept'||op==='automatic')selectPage(false);
       await statusNow();
     }catch{message='操作未完成，请检查设备或重新请求。';}
     finally{
       busy=false;
-      render();await refresh();
+      render();
+      if(op==='automatic')timer=setTimeout(refresh,6000);else await refresh();
       if(message)$('device-error').textContent=message;
     }
   }
@@ -106,6 +124,7 @@ function takeDeviceName(role){
       for(const role of ['viewer','host'])takeDeviceName(role);
     }
   };
+  $('disarm-all').onclick=async()=>{await changeShare('stop','');await refresh();};
   $('device-refresh').onclick=refresh;
   $('show-request').onclick=$('device-tab').onclick=()=>{selectPage(false,false,true);refresh();};
 })();

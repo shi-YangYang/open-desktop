@@ -117,6 +117,71 @@ func (f *deviceFixture) request() (string, chan answerResult, *session.DeviceCal
 	f.t.Fatal("missing request")
 	return "", nil, nil
 }
+func TestExplicitTimeLimitedApproval(t *testing.T) {
+	f := pairDevices(t)
+	id := f.device
+	req, done, _ := f.request()
+	if _, err := f.host.OpenAuthorized(id, req); err == nil {
+		t.Fatal("binding itself granted unattended control")
+	}
+	if err := f.viewer.AuthorizeDevice(id, 1); err == nil {
+		t.Fatal("remote side armed host")
+	}
+	if err := f.host.AuthorizeDevice(id, 48); err == nil {
+		t.Fatal("unbounded grant")
+	}
+	if err := f.host.AuthorizeDevice(id, 1); err != nil {
+		t.Fatal(err)
+	}
+	before, err := f.host.Devices()
+	if err != nil || !strings.Contains(before, "trustedUntil") {
+		t.Fatal("authorization not visible", err)
+	}
+	f.host.ClearApprovals()
+	if _, err := f.host.OpenAuthorized(id, req); err == nil {
+		t.Fatal("local stop did not disarm")
+	}
+	if err = f.host.AuthorizeDevice(id, 1); err != nil {
+		t.Fatal(err)
+	}
+	host, err := f.host.OpenAuthorized(id, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	viewer := <-done
+	if viewer.err != nil {
+		t.Fatal(viewer.err)
+	}
+	defer viewer.link.Close()
+	next(t, host, "connected")
+	next(t, viewer.link, "connected")
+	f.g.mu.Lock()
+	var present bool
+	for _, p := range f.g.devices {
+		if p.automatic && p.binding == id && time.Until(p.expiry) <= time.Hour {
+			present = true
+		}
+	}
+	f.g.mu.Unlock()
+	if !present {
+		t.Fatal("missing relay deadline")
+	}
+	if err = f.host.AuthorizeDevice(id, 0); err != nil {
+		t.Fatal(err)
+	}
+	if raw, e := f.host.Devices(); e != nil || strings.Contains(raw, "trustedUntil") {
+		t.Fatal("authorization retained")
+	}
+	f.g.mu.Lock()
+	defer f.g.mu.Unlock()
+	for _, p := range f.g.devices {
+		if p.automatic {
+			t.Fatal("automatic grant survived revoke")
+		}
+	}
+}
+
 func TestRememberedDeviceApproval(t *testing.T) {
 	f := pairDevices(t)
 	disk, e := os.ReadFile(filepath.Join(f.dir, "devices", f.device+".json"))

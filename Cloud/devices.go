@@ -56,6 +56,11 @@ type deviceEntry struct {
 	deviceRecord
 	seen    [2]time.Time
 	pending *deviceRequest
+	arm     unattended
+}
+type unattended struct {
+	login, proof [32]byte
+	until        time.Time
 }
 type directory struct {
 	// Lock order: directory -> gateway. Never wait for disk under gateway.mu.
@@ -72,10 +77,12 @@ type deviceView struct {
 	ViewerOnline bool      `json:"viewerOnline"`
 	Role         string    `json:"role,omitempty"`
 	Request      string    `json:"request,omitempty"`
+	TrustedUntil int64     `json:"trustedUntil,omitempty"`
 }
-type deviceProof struct{ ID, Token string }
+type deviceProof struct{ ID, Token, Approval string }
 type deviceInput struct {
 	ID, Name, Token, Request, Role string
+	Hours                          int
 	Proofs                         []deviceProof
 }
 
@@ -153,7 +160,7 @@ func (g *gateway) deviceRoutes(mux *http.ServeMux) {
 	if g.registry.root == "" {
 		return
 	}
-	for _, op := range []string{"bind", "presence", "request", "collect", "accept", "decline", "cancel", "unbind"} {
+	for _, op := range []string{"bind", "presence", "request", "collect", "accept", "decline", "cancel", "unbind", "arm", "automatic"} {
 		mux.HandleFunc("POST /v1/enroll/"+op, func(w http.ResponseWriter, r *http.Request) {
 			var in deviceInput
 			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
@@ -202,6 +209,9 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 			}
 			e.seen[side] = now
 			row := e.view(now)
+			if side == hostSide && now.Before(e.arm.until) && e.arm.login == login && matches(e.arm.proof, proof.Approval) {
+				row.TrustedUntil = e.arm.until.Unix()
+			}
 			row.Role = []string{"host", "viewer"}[side]
 			if q := e.pending; side == hostSide && q != nil && q.room == nil && now.Before(q.expires) {
 				row.Request = q.id
@@ -232,6 +242,27 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 		if err := g.unbind(e); err != nil {
 			return 500, nil
 		}
+		return 204, nil
+	}
+	if op == "arm" {
+		if side != hostSide || in.Hours != 0 && !slices.Contains([]int{1, 8, 24}, in.Hours) {
+			return 403, nil
+		}
+		if in.Hours == 0 {
+			e.arm = unattended{}
+			g.mu.Lock()
+			for _, p := range g.devices {
+				if p.binding == e.ID && p.automatic {
+					g.remove(p)
+				}
+			}
+			g.mu.Unlock()
+			return 204, nil
+		}
+		if !validProof(in.Token) {
+			return 400, nil
+		}
+		e.arm = unattended{login: login, proof: digest(in.Token), until: now.Add(time.Duration(in.Hours) * time.Hour)}
 		return 204, nil
 	}
 	if !deviceID(in.Request) {
@@ -316,7 +347,11 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 		close(q.changed)
 		return 204, nil
 	}
-	if op != "accept" {
+	if op == "automatic" {
+		if e.arm.login != login || !now.Before(e.arm.until) || !matches(e.arm.proof, in.Token) {
+			return 403, nil
+		}
+	} else if op != "accept" {
 		return 400, nil
 	}
 	g.mu.Lock()
@@ -329,6 +364,12 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	}
 	token := secret()
 	p := &pairing{id: uuid.NewString(), session: uuid.NewString(), created: now.UTC(), expiry: now.Add(8 * time.Hour), connectBy: q.expires, host: digest(token), viewer: q.token, hostLogin: login, viewerLogin: q.login, claimed: make(chan struct{}), done: make(chan struct{}), binding: e.ID, request: q.id}
+	if op == "automatic" {
+		p.automatic = true
+		if p.expiry.After(e.arm.until) {
+			p.expiry = e.arm.until
+		}
+	}
 	close(p.claimed)
 	g.devices[p.id] = p
 	p.timer = time.AfterFunc(time.Until(p.deadline()), func() { g.expire(p) })

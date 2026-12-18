@@ -32,6 +32,7 @@ type Account struct {
 	cancel                context.CancelFunc
 	expires               time.Time
 	retrying              bool
+	arms                  map[string]approval
 }
 
 // Set by the client build scripts, not by the end user's environment.
@@ -137,6 +138,7 @@ func loginServer(input string) (string, error) {
 }
 
 func (a *Account) reset(reason string) {
+	a.arms = nil
 	if a.cancel != nil {
 		a.cancel()
 	}

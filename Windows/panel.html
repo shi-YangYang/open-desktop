@@ -125,6 +125,8 @@ section{width:min(100%,670px);margin:auto}
 #device-list .online{color:var(--green)}
 #device-list .tools{justify-content:flex-end}
 #device-list .forget{margin-right:auto;color:var(--red)}
+#armed-banner{margin-bottom:12px;background:#fff1dd;color:#804900;padding:7px 14px;border-radius:12px}
+#armed-banner button{color:var(--red);font-weight:600}
 #requests{margin-bottom:14px}
 #requests button{width:100%;font-size:14px;background:#e4f0ff;color:#2149be}
 #bind-state,#device-error{overflow-wrap:anywhere;margin-bottom:14px}
@@ -181,11 +183,12 @@ section{width:min(100%,670px);margin:auto}
   <main>
     <h1 id="page-title">共享本机</h1>
     <p id="local-service" role="status">本机服务暂时无响应，正在重试。若持续断开，请重新打开程序。</p>
+    <div id="armed-banner" hidden><strong>无人值守已授权</strong> · <span></span> <button class="text" id="disarm-all">全部撤销并停止共享</button></div>
     <div id="requests" hidden><button id="show-request"></button></div>
     <p id="bind-state" role="status"></p>
     <section id="device" hidden>
       <div class="card">
-        <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>已绑定设备</h2><small>在两端配对前勾选「绑定设备」。绑定后再次连接仍需对方同意。</small></div></div>
+        <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>已绑定设备</h2><small>在两端配对前勾选「绑定设备」。绑定后默认逐次确认。无人值守须在被控端单独授权，仅在本次运行且桌面已解锁时可用。</small></div></div>
         <p id="device-error" role="alert"></p>
         <div id="device-list"></div>
         <button id="device-refresh" class="light">刷新设备</button>
@@ -454,7 +457,8 @@ async function statusNow() {
     window.deviceStatus?.(data);
     if(data.active || data.installed)selectPage(false);
     $('state').toggleAttribute('data-live',data.active);
-    $('state').textContent = data.status;
+    $('state').textContent = (data.trusted?'已授权无人值守 · ':'')+data.status;
+    $('stop').textContent=data.trusted?'停止共享并撤销无人值守授权':'停止共享';
     $('pair').hidden = data.active || !!data.installed;
     $('updates').hidden = data.active;
     if(data.installed) {

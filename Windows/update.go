@@ -191,7 +191,7 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	m, server := p.update.offer, p.update.server
-	if m == nil || p.update.busy || p.update.checking || p.link != nil || p.opening || p.viewers != 0 || p.update.installed != "" || input.Version != m.Version || input.Signature != m.Signature {
+	if m == nil || p.update.busy || p.update.checking || p.link != nil || p.opening || p.confirming || p.viewers != 0 || p.update.installed != "" || input.Version != m.Version || input.Signature != m.Signature {
 		p.mu.Unlock()
 		writeUpdate(w, 409, object{"error": "请先停止共享，并重新检查更新。"})
 		return

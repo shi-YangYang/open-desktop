@@ -45,7 +45,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 			return
 		}
 		p.mu.Lock()
-		if p.link != nil || p.opening || p.viewers >= 1 || p.update.busy || p.update.installed != "" {
+		if p.link != nil || p.opening || p.confirming || p.viewers >= 1 || p.update.busy || p.update.installed != "" {
 			p.mu.Unlock()
 			_ = ws.WriteJSON(object{"kind": "ended", "body": "请先结束本机共享、远程连接或更新。"})
 			return

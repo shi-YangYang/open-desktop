@@ -19,28 +19,35 @@ var page []byte
 // Only the local, randomly addressed control panel may start a session. No key
 // is saved. Starting, closing the tab or pressing Stop invalidates old work.
 type panel struct {
-	account     *session.Account
-	openBrowser func(string) error
-	update      updater
-	mu          sync.Mutex
-	desktop     desktop
-	last        time.Time
-	status      string
-	generation  int
-	opening     bool
-	viewers     int
-	codec       encoderBridge
-	binding     string
-	link        *session.Link
-	cancel      context.CancelFunc
-	done        chan struct{}
-	qr          string
+	account       *session.Account
+	openBrowser   func(string) error
+	update        updater
+	mu            sync.Mutex
+	desktop       desktop
+	last          time.Time
+	status        string
+	generation    int
+	opening       bool
+	viewers       int
+	codec         encoderBridge
+	binding       string
+	trusted       bool
+	confirmDevice func(string, int) bool
+	confirming    bool
+	link          *session.Link
+	cancel        context.CancelFunc
+	done          chan struct{}
+	qr            string
 }
 
 func (p *panel) stop() {
 	p.mu.Lock()
 	p.generation++
 	p.opening = false
+	p.trusted = false
+	if p.account != nil {
+		p.account.ClearApprovals()
+	}
 	if p.cancel != nil {
 		p.cancel()
 	}
@@ -62,16 +69,16 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	p.openHost(w, r, input.BindName, func() (*session.Link, error) {
+	p.openHost(w, r, input.BindName, false, func() (*session.Link, error) {
 		return p.account.OpenHost(input.Server, input.Key)
 	})
 }
 
 func (p *panel) busy() bool {
-	return p.link != nil || p.opening || p.viewers != 0 || p.update.busy || p.update.installed != ""
+	return p.link != nil || p.opening || p.confirming || p.viewers != 0 || p.update.busy || p.update.installed != ""
 }
 
-func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, open func() (*session.Link, error)) {
+func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, trusted bool, open func() (*session.Link, error)) {
 	p.mu.Lock()
 	if p.busy() {
 		p.mu.Unlock()
@@ -105,6 +112,7 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, op
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	p.link, p.cancel, p.done = link, cancel, done
+	p.trusted = trusted
 	p.status = "等待设备连接"
 	if invite := link.Invite(); invite != "" {
 		p.status = "等待配对"
@@ -128,6 +136,7 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, op
 		if p.generation == id {
 			p.link, p.cancel, p.done = nil, nil, nil
 			p.qr = ""
+			p.trusted = false
 		}
 		p.mu.Unlock()
 	}()
@@ -161,7 +170,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 			download = object{"received": task.Received(), "size": offer.Size}
 		}
 		status := object{
-			"download": download, "viewers": p.viewers, "binding": p.binding,
+			"download": download, "viewers": p.viewers, "binding": p.binding, "trusted": p.trusted,
 			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
 			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
 		}

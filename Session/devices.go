@@ -156,7 +156,8 @@ func (a *Account) Devices() (string, error) {
 	}
 	proofs := make([]map[string]string, 0, len(d.devices))
 	for _, v := range d.devices {
-		proofs = append(proofs, map[string]string{"id": v.ID, "token": v.Token})
+		arm := a.approvalFor(v.ID)
+		proofs = append(proofs, map[string]string{"id": v.ID, "token": v.Token, "approval": arm.proof})
 	}
 	var rows []struct {
 		ID           string `json:"id"`
@@ -164,6 +165,7 @@ func (a *Account) Devices() (string, error) {
 		Host         string `json:"host"`
 		Viewer       string `json:"viewer"`
 		Request      string `json:"request,omitempty"`
+		TrustedUntil int64  `json:"trustedUntil,omitempty"`
 		HostOnline   bool   `json:"hostOnline"`
 		ViewerOnline bool   `json:"viewerOnline"`
 	}
@@ -175,7 +177,13 @@ func (a *Account) Devices() (string, error) {
 		return "", invalidResponse
 	}
 	seen := map[string]bool{}
-	for _, v := range rows {
+	for i, v := range rows {
+		arm := a.approvalFor(v.ID)
+		if v.Role != "host" || arm.proof == "" || v.TrustedUntil <= time.Now().Unix() {
+			rows[i].TrustedUntil = 0
+		} else {
+			rows[i].TrustedUntil = min(v.TrustedUntil, arm.until.Unix())
+		}
 		own, err := d.lookup(v.ID)
 		if err != nil || v.Role != own.Role || seen[v.ID] {
 			return "", invalidResponse
@@ -204,6 +212,7 @@ func (a *Account) ForgetDevice(id string) error {
 	if err != nil {
 		return err
 	}
+	a.clearApproval(id)
 	err = enroll(d.ctx, d.endpoint, "unbind", v.Token, d.token, map[string]string{"id": id}, nil)
 	if err != nil && !errors.Is(err, expired) {
 		return err
