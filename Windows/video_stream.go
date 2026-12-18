@@ -10,7 +10,7 @@ import (
 
 type videoDesktop interface {
 	videoReady() bool
-	runVideo(context.Context, string, func(screenContext, []byte, [][]byte) error) error
+	runVideo(context.Context, string, capturePlan, func(screenContext, []byte, [][]byte) error) error
 }
 
 var invalidVideo = errors.New("invalid AVC stream")
@@ -117,51 +117,24 @@ func decodeFLV(r io.Reader, push func([]byte, [][]byte) error) error {
 
 var sampleClock = time.Now()
 
-type qualityKey struct{}
-
-func videoProfile(ctx context.Context) (int, string) {
-	switch ctx.Value(qualityKey{}) {
-	case "direct-fast":
-		return 960, "2200k"
-	case "relay-auto":
-		return 1280, "1050k"
-	case "relay-low":
-		return 960, "550k"
-	case "smooth":
-		return 1280, "1650k"
-	case "hd":
-		return 2560, "8000k"
-	case "original":
-		return 4096, "16000k"
-	default:
-		return 1600, "3500k"
-	}
-}
-
 // Shared with the synthetic Media Foundation acceptance check. Capture
 // inputs are deliberately separate from the encoder and muxer arguments.
-func videoEncoderArgs(relay, compat, fast bool, rate string) []string {
+func videoEncoderArgs(relay, compat bool, rate string) []string {
 	var args []string
-	gop := "30"
+	gop := "60"
 	if !relay {
 		gop = "15"
 		if compat {
 			gop = "8"
 		}
 	}
-	if fast {
-		gop = "12"
-	}
 	if relay {
 		args = append(args, "-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t-prev_forced_t,1))")
 	} else {
 		// Limit by elapsed capture time as well as frames. A 15-frame
 		// GOP can last over a second when capture slows down. Keep the
-		// existing 60/30 fps cadence, no extra frames on a quiet desktop.
+		// requested capture cadence, no extra frames on a quiet desktop.
 		interval := "0.249"
-		if fast {
-			interval = "0.199"
-		}
 		expr := "expr:if(isnan(prev_forced_t),1,gte(t-prev_forced_t,if(lt(n_forced,3),0.199," + interval + ")))"
 		args = append(args, "-force_key_frames", expr)
 	}

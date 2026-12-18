@@ -8,25 +8,30 @@ import (
 	"time"
 )
 
+const fullHDEdge = 1920
+
 type stillProfile struct {
-	edge    float64
-	quality int
-	cache   *pixelCache
+	edge      float64
+	automatic bool
+	quality   int
+	cache     *pixelCache
 }
 
 func jpegProfile(mode string) stillProfile {
 	switch mode {
 	case "relay-low":
-		return stillProfile{edge: 960, quality: 48}
+		return stillProfile{edge: fullHDEdge, quality: 48}
 	case "relay-auto":
-		return stillProfile{edge: 1280, quality: 58}
+		return stillProfile{edge: fullHDEdge, quality: 58}
 	default:
-		return stillProfile{edge: 1800, quality: 65}
+		return stillProfile{edge: fullHDEdge, quality: 65}
 	}
 }
 
-type relayCaptureKey struct{}
-type pacedVideoKey struct{}
+type capturePlan struct {
+	mode    string
+	bitrate int
+}
 
 // Filter before encoding, not after: AVC delta frames must keep their references.
 func relayFilter(fps int) string {
@@ -37,7 +42,7 @@ func mode(l *session.Link) string {
 	if l.Direct() {
 		return "direct"
 	}
-	if l.Bitrate() < 800000 {
+	if l.Bitrate() < 2_000_000 {
 		return "relay-low"
 	}
 	return "relay-auto"
@@ -46,18 +51,16 @@ func (h *host) stream(ctx context.Context, l *session.Link, epoch, target string
 	d, ok := h.desktop.(videoDesktop)
 	for ok && ctx.Err() == nil && tuning(ctx).Codec != "jpeg" && d.videoReady() {
 		quality := mode(l)
-		video := context.WithValue(ctx, qualityKey{}, quality)
-		if quality != "direct" {
-			video = context.WithValue(video, relayCaptureKey{}, true)
-			video = context.WithValue(video, pacedVideoKey{}, true)
-		}
+		// A native helper cannot change rate without restarting its GOP.
+		// Snapshot the same negotiated budget as the WebCodecs path.
+		plan := capturePlan{mode: quality, bitrate: l.Bitrate()}
 		reconfigure := false
 		var failure error
-		_ = d.runVideo(video, target, func(sc screenContext, data []byte, sets [][]byte) error {
+		_ = d.runVideo(ctx, target, plan, func(sc screenContext, data []byte, sets [][]byte) error {
 			if ctx.Err() != nil {
 				return context.Canceled
 			}
-			if mode(l) != quality {
+			if rate := l.Bitrate(); mode(l) != quality || rate < plan.bitrate*3/4 || rate > plan.bitrate*3/2 {
 				reconfigure = true
 				return context.Canceled
 			}
@@ -158,23 +161,19 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 	return ctx.Err()
 }
 
+// Leave headroom for capture, pacing and display jitter. A slow ACK should
+// change compression first, not keep resizing the decoder during a scroll.
 func captureFPS(quality string, avc bool) int {
-	if avc {
-		switch quality {
-		case "direct":
-			return 30
-		case "relay-low":
-			return 12
-		default:
-			return 24
-		}
+	if !avc {
+		// JPEG is a compatibility path. It also obeys the byte window.
+		return 30
 	}
 	switch quality {
 	case "direct":
-		return 20
+		return 60
 	case "relay-low":
-		return 5
+		return 36
 	default:
-		return 10
+		return 48
 	}
 }

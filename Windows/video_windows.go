@@ -38,12 +38,12 @@ func verifiedVideoHelper() string {
 }
 func videoHelper() string            { return localEncoder.ready(time.Now(), verifiedVideoHelper) }
 func (*winDesktop) videoReady() bool { return videoHelper() != "" }
-func (d *winDesktop) runVideo(parent context.Context, target string, emit func(screenContext, []byte, [][]byte) error) error {
+func (d *winDesktop) runVideo(parent context.Context, target string, plan capturePlan, emit func(screenContext, []byte, [][]byte) error) error {
 	wakeDisplayForView()
-	return d.captureVideo(parent, target, emit, false, parent.Value(relayCaptureKey{}) == true)
+	return d.captureVideo(parent, target, plan, emit, false, plan.mode != "direct")
 }
 
-func (d *winDesktop) captureVideo(parent context.Context, target string, emit func(screenContext, []byte, [][]byte) error, compat, dedup bool) error {
+func (d *winDesktop) captureVideo(parent context.Context, target string, plan capturePlan, emit func(screenContext, []byte, [][]byte) error, compat, dedup bool) error {
 	helperPath := videoHelper()
 	if helperPath == "" {
 		return invalidVideo
@@ -91,22 +91,9 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, emit fu
 	if w <= 0 || h <= 0 {
 		return invalidVideo
 	}
-	edge, rate := videoProfile(parent)
 	t := tuning(parent)
-	if t.Quality != "" || t.Edge > 0 {
-		edge = int(t.profile(parent.Value(qualityKey{}).(string)).edge)
-		base, _ := strconv.Atoi(strings.TrimSuffix(rate, "k"))
-		rate = strconv.Itoa(t.rate(base*1000)/1000) + "k"
-	}
-	if w > edge || h > edge {
-		if w >= h {
-			h = h * edge / w
-			w = edge
-		} else {
-			w = w * edge / h
-			h = edge
-		}
-	}
+	rate := strconv.Itoa(t.rate(plan.bitrate))
+	w, h = t.profile(plan.mode).dimensions(w, h)
 	w = w / 2 * 2
 	h = h / 2 * 2
 	if w < 2 || h < 2 {
@@ -117,14 +104,7 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, emit fu
 	// Source selection is a validated native handle; never substitute the display
 	// for a closed or protected window. The software MF encoder also works on PCs
 	// without an accessible hardware encoder.
-	fps := 60
-	if parent.Value(pacedVideoKey{}) == true {
-		fps = 30
-		if parent.Value(qualityKey{}) == "relay-low" {
-			fps = 24
-		}
-	}
-	fps = t.fps(fps, true)
+	fps := t.fps(captureFPS(plan.mode, true), true)
 	format := "format=nv12"
 	if dedup {
 		format = relayFilter(fps)
@@ -139,7 +119,7 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, emit fu
 	if dedup {
 		args = append(args, "-fps_mode", "vfr")
 	}
-	args = append(args, videoEncoderArgs(parent.Value(relayCaptureKey{}) == true, compat, parent.Value(qualityKey{}) == "direct-fast", rate)...)
+	args = append(args, videoEncoderArgs(plan.mode != "direct", compat, rate)...)
 	cmd := exec.CommandContext(ctx, helperPath, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, e := cmd.StdoutPipe()
@@ -191,11 +171,11 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, emit fu
 		if _, check := geometryNow(); check == nil {
 			if dedup {
 				// Older bundled helpers may lack mpdecimate. Preserve the original source.
-				return d.captureVideo(parent, target, emit, compat, false)
+				return d.captureVideo(parent, target, plan, emit, compat, false)
 			}
 			if hwnd != 0 {
 				if !compat {
-					return d.captureVideo(parent, target, emit, true, parent.Value(relayCaptureKey{}) == true)
+					return d.captureVideo(parent, target, plan, emit, true, plan.mode != "direct")
 				}
 			} else {
 				localEncoder.failed(time.Now())
