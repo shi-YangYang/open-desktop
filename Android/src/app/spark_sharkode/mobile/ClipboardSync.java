@@ -17,6 +17,7 @@ import org.json.JSONException;
  * Do not send clipboard history or load data from another app's URI. */
 final class ClipboardSync {
     private final Main host;
+    private final java.util.function.Predicate<String> send;
     private final ClipboardManager board;
     private final Button button;
     private final ClipboardManager.OnPrimaryClipChangedListener watcher=this::changed;
@@ -24,7 +25,8 @@ final class ClipboardSync {
     private String last;
     private AlertDialog confirm;
 
-    ClipboardSync(Main host,LinearLayout bar) {
+    ClipboardSync(Main host,LinearLayout bar,java.util.function.Predicate<String> send) {
+        this.send=send;
         this.host=host;
         board=host.getSystemService(ClipboardManager.class);
         button=host.button("剪贴板",v->toggle());
@@ -34,7 +36,7 @@ final class ClipboardSync {
     private void toggle(){
         if(enabled||requested){
             stop();
-            host.auxiliary("{\"type\":\"clipState\",\"enabled\":false}");
+            send.test("{\"type\":\"clipState\",\"enabled\":false}");
             return;
         }
         if(!available)return;
@@ -42,7 +44,7 @@ final class ClipboardSync {
             .setMessage("仅在当前会话中同步双方新复制的文本，可能包含敏感信息。")
             .setNegativeButton("取消",null)
             .setPositiveButton("开启",(d,id)->{
-                if(available&&host.auxiliary("{\"type\":\"clipState\",\"enabled\":true}")){
+                if(available&&send.test("{\"type\":\"clipState\",\"enabled\":true}")){
                     requested=true;
                     button.setText("取消同步");
                 }
@@ -55,7 +57,7 @@ final class ClipboardSync {
         if(confirm!=null){confirm.dismiss();confirm=null;}
     }
     void pause(){
-        if(requested||enabled)host.auxiliary("{\"type\":\"clipState\",\"enabled\":false}");
+        if(requested||enabled)send.test("{\"type\":\"clipState\",\"enabled\":false}");
         stop();
     }
     void reset(){
@@ -100,7 +102,7 @@ final class ClipboardSync {
             String text=data.getItemAt(0).getText().toString();
             if(!valid(text)||text.equals(last))return;
             String msg=new JSONObject().put("type","clipText").put("text",text).toString();
-            if(msg.getBytes(StandardCharsets.UTF_8).length<65000&&host.auxiliary(msg))last=text;
+            if(msg.getBytes(StandardCharsets.UTF_8).length<65000&&send.test(msg))last=text;
         }catch(JSONException|SecurityException ignored){}
     }
 }

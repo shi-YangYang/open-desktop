@@ -169,6 +169,12 @@ final class ClientWorkspace {
         health.setText(message);
     }
 
+    void sessions(boolean open){
+        settingsTab.setEnabled(!open);
+        settingsTab.setAlpha(open?0.45f:1f);
+        if(open&&settingsTab.isSelected())select(false);
+    }
+
     void account(String server,boolean signed){
         endpoint.setText(server);
         identity.setText(signed?"已通过钉钉验证":"未要求企业登录");

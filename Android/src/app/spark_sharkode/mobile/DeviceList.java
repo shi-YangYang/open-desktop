@@ -95,7 +95,7 @@ final class DeviceList {
                 String status=!enabled?"已停用":(online?"在线":"离线")+(rights.getBoolean("control")?"":" · 仅查看");
                 item.addView(style.detail(status+" · "+id.substring(0,8)));
                 LinearLayout tools=new LinearLayout(host);
-                Button join=host.button("连接",v->host.connectDevice(id));
+                Button join=host.button("连接",v->host.connectDevice(id,label));
                 join.setEnabled(enabled&&online);
                 tools.addView(join);
                 tools.addView(host.button("解除绑定",v->remove(id,label)));
