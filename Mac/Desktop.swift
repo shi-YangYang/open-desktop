@@ -480,17 +480,17 @@ final class MacDesktop: DesktopIO {
         config.ignoreShadowsSingleWindow = true
         config.ignoreGlobalClipSingleWindow = true
         let pinned = frame.pinned != nil
-        let edge = PeerCapture.picture.maxEdge(pinned ? 2560 : 1800)
-        let scale = min(CGFloat(filter.pointPixelScale), edge / max(frame.bounds.width, frame.bounds.height))
-        config.width = max(2, Int(frame.bounds.width * scale))
-        config.height = max(2, Int(frame.bounds.height * scale))
+        let size = CaptureFrameBudget.dimensions(frame.bounds.size, density: CGFloat(filter.pointPixelScale),
+            settings: PeerCapture.picture, normal: pinned ? 2560 : 1920)
+        config.width = size.width
+        config.height = size.height
         config.showsCursor = true
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         let bitmap = NSBitmapImageRep(cgImage: image)
         let initial: Double = PeerCapture.quality == .smooth ? 0.48 : PeerCapture.quality == .original ? 0.9 :
             PeerCapture.quality == .hd || pinned ? 0.84 : 0.66
         for quality in [initial, min(initial,0.58), 0.4] {
-            if let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality]), jpeg.count < 1_400_000 {
+            if let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality]), jpeg.count <= CaptureFrameBudget.jpegLimit {
                 return (jpeg, frame)
             }
         }
@@ -963,14 +963,30 @@ final class MacDesktop: DesktopIO {
     }
 }
 
-// Raw AVC size, before the encrypted relay envelope or RTP packetization.
-// Original/HD keyframes routinely exceed the JPEG history budget. Reserve
-// room for the keyframe and its references without growing the queue forever.
+// Budget encoded samples, not raw screen buffers. A full automatic relay
+// GOP spans 1.5 s; 480 kB would evict the IDR before the next one arrives.
 struct CaptureFrameBudget {
     static let maxUnit = WindowVideoSample.maxUnitBytes
-    static func history(video:Bool, mediaTrack:Bool, highQuality:Bool, detailed:Bool)->Int {
-        if video && (mediaTrack || highQuality) {return mediaTrack ? 2_500_000 : 1_800_000}
-        return detailed ? 1_200_000 : 480_000
+    static let jpegLimit = 1_400_000
+    static func history(video: Bool, mediaTrack: Bool) -> Int {
+        guard video else { return jpegLimit }
+        return mediaTrack ? 2_500_000 : 1_800_000
+    }
+
+    static func dimensions(_ bounds: CGSize, density: CGFloat, settings: PictureSettings,
+                           normal: CGFloat) -> (width: Int, height: Int) {
+        let long = max(bounds.width, bounds.height)
+        let short = min(bounds.width, bounds.height)
+        guard short > 0 else { return (2, 2) }
+        var scale = settings.maxEdge(normal) / long
+        // Keep all 1080 lines on wide displays. Never enlarge a small source
+        // or override a lower resolution selected by the viewer.
+        if settings.quality == .auto && settings.edge == 0 {
+            scale = min(3840 / long, max(scale, 1080 / short))
+        }
+        scale = min(density, scale)
+        func even(_ side: CGFloat) -> Int { max(2, Int(side * scale + 1e-7) / 2 * 2) }
+        return (even(bounds.width), even(bounds.height))
     }
 }
 
@@ -981,7 +997,7 @@ struct DirectVideoBudget {
     private var changed = -Double.infinity
     private var current: Int?
     mutating func rate(compact: Bool, refresh: Bool, now: Double, manualRate:Int?=nil, oversized:Bool=false) -> Int? {
-        let maximum = manualRate ?? (compact ? 1_650_000 : 4_000_000)
+        let maximum = manualRate ?? (compact ? 4_200_000 : 6_000_000)
         let minimum = manualRate == nil ? (compact ? 700_000 : 1_800_000) : 4_000_000
         if oversized {
             current=max(minimum,(current ?? maximum)/2)
@@ -1141,7 +1157,6 @@ private final class ReadingStream: NSObject, SCStreamOutput {
     let title: String
     let settings = PeerCapture.picture
     let quality = PeerCapture.quality
-    let paceVideo = PeerCapture.paceVideo
     let prioritizeFrames = PeerCapture.prioritizeFrames
     let compactVideo = PeerCapture.compactVideo
     let mediaTrack = PeerCapture.mediaTrack
@@ -1153,7 +1168,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
     func matches(_ id: String, video: Bool) -> Bool {
         self.id == id && self.video == video && detailed == PeerCapture.detailed &&
         relayed == (PeerCapture.relayBitrate != nil) && mediaTrack == PeerCapture.mediaTrack &&
-        prioritizeFrames == PeerCapture.prioritizeFrames && paceVideo == PeerCapture.paceVideo &&
+        prioritizeFrames == PeerCapture.prioritizeFrames &&
         compactVideo == PeerCapture.compactVideo && quality == PeerCapture.quality && settings == PeerCapture.picture
     }
     private let codec: VTCompressionSession?
@@ -1203,22 +1218,22 @@ private final class ReadingStream: NSObject, SCStreamOutput {
             return (overlap.width * overlap.height, screen.maximumFramesPerSecond)
         }
         let compactVideo = PeerCapture.compactVideo
-        // A direct viewer may ask for fewer pixels without lowering capture cadence.
+        // Capture at display cadence. A 30 Hz request can slip to 20 Hz when
+        // ScreenCaptureKit coalesces slightly early callbacks.
         let fast = video && PeerCapture.prioritizeFrames
-        let defaultFPS = fast ? 60 : compactVideo ? (PeerCapture.paceVideo ? 30 : 45) : min(120, max(60, displays.max(by: { $0.0 < $1.0 })?.1 ?? 60))
+        let defaultFPS = fast || compactVideo ? 60 : min(120, max(60, displays.max(by: { $0.0 < $1.0 })?.1 ?? 60))
         let fps = settings.fps == 0 ? defaultFPS : settings.fps
         targetFPS = Int32(fps)
         let config = SCStreamConfiguration()
         let mode = PeerCapture.quality
-        historyLimit=CaptureFrameBudget.history(video:video,mediaTrack:PeerCapture.mediaTrack,
-            highQuality:mode == .original || mode == .hd,detailed:PeerCapture.detailed)
-        let edge = settings.maxEdge(fast ? (compactVideo ? 960 : 1280) : compactVideo ? 1280 : PeerCapture.detailed ? 2560 : 1920)
-        let scale = min(CGFloat(filter.pointPixelScale), (video ? edge : 1200) / max(bounds.width, bounds.height))
-        config.width = max(2, Int(bounds.width * scale) / 2 * 2)
-        config.height = max(2, Int(bounds.height * scale) / 2 * 2)
+        historyLimit = CaptureFrameBudget.history(video: video, mediaTrack: PeerCapture.mediaTrack)
+        let size = CaptureFrameBudget.dimensions(bounds.size, density: CGFloat(filter.pointPixelScale),
+            settings: settings, normal: PeerCapture.detailed ? 2560 : 1920)
+        config.width = size.width
+        config.height = size.height
         config.ignoreShadowsSingleWindow = true
         config.ignoreGlobalClipSingleWindow = true
-        config.minimumFrameInterval = CMTime(value: 1, timescale: video ? targetFPS : 24)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: video ? targetFPS : min(30, targetFPS))
         config.pixelFormat = video ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA
         // Keep SDR conversion stable when WindowServer adds/removes the opaque panels.
         let displayVideo = video && (id == "$main-display" || id.hasPrefix("$display-"))
@@ -1232,6 +1247,8 @@ private final class ReadingStream: NSObject, SCStreamOutput {
             // have independent limits, especially manual original quality.
             let allowIdle = PeerCapture.mediaTrack && PeerCapture.relayBitrate == nil &&
                 mode == .auto && !compactVideo && !fast && !PeerCapture.detailed
+            let directRate = PeerCapture.detailed ? 8_000_000 : 6_000_000
+            let initialRate = PeerCapture.relayBitrate ?? settings.bitrate(directRate)
             var capped = false
             func makeEncoder(lowLatency: Bool) -> VTCompressionSession? {
                 var session: VTCompressionSession?
@@ -1245,16 +1262,19 @@ private final class ReadingStream: NSObject, SCStreamOutput {
                 }
                 var properties: [CFString: Any] = [kVTCompressionPropertyKey_RealTime: true, kVTCompressionPropertyKey_AllowFrameReordering: false,
                     kVTCompressionPropertyKey_ProfileLevel: lowLatency && !PeerCapture.mediaTrack ? kVTProfileLevel_H264_ConstrainedHigh_AutoLevel : kVTProfileLevel_H264_Main_AutoLevel,
-                    kVTCompressionPropertyKey_ExpectedFrameRate: fps, kVTCompressionPropertyKey_AverageBitRate: fast ? (compactVideo ? 2_200_000 : 3_500_000) : mode == .original ? 16_000_000 : mode == .hd ? 8_000_000 : compactVideo ? 1_650_000 : PeerCapture.detailed ? 8_000_000 : 4_000_000]
-                if compactVideo && !fast { properties[kVTCompressionPropertyKey_DataRateLimits] = [300_000,1] }
+                    kVTCompressionPropertyKey_ExpectedFrameRate: fps,
+                    kVTCompressionPropertyKey_AverageBitRate: initialRate]
+                if compactVideo {
+                    properties[kVTCompressionPropertyKey_DataRateLimits] = [initialRate / 5, 1]
+                }
                 guard VTSessionSetProperties(session, propertyDictionary: properties as CFDictionary) == noErr else {
                     VTCompressionSessionInvalidate(session)
                     return nil
                 }
                 // Without a short rate window the encoder can spend all the
                 // idle credit in the first scroll. Keep the real capture PTS.
-                if allowIdle, let rate = properties[kVTCompressionPropertyKey_AverageBitRate] as? Int {
-                    let limits = [VideoPictureGate.burstBytes(rate), 1] as CFArray
+                if allowIdle {
+                    let limits = [VideoPictureGate.burstBytes(initialRate), 1] as CFArray
                     capped = VTSessionSetProperty(session,key:kVTCompressionPropertyKey_DataRateLimits,value:limits) == noErr
                 }
                 guard VTCompressionSessionPrepareToEncodeFrames(session) == noErr else {
@@ -1265,6 +1285,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
             }
             guard let session = makeEncoder(lowLatency: false) ?? makeEncoder(lowLatency: true) else { throw LinkError("视频编码器未就绪。") }
             codec = session
+            appliedRate = initialRate
             idleDirect = capped
         } else { codec = nil; idleDirect = false }
         sourceFilter = filter
@@ -1502,7 +1523,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         }
         let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
         guard let jpeg = context.jpegRepresentation(of: CIImage(cvPixelBuffer: buffer), colorSpace: colorSpace,
-                                                     options: [quality: 0.5]), jpeg.count <= 480_000 else { return }
+                                                     options: [quality: 0.5]), jpeg.count <= CaptureFrameBudget.jpegLimit else { return }
         append(Sample(bytes: jpeg, time: now))
     }
 

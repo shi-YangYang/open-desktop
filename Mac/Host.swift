@@ -260,7 +260,10 @@ final class Host: ObservableObject {
 
     private func publish(_ target:String,epoch:UUID,socket:Transport) async throws {
         var cursor = 0.0
-        var jpeg = PeerCapture.picture.codec == "jpeg"
+        let forceJPEG = PeerCapture.picture.codec == "jpeg"
+        let jpegFPS = PeerCapture.picture.fps == 0 ? 30 : min(30, PeerCapture.picture.fps)
+        let jpegPeriod = Duration.nanoseconds(1_000_000_000 / jpegFPS)
+        var retryVideo = ContinuousClock.now
         var lastPicture = ContinuousClock.now
         var nextSweep = lastPicture + .seconds(1)
         var lastMode: Bool?
@@ -277,16 +280,18 @@ final class Host: ObservableObject {
                 continue
             }
             let direct = budget.direct != 0
+            let started = ContinuousClock.now
+            // A transient VideoToolbox failure must not leave this session
+            // on still images forever. Explicit JPEG stays in that mode.
+            var jpeg = forceJPEG || started < retryVideo
             var samples: [(DesktopFrame,FrameContext)] = []
             if !jpeg {
                 do {
                     samples = try await PeerCapture.$mediaTrack.withValue(direct) {
                         try await PeerCapture.$relayBitrate.withValue(direct ? nil : PeerCapture.picture.bitrate(Int(budget.bitrate))) {
                             try await PeerCapture.$compactVideo.withValue(!direct) {
-                                try await PeerCapture.$paceVideo.withValue(!direct) {
-                                    try await PeerCapture.$refreshVideo.withValue(budget.keyframe != 0) {
-                                        try await desktop.readingFrames(window:target,after:cursor,video:true)
-                                    }
+                                try await PeerCapture.$refreshVideo.withValue(budget.keyframe != 0) {
+                                    try await desktop.readingFrames(window:target,after:cursor,video:true)
                                 }
                             }
                         }
@@ -294,6 +299,7 @@ final class Host: ObservableObject {
                 } catch {
                     try Task.checkCancellation()
                     desktop.stopReading()
+                    retryVideo = .now + .seconds(15)
                     jpeg = true
                 }
             }
@@ -312,7 +318,7 @@ final class Host: ObservableObject {
             if samples.isEmpty {
                 if ContinuousClock.now - lastPicture > .seconds(4) {
                     desktop.stopReading()
-                    jpeg = true
+                    retryVideo = .now + .seconds(15)
                     lastMode = nil
                 }
                 try await Task.sleep(for:.milliseconds(8))
@@ -333,13 +339,17 @@ final class Host: ObservableObject {
                 try await socket.send("frame",json:info,data:frame.avcPayload ?? frame.jpeg)
                 cursor = stamp
                 lastPicture = .now
-                if (lastMode != direct || jpeg && !status.hasSuffix("JPEG")), epoch == instance {
+                if (lastMode != direct || jpeg != status.hasSuffix("JPEG")), epoch == instance {
                     status = "正在共享 · " + (direct ? "直连" : "中转") + (jpeg ? " · JPEG" : " · H.264")
                     lastMode = direct
                 }
                 if socket.budget.wantsFrame == 0 { break }
             }
-            if jpeg { try await Task.sleep(for:.milliseconds(direct ? 125 : 250)) }
+            if jpeg {
+                try await Task.sleep(until: started + jpegPeriod, clock: .continuous)
+            } else {
+                lastJPEG = nil
+            }
         }
     }
 }

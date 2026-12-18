@@ -41,7 +41,12 @@ struct PictureSettings: Codable, Equatable {
         switch quality {case .auto:return normal;case .smooth:return 960;case .hd:return 2560;case .original:return 3840}
     }
     func bitrate(_ rate:Int)->Int {
-        switch quality {case .auto:return rate;case .smooth:return max(400_000,rate*2/3);case .hd:return rate*2;case .original:return rate*3}
+        switch quality {
+        case .auto: return rate
+        case .smooth: return max(400_000, rate * 2 / 3)
+        case .hd: return min(8_000_000, rate * 2)
+        case .original: return min(16_000_000, rate * 3)
+        }
     }
 }
 
@@ -50,7 +55,6 @@ enum PeerCapture {
     @TaskLocal static var quality:RemoteQuality = .auto
     @TaskLocal static var compactVideo = false
     @TaskLocal static var prioritizeFrames = false
-    @TaskLocal static var paceVideo = false
     @TaskLocal static var relayBitrate: Int?
     @TaskLocal static var refreshVideo = false
     @TaskLocal static var detailed = false
