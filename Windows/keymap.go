@@ -19,7 +19,7 @@ var virtualKeys = func() map[string]uint16 {
 		"Backspace": 8, "⌫": 8, "Tab": 9, "Enter": 13, "↩": 13, "NumpadEnter": 13, "Pause": 19, "CapsLock": 20, "Escape": 27, "Esc": 27,
 		"Space": 32, "space": 32, "PageUp": 33, "PageDown": 34, "End": 35, "Home": 36, "ArrowLeft": 37, "←": 37, "ArrowUp": 38, "↑": 38, "ArrowRight": 39, "→": 39, "ArrowDown": 40, "↓": 40,
 		"PrintScreen": 44, "Insert": 45, "Delete": 46, "Del": 46, "MetaLeft": 91, "MetaRight": 92, "ContextMenu": 93,
-		"NumpadMultiply": 106, "NumpadAdd": 107, "NumpadComma": 108, "NumpadSubtract": 109, "NumpadDecimal": 110, "NumpadDivide": 111,
+		"NumpadMultiply": 106, "NumpadAdd": 107, "NumpadComma": 108, "NumpadSubtract": 109, "NumpadDecimal": 110, "NumpadDivide": 111, "NumpadEqual": 187,
 		"NumLock": 144, "ScrollLock": 145, "ShiftLeft": 160, "ShiftRight": 161, "ControlLeft": 162, "ControlRight": 163, "AltLeft": 164, "AltRight": 165,
 		"BrowserBack": 166, "BrowserForward": 167, "BrowserRefresh": 168, "BrowserStop": 169, "BrowserSearch": 170, "BrowserFavorites": 171, "BrowserHome": 172,
 		"AudioVolumeMute": 173, "AudioVolumeDown": 174, "AudioVolumeUp": 175, "MediaTrackNext": 176, "MediaTrackPrevious": 177, "MediaStop": 178, "MediaPlayPause": 179,
