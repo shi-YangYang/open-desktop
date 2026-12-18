@@ -538,6 +538,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         if(chooser!=null){chooser.dismiss();chooser=null;}
         closePicker();
         online=false;resumeAfterList=false;
+        keyboard.setText("");
         leaveFocus();
         source.setEnabled(false);
         problem.setVisibility(View.GONE);
@@ -554,6 +555,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         else if(problem.getVisibility()==View.VISIBLE)retry.setVisibility(View.VISIBLE);
     }
     private void pausePicture(String detail){
+        keyboard.setText("");
         clearFrame();
         resumeAfterList=false;
         status.setText("画面已暂停");
@@ -674,7 +676,6 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         DeviceCall pending=request;request=null;if(pending!=null)pending.cancel();
         Link old=link;link=null;if(old!=null)old.close();
         offline();files.close();
-        keyboard.setText("");
         writer.shutdownNow();reader.shutdownNow();
         host.ended(this,why);
     }
