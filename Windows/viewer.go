@@ -90,7 +90,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 					return
 				}
 				switch m.Kind {
-				case "file", "tune":
+				case "file", "tune", "sound":
 					if parseAux(m.Body).Type == m.Kind && len(m.Body) < 65000 {
 						_ = l.Send("aux", m.Body, nil)
 					}

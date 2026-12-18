@@ -74,6 +74,7 @@ type host struct {
 	options   shareOptions
 	clip      *clipHub
 	side      *sideChannel
+	audio     *audioHub
 	tuning    videoTuning
 	instance  string
 	frames    map[string]screenContext
@@ -173,6 +174,9 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 	if h.side != nil {
 		defer h.side.stop(l)
 	}
+	if h.audio != nil {
+		defer h.audio.detach(l)
+	}
 	var extended bool
 	var known map[string]bool
 	for ctx.Err() == nil {
@@ -192,6 +196,9 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 		case "offline":
 			extended = false
 			h.options = shareOptions{}
+			if h.audio != nil {
+				h.audio.detach(l)
+			}
 			if h.side != nil {
 				h.side.stop(l)
 			}
@@ -213,6 +220,9 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 				extended = true
 				if h.clip != nil && h.options.Clipboard {
 					h.clip.enable(l)
+				}
+				if h.audio != nil && h.options.Sound {
+					h.audio.arm(l)
 				}
 				_ = sendAux(l, h.capabilities(l))
 				if h.side != nil {

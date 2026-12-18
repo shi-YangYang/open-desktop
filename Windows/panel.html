@@ -237,6 +237,7 @@ section{width:min(100%,670px);margin:auto}
           <div class="tools">
             <select class="targets" aria-label="共享画面" disabled></select>
             <button class="light reload" disabled>刷新</button>
+            <button class="light sound" hidden>收听声音</button>
             <button class="light clip" hidden>开启剪贴板</button>
             <button class="light tune" hidden aria-expanded="false">画质</button>
             <button class="light keys" aria-expanded="false">键盘</button>
@@ -283,6 +284,7 @@ section{width:min(100%,670px);margin:auto}
           </div>
           <label class="checkline"><input type="checkbox" id="allow-clipboard">允许本次双向同步新复制的文本（不含历史记录）</label>
           <label class="checkline"><input type="checkbox" id="allow-files">允许本次双向传输文件（每个文件须确认）</label>
+          <label class="checkline"><input type="checkbox" id="allow-sound">允许对方收听系统声音（所有应用，不含麦克风）</label>
           <button class="wide" id="start">开启共享</button>
         </form>
         <div id="active" hidden>
@@ -291,6 +293,7 @@ section{width:min(100%,670px);margin:auto}
             <div><h3>用控制端扫码配对</h3><span id="remaining" role="timer"></span><p>也可以粘贴一次性链接。链接包含密钥，请勿转发。</p><button id="copy" class="light">复制配对链接</button></div>
           </div>
           <div id="host-tools" hidden></div>
+          <button id="sound-stop" class="light" hidden>撤销系统声音授权</button>
           <button id="clip-stop" class="light" hidden>关闭本次文本剪贴板同步</button>
           <button id="stop" class="wide">停止共享</button>
         </div>
@@ -514,6 +517,8 @@ async function statusNow() {
       $('updates').hidden=true;
     }
     $('active').hidden = !data.active;
+    $('sound-stop').hidden=!data.sound;
+    $('sound-stop').textContent=data.playing?'正在共享系统声音 · 立即关闭':'撤销系统声音授权';
     $('clip-stop').hidden=!data.clipboard;
     window.hostTools?.(data.side);
     showInvite(data,started);
@@ -543,11 +548,12 @@ async function changeShare(op,body){
 }
 $('pair').onsubmit=event=>{
   event.preventDefault();
-  const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked,files:$('allow-files').checked}});
+  const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked,files:$('allow-files').checked,sound:$('allow-sound').checked}});
   $('secret').value='';
-  $('allow-clipboard').checked=$('allow-files').checked=false;
+  $('allow-clipboard').checked=$('allow-files').checked=$('allow-sound').checked=false;
   changeShare('start',body);
 };
+$('sound-stop').onclick=async()=>{await fetch('sound-stop',{method:'POST'});await statusNow();};
 $('clip-stop').onclick=async()=>{await fetch('clip-stop',{method:'POST'});await statusNow();};
 $('stop').onclick=()=>changeShare('stop');
 $('copy').onclick=async()=>{if(!invitation||Date.now()>=invitationUntil){clearInvite();return;}

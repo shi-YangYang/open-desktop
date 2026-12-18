@@ -69,7 +69,9 @@ function takeDeviceName(role){
         clip.type='checkbox';label.className='checkline';label.append(clip,'允许文本剪贴板');card.append(label);
         const files=document.createElement('input'),fileLabel=document.createElement('label');
         files.type='checkbox';fileLabel.className='checkline';fileLabel.append(files,'允许文件传输');card.append(fileLabel);
-        button('同意本次','',()=>act('accept',row,0,{clipboard:clip.checked,files:files.checked}),locked);
+        const sound=document.createElement('input'),soundLabel=document.createElement('label');
+        sound.type='checkbox';soundLabel.className='checkline';soundLabel.append(sound,'允许共享所有系统声音（不含麦克风）');card.append(soundLabel);
+        button('同意本次','',()=>act('accept',row,0,{clipboard:clip.checked,files:files.checked,sound:sound.checked}),locked);
       }
       card.prepend(title,detail);card.append(tools);
       list.append(card);

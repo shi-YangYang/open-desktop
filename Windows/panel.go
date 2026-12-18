@@ -34,6 +34,7 @@ type panel struct {
 	trusted       bool
 	clip          clipHub
 	side          sideChannel
+	audio         audioHub
 	confirmDevice func(string, int) bool
 	confirming    bool
 	link          *session.Link
@@ -129,7 +130,7 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 		defer close(done)
 		defer cancel()
 		defer link.Close()
-		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side, audio: &p.audio}
 		host.run(ctx, link, func(message string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
@@ -176,7 +177,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 			download = object{"received": task.Received(), "size": offer.Size}
 		}
 		status := object{
-			"download": download, "viewers": p.viewers, "binding": p.binding, "trusted": p.trusted, "clipboard": p.clip.enabled(p.link), "side": p.side.current(p.link),
+			"download": download, "viewers": p.viewers, "binding": p.binding, "trusted": p.trusted, "clipboard": p.clip.enabled(p.link), "side": p.side.current(p.link), "sound": p.audio.allowed(p.link), "playing": p.audio.playing(p.link),
 			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
 			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
 		}
@@ -189,6 +190,16 @@ func (p *panel) handler(addr, route string) http.Handler {
 	mux.HandleFunc("POST "+route+"updates/check", p.signedIn(p.checkUpdate))
 	mux.HandleFunc("POST "+route+"updates/install", p.signedIn(p.installUpdate))
 	mux.HandleFunc("POST "+route+"updates/cancel", p.signedIn(p.cancelUpdate))
+	mux.HandleFunc("POST "+route+"sound-stop", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		l := p.link
+		p.mu.Unlock()
+		if l != nil {
+			p.audio.detach(l)
+			_ = sendAux(l, object{"type": "sound", "enabled": false, "revoked": true})
+		}
+		w.WriteHeader(204)
+	}))
 	mux.HandleFunc("POST "+route+"clip-stop", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		l := p.link

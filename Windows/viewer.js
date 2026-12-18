@@ -59,6 +59,18 @@ class Viewer {
       this.preferences={type:'tune',quality:form.quality.value,edge:Number(form.edge.value),fps:Number(form.fps.value),codec:form.codec.value};
       this.send('tune',JSON.stringify(this.preferences));
     };
+    this.sound=this.find('.sound');
+    this.sound.onclick=async()=>{
+      if(this.audio){this.stopAudio();return;}
+      try{
+        const audio=this.audio=new AudioContext({latencyHint:'interactive'});
+        await audio.resume();
+        if(audio!==this.audio)return;
+        this.nextSound=0;
+        this.sound.textContent='停止收听';
+        this.send('sound',JSON.stringify({type:'sound',enabled:true}));
+      }catch{this.stopAudio(false);this.warn.textContent='无法启动本机音频播放。';}
+    };
     this.clip=this.find('.clip');
     this.clip.onclick=()=>{
       const enable=!this.syncing;
@@ -103,6 +115,7 @@ class Viewer {
   close(reason=''){
     if(this.closed)return;
     this.releaseKeys();
+    this.stopAudio();
     window.removeEventListener('blur',this.releaseKeys);
     this.closed=true;
     this.files?.dispose();
@@ -134,6 +147,8 @@ class Viewer {
     }else if(kind==='offline'){
       this.files?.dispose();this.files=null;
       this.tune.hidden=this.quality.hidden=true;
+      this.stopAudio(false);
+      this.sound.hidden=true;
       this.clip.hidden=true;
       this.setClipboard(false);
       this.online=false;
@@ -159,17 +174,49 @@ class Viewer {
       this.resuming=false;
     }
   }
+  stopAudio(notify=true){
+    if(!this.audio)return;
+    this.audio.close().catch(()=>{});
+    this.audio=null;
+    this.sound.textContent='收听声音';
+    if(notify)this.send('sound',JSON.stringify({type:'sound',enabled:false}));
+  }
+  playAudio(data){
+    const ctx=this.audio;
+    if(!ctx||ctx.state!=='running'||typeof data!=='string'||data.length>900)return;
+    if(this.nextSound-ctx.currentTime>0.18)return;
+    let bytes;
+    try{bytes=atob(data);}catch{return;}
+    if(bytes.length!==640)return;
+    const buffer=ctx.createBuffer(1,640,16000),pcm=buffer.getChannelData(0);
+    for(let i=0;i<640;i++){
+      const u=255^bytes.charCodeAt(i);
+      const value=(((u&15)*8+132)<<((u>>4)&7))-132;
+      pcm[i]=(u&128?-value:value)/32768;
+    }
+    const source=ctx.createBufferSource();
+    source.buffer=buffer;source.connect(ctx.destination);
+    const when=Math.max(ctx.currentTime+0.025,this.nextSound);
+    source.start(when);this.nextSound=when+0.04;
+  }
   setClipboard(enabled){
     this.syncing=enabled;
     this.clip.textContent=enabled?'停止同步剪贴板':'开启剪贴板';
   }
   aux(msg){
     if(msg.type==='hello'){
+      this.sound.hidden=!msg.sound;
       this.tune.hidden=!msg.tune;
       if(msg.tune&&this.preferences)this.send('tune',JSON.stringify(this.preferences));
       this.physical=msg.keyboard==='physical';
       this.clip.hidden=!msg.clipboard;
       this.setClipboard(false);
+    }else if(msg.type==='sound'){
+      if(!msg.enabled)this.stopAudio(false);
+      if(msg.revoked)this.sound.hidden=true;
+      if(msg.error)this.warn.textContent=msg.error;
+    }else if(msg.type==='audio'){
+      this.playAudio(msg.data);
     }else if(msg.type==='tuned'){
       this.quality.hidden=true;
       this.tune.setAttribute('aria-expanded','false');
