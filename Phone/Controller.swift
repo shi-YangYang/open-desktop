@@ -19,7 +19,7 @@ final class Viewer: ObservableObject {
     @Published private(set) var canTune = false
     private var resumeAfterList = false
     private var canSuspend = false
-    private var visibleTab = true
+    @Published private(set) var visibleTab = true
     private var suspended = false
 
     // Window identifiers can be reused. Never switch to a different window
@@ -145,7 +145,7 @@ final class Viewer: ObservableObject {
         let epoch = selection
         do {
             let info = try event.decode(FrameInfo.self)
-            guard online, !suspended, pictureIssue.isEmpty, !resumeAfterList, info.source == selected.id else {
+            guard online, visibleTab, !suspended, pictureIssue.isEmpty, !resumeAfterList, info.source == selected.id else {
                 try await link.send("seen",info.id.uuidString)
                 return
             }
@@ -191,15 +191,14 @@ final class Viewer: ObservableObject {
     }
     func activateTab(_ visible:Bool) {
         visibleTab=visible
-        if !visible { clipboard.stop() }
+        if !visible { clipboard.stop(); clearFrame() }
         if !visible && listening {toggleSound()}
         guard online,canSuspend,let socket else {return}
         if visible && suspended {
             suspended=false;resumeAfterList=true
-            Task {try? await socket.send("list","spark-desktop/2")}
+            Task {try? await socket.send("list")}
         } else if !visible && !suspended {
             suspended=true
-            clearFrame()
             Task {try? await socket.send("suspend")}
         }
     }
@@ -238,7 +237,7 @@ final class Viewer: ObservableObject {
         }
     }
     func send(_ gesture:Gesture) {
-        guard !readOnly, let frame = current, let link = socket, online else {return}
+        guard visibleTab, !suspended, !readOnly, let frame = current, let link = socket, online else {return}
         let action = DesktopAction(id:UUID(),instance:frame.instance,frame:frame.id,gesture:gesture)
         if case .pointerMove = gesture, case .pointerMove = queue.last?.gesture { _ = queue.popLast() }
         guard queue.count < 24 else {error = "网络繁忙，请稍后操作。";return}
@@ -446,7 +445,10 @@ struct Controller: View {
             }.pickerStyle(.segmented).labelsHidden()
             ScrollView(.horizontal, showsIndicators:false) {
                 HStack {
-                    ForEach(["Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a","⌘|x","⌘|s","⌘|f","⌘|⇧|z","Home","End","PageUp","PageDown","Del","Insert","⌥|Tab","⌃|⇧|Esc","inputSource"] + (1...20).map { "F\($0)" },id:\.self) {key in
+                    HardwareKeyboard(available:model.visibleTab && model.image != nil && scene == .active) {
+                        model.send(.manualKey($0))
+                    }
+                    ForEach(["Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a","⌘|x","⌘|s","⌘|f","⌘|⇧|z","Home","End","PageUp","PageDown","Del","Insert","⌥|Tab","⌃|⇧|Esc","inputSource","⌥|F4","Win|d"] + (1...24).map { "F\($0)" },id:\.self) {key in
                         Button(key == "space" ? "空格" : key.replacingOccurrences(of:"|",with:"+")) {
                             model.send(.manualKey(key))
                         }
