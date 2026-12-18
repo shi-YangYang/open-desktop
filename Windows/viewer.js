@@ -101,6 +101,7 @@ class Viewer {
     this.releaseKeys?.();
     this.generation++;
     this.info=this.down=null;
+    this.updateInput();
     this.msg.textContent=message;
     this.msg.hidden=false;
     this.canvas.hidden=true;
@@ -230,10 +231,9 @@ class Viewer {
   aux(msg){
     if(msg.type==='hello'){
       this.virtual=!!msg.virtual;
+      if(msg.readOnly&&!this.readOnly)this.releaseKeys();
       this.readOnly=!!msg.readOnly;
-      this.find('.keys').hidden=this.readOnly;
-      this.find('.read-only').hidden=!this.readOnly;
-      if(this.readOnly)this.find('.keyboard').hidden=true;
+      this.updateInput();
       this.canSuspend=!!msg.suspend;
       if(this.backgrounded)this.background(true);
       this.sound.hidden=!msg.sound;
@@ -390,20 +390,49 @@ class Viewer {
     this.frames.set(item.id,item);
     this.decoder.decode(new EncodedVideoChunk({type:sets.length?'key':'delta',timestamp:item.id,data:annexB(bytes,sets)}));
   }
+  get canInput(){
+    return this.info&&this.online&&!this.closed&&!this.suspended&&!this.backgrounded&&
+      !this.inputPaused&&!this.readOnly&&!this.root.hidden&&!$('control').hidden;
+  }
+  updateInput(){
+    const locked=this.readOnly||this.inputPaused;
+    const toggle=this.find('.pause-input'),state=this.find('.input-state');
+    toggle.hidden=!this.online||this.readOnly;
+    toggle.textContent=this.inputPaused?'恢复键鼠':'暂停键鼠';
+    toggle.setAttribute('aria-pressed',String(this.inputPaused));
+    this.find('.read-only').hidden=!this.readOnly;
+    this.find('.keys').hidden=locked;
+    state.hidden=!this.online||!locked;
+    state.textContent=this.readOnly?'仅查看':this.inputPaused?'键鼠已暂停':'';
+    this.canvas.setAttribute('aria-label',locked?'远程画面，'+state.textContent:'远程画面，点击后可操作键鼠');
+    if(locked){
+      this.find('.keyboard').hidden=true;
+      this.find('.keys').setAttribute('aria-expanded','false');
+      this.find('.type-text input').value='';
+    }
+  }
   gesture(name,...values){
-    if(this.readOnly||!this.info||this.root.hidden||$('control').hidden)return;
+    if(!this.canInput)return;
     const gesture={[name]:Object.fromEntries(values.map((v,i)=>['_'+i,v]))};
     this.send('action',JSON.stringify({id:crypto.randomUUID(),instance:this.info.instance,frame:this.info.id,gesture}));
   }
   bindInput(){
     const c=this.canvas;
+    this.inputPaused=false;
+    this.find('.pause-input').onclick=()=>{
+      if(this.readOnly||!this.online||this.closed)return;
+      // Release held physical keys before blocking all further gestures.
+      this.releaseKeys();
+      this.inputPaused=!this.inputPaused;
+      this.updateInput();
+    };
     const pos=e=>{
       const r=c.getBoundingClientRect(),unit=x=>Math.max(0,Math.min(1,x));
       return [unit((e.clientX-r.left)/r.width),unit((e.clientY-r.top)/r.height)];
     };
     c.oncontextmenu=e=>e.preventDefault();
     c.onpointerdown=e=>{
-      if(!e.isPrimary||![0,2].includes(e.button))return;
+      if(!this.canInput||!e.isPrimary||![0,2].includes(e.button))return;
       c.focus({preventScroll:true});c.setPointerCapture(e.pointerId);
       this.down={id:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,start:pos(e)};
     };
@@ -417,17 +446,19 @@ class Viewer {
     };
     c.onlostpointercapture=c.onpointercancel=()=>{this.down=null;};
     c.onpointermove=e=>{
-      if(this.down||!e.isPrimary||e.timeStamp-this.lastMove<24)return;
+      if(!this.canInput||this.down||!e.isPrimary||e.timeStamp-this.lastMove<24)return;
       this.lastMove=e.timeStamp;this.gesture('pointerMove',...pos(e));
     };
     c.addEventListener('wheel',e=>{
       e.preventDefault();
+      if(!this.canInput)return;
       const pixels=e.deltaMode===1?32:e.deltaMode===2?c.clientHeight:1;
       const d=Math.round(-e.deltaY*pixels*10000/c.clientHeight);
       if(d)this.gesture('scrollPixels',...pos(e),Math.min(12000,Math.max(-12000,d)));
     },{passive:false});
     const down=new Set();
     this.releaseKeys=()=>{
+      this.down=null;
       for(const code of down)this.gesture('keyEvent',code,false);
       down.clear();
     };
@@ -437,11 +468,11 @@ class Viewer {
       if(down.delete(e.code)){e.preventDefault();this.gesture('keyEvent',e.code,false);}
     };
     c.onkeydown=e=>{
-      if(e.isComposing||e.keyCode===229||e.key==='Process'||e.key==='Dead')return;
+      if(!this.canInput||e.isComposing||e.keyCode===229||e.key==='Process'||e.key==='Dead')return;
       const simple={Enter:'↩',Backspace:'⌫',Delete:'Del',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Escape:'Esc',Space:'space',
         Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',Backquote:'`'};
       if(this.physical&&e.code&&!['Unidentified','Fn'].includes(e.code)){
-        if(e.code==='Delete'&&e.ctrlKey&&e.altKey)return;
+        if(e.code==='Delete'&&e.ctrlKey&&e.altKey||e.repeat&&!down.has(e.code))return;
         e.preventDefault();down.add(e.code);
         this.gesture('keyEvent',e.code,true);return;
       }
@@ -469,7 +500,7 @@ class Viewer {
     const form=this.find('.type-text'),input=form.querySelector('input');
     form.onsubmit=e=>{
       e.preventDefault();
-      if(!this.info||!input.value)return;
+      if(!this.canInput||!input.value)return;
       this.gesture('manualText',input.value);input.value='';
     };
   }

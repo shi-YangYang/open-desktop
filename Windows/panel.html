@@ -108,6 +108,8 @@ section{width:min(100%,670px);margin:auto}
 .tools button,.tools select{font:inherit;font-size:14px;border-radius:9px;min-height:36px;padding:7px 11px}
 .tools select{max-width:min(55%,320px);color:var(--ink);background:white;border:1px solid var(--line)}
 .tools .end{background:var(--red);margin-left:auto}
+.pause-input[aria-pressed="true"]{background:#fff1d6;color:#874707}
+.stage .input-state{align-self:start;justify-self:end;margin:10px 12px;padding:4px 10px;border-radius:14px;background:#142032dc;color:#fff;font-size:13px;pointer-events:none;z-index:1}
 .stage{background:#142032;display:grid;place-items:center;border-radius:14px;height:max(260px,calc(100dvh - 250px));overflow:hidden;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .stage>*{grid-area:1/1}
 .stage p{color:#e2ecff;text-align:center;padding:8px 20px}
@@ -253,6 +255,7 @@ section{width:min(100%,670px);margin:auto}
             <button class="light clip" hidden>开启剪贴板</button>
             <button class="light tune" hidden aria-expanded="false">画质</button>
             <button class="light keys" aria-expanded="false">键盘</button>
+            <button class="light pause-input" aria-pressed="false" title="只暂停本标签的键鼠和文字输入，不中断画面" hidden>暂停键鼠</button>
             <button class="light full">全屏</button>
             <button class="end">断开</button>
           </div>
@@ -274,6 +277,7 @@ section{width:min(100%,670px);margin:auto}
           </div>
           <div class="stage">
             <canvas tabindex="0" hidden aria-label="远程画面，点击后可操作键鼠"></canvas>
+            <small class="input-state" hidden role="status"></small>
             <p role="status">正在建立安全连接…</p>
           </div>
           <div class="viewer-status"><small class="transport"></small><small class="stats" title="操作通道往返延迟 · 实际显示帧率 · 画面与附加通道接收速率"></small><span role="status"></span></div>
