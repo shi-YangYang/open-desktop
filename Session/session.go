@@ -481,7 +481,7 @@ func (l *Link) Bitrate() int {
 	c.flow.Lock()
 	defer c.flow.Unlock()
 	if c.direct.Load() != nil {
-		return 3_500_000
+		return 6_000_000
 	}
 	return c.flow.rate
 }

@@ -7,6 +7,15 @@ import (
 	"time"
 )
 
+// The automatic stream starts at Full HD. Adjust encoder quality to the
+// measured path rather than repeatedly changing resolution under the decoder.
+const (
+	relayStartRate = 4_200_000
+	relayMaxRate   = 5_400_000
+	relayStep      = 600_000
+	relayMaxFPS    = 60
+)
+
 // Count from the very first send (even if the viewer never acknowledges).
 // A backlog can consist of one very large IDR or many tiny P pictures.
 type flight struct {
@@ -33,7 +42,7 @@ func (w *window) reset() {
 	defer w.Unlock()
 	w.discardLocked()
 	w.direct = false
-	w.rate = 1_050_000
+	w.rate = relayStartRate
 	w.changed = time.Time{}
 	w.healthySince = time.Time{}
 }
@@ -81,12 +90,14 @@ func (w *window) blocked(now time.Time) bool {
 	if w.direct {
 		return len(w.pending) >= 12 || w.bytes >= 384<<10 || w.age(now) >= 300*time.Millisecond
 	}
-	// The relay encoder tops out at 30 Hz. Four frames cover only 133 ms.
-	// Allow one more than the observed bandwidth-delay product in frames,
-	// but never grow from a missing ACK or bypass the independent byte cap.
-	depth := min(10, max(4, int((w.ackTime*30+time.Second-1)/time.Second)+1))
+	// Four frames until an actual ACK arrives. A 180 ms round trip at 60 Hz
+	// needs eleven slots. Bound both the time and bytes in flight, including
+	// when a single slow IDR temporarily increases the measured delay.
+	depth := min(12, max(4, int((w.ackTime*relayMaxFPS+time.Second-1)/time.Second)+1))
+	bdp := int(int64(w.rate) * int64(w.ackTime) / int64(8*time.Second))
+	bytes := min(224<<10, max(96<<10, bdp+24<<10))
 	age := min(340*time.Millisecond, max(220*time.Millisecond, w.ackTime+70*time.Millisecond))
-	return len(w.pending) >= depth || w.bytes >= 96<<10 || w.age(now) >= age
+	return len(w.pending) >= depth || w.bytes >= bytes || w.age(now) >= age
 }
 
 // A keyframe is independent. Never resume a dropped prediction chain on a delta.
@@ -201,7 +212,7 @@ func (w *window) observe(rtt time.Duration, size int, now time.Time) {
 			w.healthySince = now
 		}
 		if now.Sub(w.healthySince) >= 4*time.Second {
-			w.rate = min(1_350_000, w.rate+150_000)
+			w.rate = min(relayMaxRate, w.rate+relayStep)
 			w.changed = now
 			w.healthySince = now
 		}

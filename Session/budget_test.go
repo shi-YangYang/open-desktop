@@ -49,6 +49,38 @@ func TestRelayReferenceContinuity(t *testing.T) {
 	})
 }
 
+// A 1080p stream must cross a realistic delay without discarding a
+// reference frame. Use an acknowledged window, not an unbounded FIFO.
+func TestFullHDFeedbackWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var w window
+		w.reset()
+		if w.rate < 4_000_000 {
+			t.Fatal("insufficient initial Full HD budget")
+		}
+		start := time.Now()
+		for i := range 360 {
+			time.Sleep(time.Until(start.Add(time.Duration(i) * time.Second / 60)))
+			id := fmt.Sprint(i)
+			if !w.reserveAVC(t.Context(), id, 11250, i%60 == 0) {
+				t.Fatal("lost reference", i)
+			}
+			time.AfterFunc(180*time.Millisecond, func() { w.seen(id, time.Now()) })
+		}
+		time.Sleep(200 * time.Millisecond)
+		synctest.Wait()
+		if w.bytes != 0 || len(w.pending) > 0 || w.keyNeeded {
+			t.Fatal("stale window after ACKs")
+		}
+		for i := range 12 {
+			w.observe(25*time.Millisecond, 4096, time.Now().Add(time.Duration(i)*5*time.Second))
+		}
+		if w.rate != relayMaxRate {
+			t.Fatal("unbounded recovery", w.rate)
+		}
+	})
+}
+
 func TestRelayBackpressureExit(t *testing.T) {
 	for _, reason := range []string{"select", "disconnect", "timeout"} {
 		t.Run(reason, func(t *testing.T) {
@@ -102,11 +134,11 @@ func TestBitrateIgnoresIsolatedIDRDelay(t *testing.T) {
 	for i, ms := range []int{260, 190, 260, 220, 250, 250, 250} {
 		now = now.Add(time.Second)
 		w.observe(time.Duration(ms)*time.Millisecond, 24<<10, now)
-		if i < 6 && w.rate != 1_050_000 {
+		if i < 6 && w.rate != relayStartRate {
 			t.Fatal("isolated spike triggered an encoder restart")
 		}
 	}
-	if w.rate != 700_000 {
+	if w.rate != relayStartRate*2/3 {
 		t.Fatal("sustained congestion did not reduce the target")
 	}
 }
@@ -126,7 +158,7 @@ func TestFeedbackRecovery(t *testing.T) {
 		t.Fatal("unexpected ACK advanced window")
 	}
 	w.seen("ABC", now.Add(300*time.Millisecond))
-	if w.rate != 700000 || w.bytes != 0 || w.reserve("d", 2, false, false, now) {
+	if w.rate != relayStartRate*2/3 || w.bytes != 0 || w.reserve("d", 2, false, false, now) {
 		t.Fatal("invalid recovery", w.rate)
 	}
 	if !w.reserve("r", 400, true, false, now) || !w.reserve("s", 500, false, false, now) {
@@ -140,7 +172,7 @@ func TestFeedbackRecovery(t *testing.T) {
 		t.Fatal("still blocked")
 	}
 	w.seen("t", now.Add(5050*time.Millisecond))
-	if w.rate != 850000 {
+	if w.rate != relayStartRate*2/3+relayStep {
 		t.Fatal("missing recovery", w.rate)
 	}
 	if w.reserve("delta", 50, false, true, now) {
