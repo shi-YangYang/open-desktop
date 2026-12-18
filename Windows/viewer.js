@@ -309,6 +309,7 @@ class Viewer {
     if(hidden){
       this.editor.close();
       this.picker.panel.close();
+      this.find('.type-text input').value='';
       this.setFocus(false);
       this.releaseKeys();
       this.stopAudio();
@@ -331,7 +332,10 @@ class Viewer {
     if(!option||option.value!==id)return;
     this.chooseRequired=false;
     const identity=option.sourceKey;
-    if(this.source!==id||this.identity!==identity)this.viewport.reset();
+    if(this.source!==id||this.identity!==identity){
+      this.viewport.reset();
+      this.find('.type-text input').value='';
+    }
     this.identity=identity;
     if(this.backgrounded&&this.canSuspend){this.source=id;return;}
     this.clear('正在请求画面…');
@@ -363,6 +367,7 @@ class Viewer {
       this.online=false;
       this.targets.disabled=this.find('.reload').disabled=true;
       this.picker.button.hidden=true;
+      this.find('.type-text input').value='';
       this.clear(body);
     }else if(kind==='ended')this.close(body);
     else if(kind==='problem')this.clear(body);
@@ -389,6 +394,7 @@ class Viewer {
       this.targets.value=this.source;
       if(this.chooseRequired||!indexes.has(this.source)||(this.identity&&this.identity!==indexes.get(this.source).sourceKey)){
         this.chooseRequired=true;
+        this.find('.type-text input').value='';
         this.targets.selectedIndex=-1;
         this.clear('原画面已关闭或变更，请重新选择。');
       }
