@@ -35,6 +35,7 @@ type panel struct {
 	clip          clipHub
 	side          sideChannel
 	audio         audioHub
+	privacy       privacyScreen
 	confirmDevice func(string, int) bool
 	confirming    bool
 	link          *session.Link
@@ -130,7 +131,7 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 		defer close(done)
 		defer cancel()
 		defer link.Close()
-		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side, audio: &p.audio}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side, audio: &p.audio, privacy: p.privacy}
 		host.run(ctx, link, func(message string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()

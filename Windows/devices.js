@@ -71,7 +71,12 @@ function takeDeviceName(role){
         files.type='checkbox';fileLabel.className='checkline';fileLabel.append(files,'允许文件传输');card.append(fileLabel);
         const sound=document.createElement('input'),soundLabel=document.createElement('label');
         sound.type='checkbox';soundLabel.className='checkline';soundLabel.append(sound,'允许共享所有系统声音（不含麦克风）');card.append(soundLabel);
-        button('同意本次','',()=>act('accept',row,0,{clipboard:clip.checked,files:files.checked,sound:sound.checked}),locked);
+        const privacy=document.createElement('input'),screenLabel=document.createElement('label');
+        privacy.type='checkbox';screenLabel.className='checkline';screenLabel.append(privacy,'本机隐私屏 · Ctrl + Shift + F11 断开恢复');card.append(screenLabel);
+        button('同意本次','',()=>{
+          if(privacy.checked&&!confirm('启用隐私屏？本机按 Ctrl + Shift + F11 可断开恢复。'))return;
+          act('accept',row,0,{clipboard:clip.checked,files:files.checked,sound:sound.checked,privacy:privacy.checked});
+        },locked);
       }
       card.prepend(title,detail);card.append(tools);
       list.append(card);

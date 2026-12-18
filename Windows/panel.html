@@ -296,6 +296,8 @@ section{width:min(100%,670px);margin:auto}
           <label class="checkline"><input type="checkbox" id="allow-clipboard">允许本次双向同步新复制的文本（不含历史记录）</label>
           <label class="checkline"><input type="checkbox" id="allow-files">允许本次双向传输文件（每个文件须确认）</label>
           <label class="checkline"><input type="checkbox" id="allow-sound">允许对方收听系统声音（所有应用，不含麦克风）</label>
+          <label class="checkline"><input type="checkbox" id="allow-privacy">启用本机隐私屏（需 Windows 10 2004 或更高版本）</label>
+          <small>配对后本地屏幕仅显示共享提示。按 Ctrl + Shift + F11 立即断开并恢复；本地键鼠仍然有效。</small>
           <button class="wide" id="start">开启共享</button>
         </form>
         <div id="active" hidden>
@@ -560,9 +562,10 @@ async function changeShare(op,body){
 }
 $('pair').onsubmit=event=>{
   event.preventDefault();
-  const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked,files:$('allow-files').checked,sound:$('allow-sound').checked}});
+  if($('allow-privacy').checked&&!confirm('确认本次启用隐私屏？配对后按 Ctrl + Shift + F11 断开恢复。请先记住快捷键。'))return;
+  const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked,files:$('allow-files').checked,sound:$('allow-sound').checked,privacy:$('allow-privacy').checked}});
   $('secret').value='';
-  $('allow-clipboard').checked=$('allow-files').checked=$('allow-sound').checked=false;
+  $('allow-clipboard').checked=$('allow-files').checked=$('allow-sound').checked=$('allow-privacy').checked=false;
   changeShare('start',body);
 };
 $('sound-stop').onclick=async()=>{await fetch('sound-stop',{method:'POST'});await statusNow();};

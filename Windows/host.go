@@ -30,6 +30,7 @@ type windowTarget struct {
 	App                 string `json:"app"`
 	Title               string `json:"title"`
 }
+type privacyScreen func(context.Context, func()) (func(), error)
 type desktop interface {
 	windows() []windowTarget
 	captureWindow(string, stillProfile) ([]byte, screenContext, string, error)
@@ -75,6 +76,7 @@ type host struct {
 	clip      *clipHub
 	side      *sideChannel
 	audio     *audioHub
+	privacy   privacyScreen
 	tuning    videoTuning
 	instance  string
 	frames    map[string]screenContext
@@ -186,6 +188,21 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 		}
 		switch e.Kind {
 		case "connected":
+			if h.options.Privacy {
+				if h.privacy == nil {
+					status("系统不支持隐私屏，已停止共享")
+					return
+				}
+				finish, err := h.privacy(ctx, func() {
+					l.Close()
+					status("隐私屏已关闭，远程连接结束")
+				})
+				if err != nil {
+					status(err.Error())
+					return
+				}
+				defer finish()
+			}
 			if h.bind != nil {
 				h.bind(l)
 				h.bind = nil
@@ -194,6 +211,10 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 			h.reset()
 			status("已配对，等待选择画面")
 		case "offline":
+			if h.options.Privacy {
+				status("连接中断，隐私屏已恢复")
+				return
+			}
 			extended = false
 			h.options = shareOptions{}
 			if h.audio != nil {

@@ -10,6 +10,7 @@ type shareOptions struct {
 	Clipboard bool `json:"clipboard"`
 	Files     bool `json:"files"`
 	Sound     bool `json:"sound"`
+	Privacy   bool `json:"privacy"`
 }
 type auxiliary struct {
 	Type      string `json:"type"`
