@@ -46,7 +46,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private boolean online,resumeAfterList;
     private LinearLayout problem;
     private TextView reason;
-    private Button retry,source,quality,sound,external,pauseInput;
+    private Button retry,source,quality,sound,external,pauseInput,zoom;
     private final RemoteAudio audio=new RemoteAudio();
     private ClipboardSync clipboard;
     private FileSharing files;
@@ -54,7 +54,9 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private AlertDialog chooser;
     private JSONObject current;
     private int mode;
-    private final RectF picture=new RectF();
+    private final LocalViewport viewport=new LocalViewport();
+    private final RectF picture=viewport.picture;
+    private final Matrix transform=new Matrix();
     private float startX,startY;
     private String touchInstance;
     private int imageWidth,imageHeight;
@@ -83,6 +85,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         bar.addView(quality);
         pauseInput=button("暂停键鼠",v->toggleInputPause());
         bar.addView(pauseInput);
+        zoom=button("缩放",v->chooseZoom());
+        zoom.setEnabled(false);bar.addView(zoom);
         sound=button("声音",v->toggleSound());
         sound.setVisibility(View.GONE);bar.addView(sound);
         clipboard=new ClipboardSync(host,bar,this::auxiliary);
@@ -97,8 +101,9 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         files=new FileSharing(host,bar,remote);
         stage=new FrameLayout(host);
         stage.setBackgroundColor(Color.BLACK);
-        video=new TextureView(host);video.setSurfaceTextureListener(this);
-        still=new ImageView(host);still.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        stage.setContentDescription("远程画面，双指捏合缩放、滑动平移");
+        video=new TextureView(host);video.setOpaque(false);video.setSurfaceTextureListener(this);
+        still=new ImageView(host);still.setScaleType(ImageView.ScaleType.MATRIX);
         stage.addView(video);stage.addView(still);
         problem=column();
         problem.setPadding(dp(14),dp(8),dp(14),dp(8));
@@ -174,6 +179,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         inputRevision++;
         inputPaused=!inputPaused;
         touchInstance=null;
+        viewport.cancel();
         releaseKeyboard();
         if(inputPaused){
             keyboard.setText("");
@@ -193,7 +199,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         if(current!=null)showPictureStatus();
     }
     private void showPictureStatus(){
-        String label=(readOnly?"仅查看 · ":inputPaused?"键鼠已暂停 · ":"")+pictureLabel;
+        String label=(readOnly?"仅查看 · ":inputPaused?"键鼠已暂停 · ":"")+pictureLabel
+            +(viewport.scale()>1?" · "+Math.round(viewport.scale()*100)+"%":"");
         if(!label.contentEquals(status.getText()))status.setText(label);
     }
 
@@ -379,9 +386,10 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         }else{
             still.setVisibility(View.GONE);video.setAlpha(1f);
         }
+        boolean resize=w!=imageWidth||h!=imageHeight;
         current=next.frame;imageWidth=w;imageHeight=h;
         if(canInput()&&!keyboard.isEnabled())keyboard.setEnabled(true);
-        fit();
+        if(resize){touchInstance=null;viewport.cancel();fit();zoom.setEnabled(true);}
         pictureLabel=(next.direct?"直连":"中转")+" · "+w+" × "+h;
         showPictureStatus();
         send("shown",current.optString("id"));
@@ -389,12 +397,26 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private void fit(){
         int w=stage.getWidth(),h=stage.getHeight();
         if(w==0||h==0||imageHeight==0||imageWidth==0)return;
-        float s=Math.min((float)w/imageWidth,(float)h/imageHeight);
-        int rw=Math.max(1,Math.round(imageWidth*s)),rh=Math.max(1,Math.round(imageHeight*s));
-        int x=(w-rw)/2,y=(h-rh)/2;
-        picture.set(x,y,x+rw,y+rh);
-        ViewGroup.LayoutParams lp=video.getLayoutParams();
-        if(lp.width!=rw||lp.height!=rh)video.setLayoutParams(new FrameLayout.LayoutParams(rw,rh,Gravity.CENTER));
+        viewport.layout(w,h,imageWidth,imageHeight);
+        // Keep the decoder surface fixed. Transform its content, not the
+        // TextureView layout; JPEG and video share precisely the same crop.
+        transform.setScale(picture.width()/w,picture.height()/h);
+        transform.postTranslate(picture.left,picture.top);
+        video.setTransform(transform);
+        transform.setScale(picture.width()/imageWidth,picture.height()/imageHeight);
+        transform.postTranslate(picture.left,picture.top);
+        still.setImageMatrix(transform);
+    }
+    private void chooseZoom(){
+        if(current==null||!visible)return;
+        float[] levels={1,1.25f,1.5f,2,3,4};
+        String[] titles={"适应窗口","1.25×","1.5×","2×","3×","4×"};
+        chooser=new AlertDialog.Builder(host).setTitle("本地缩放 · 双指缩放或平移").setItems(titles,(d,i)->{
+            if(current==null||!visible)return;
+            viewport.zoom(levels[i]);
+            touchInstance=null;
+            fit();showPictureStatus();
+        }).show();
     }
     private void connected(){
         online=true;
@@ -450,6 +472,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         if(!online||!visible)return;
         if(!next.in(choices)){pausePicture("画面列表已变更，请重新选择。");return;}
         clearFrame();
+        if(!next.id.equals(target.id)||!next.app.equals(target.app)||!next.title.equals(target.title))viewport.zoom(1);
         target=next;
         resumeAfterList=false;
         acceptingFrames=true;
@@ -504,11 +527,19 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     }
 
     private boolean touch(View v,MotionEvent e){
-        if(!canInput()||picture.isEmpty())return false;
+        if(current==null||!visible||picture.isEmpty())return false;
+        if(viewport.local(e,readOnly||inputPaused)){
+            touchInstance=null;
+            if(e.getActionMasked()==MotionEvent.ACTION_MOVE){fit();showPictureStatus();}
+            return true;
+        }
+        if(!canInput())return false;
         float x=Math.max(0,Math.min(1,(e.getX()-picture.left)/picture.width()));
         float y=Math.max(0,Math.min(1,(e.getY()-picture.top)/picture.height()));
         if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
-            if(!picture.contains(e.getX(),e.getY()))return false;
+            touchInstance=null;
+            // A second finger can still start a local pinch from a black bar.
+            if(!picture.contains(e.getX(),e.getY()))return true;
             startX=x;startY=y;touchInstance=current.optString("instance");return true;
         }
         if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){touchInstance=null;return true;}
@@ -537,6 +568,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         releaseKeyboard();
         acceptingFrames=false;
         revision++;current=null;picture.setEmpty();touchInstance=null;
+        viewport.cancel();zoom.setEnabled(false);
         keyboard.setEnabled(false);
         still.setImageBitmap(null);video.setAlpha(0f);imageWidth=imageHeight=0;
     }
