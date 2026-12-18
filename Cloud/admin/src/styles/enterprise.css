@@ -1,0 +1,58 @@
+.access-summary h2, .endpoint, .device-actions, .finder, .record-pages {
+  display: flex;
+  align-items: center;
+  gap: var(--tight);
+}
+.access-summary h2 svg { color: var(--primary); }
+.access-summary small { margin-top: 6px; }
+.finder {
+  border: var(--border);
+  border-radius: var(--small-radius);
+  color: var(--muted);
+  padding: 8px 12px;
+  max-width: 100%;
+}
+.finder input { background: transparent; color: var(--ink); min-width: 0; border: none; }
+.finder:focus-within { border-color: var(--primary); }
+.finder input:focus { outline: 0; }
+.record-pages { justify-content: center; border-top: var(--border); padding: var(--space); }
+.device-row, .audit-row {
+  display: grid;
+  align-items: center;
+  gap: var(--gap);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(190px, 1.5fr) auto;
+  padding: 16px var(--pad);
+  border-top: 1px solid var(--divider);
+  overflow-wrap: anywhere;
+  font-size: var(--sm);
+}
+.endpoint { flex-wrap: wrap; font-size: var(--md); margin-top: 4px; }
+.device-actions { justify-content: flex-end; }
+.device-row p { margin-top: 4px; }
+.rights-grid { display: grid; gap: var(--space); margin-top: var(--gap); }
+.rights-grid label { margin: 0; font-weight: 500; }
+.rights-grid label:has(:disabled) { opacity: .54; }
+.audit-row { grid-template-columns: 146px 140px minmax(0, 1fr) auto; }
+.audit-row time, .audit-summary { color: var(--muted); font-size: var(--sm); }
+.audit-row div:nth-child(3) small { display: block; }
+.audit-summary { padding: 0 var(--pad) var(--gap); }
+@media (max-width: 960px) {
+  .device-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space); }
+  .sidebar a { white-space: nowrap; }
+}
+@media (min-width: 801px) and (max-width: 1030px) {
+  .sidebar { grid-template-columns: 1fr auto auto; }
+  .sidebar a { font-size: var(--sm); padding-inline: 6px; }
+}
+@media (max-width: 720px) {
+  .audit-row { grid-template-columns: minmax(0,1fr) auto; gap: var(--tight); }
+  .audit-row > :nth-child(2) { text-align: right; }
+  .audit-row > :last-child { justify-self: end; }
+  .device-row > div:nth-child(3), .device-actions { grid-column: 1/-1; }
+  .finder { width: 100%; }
+  .finder input { flex: 1; }
+}
+@media (max-width: 540px) {
+  .sidebar a { flex-direction: column; font-size: var(--xs); gap: 4px; }
+  .sidebar nav { gap: 2px; }
+}

@@ -33,7 +33,7 @@ export function useAdmin() {
     setRefreshing(source === 'manual')
     try {
       const requested = Date.now()
-      const data = await overview(read.signal)
+      const data = await overview(read.signal, location.hash)
       if (read.signal.aborted) return
       // The server's remaining lifetime avoids relying on synchronized clocks.
       // Older relays lack the field; for them a 401 still ends the session.
@@ -79,10 +79,13 @@ export function useAdmin() {
   useEffect(() => {
     if (screen.kind !== 'ready') return
     const poll = () => { if (!document.hidden) void refresh('poll') }
+    const navigate = () => { if (!writing.current) void refresh('manual') }
+    window.addEventListener('hashchange', navigate)
     const timer = window.setInterval(poll, 5000)
     document.addEventListener('visibilitychange', poll)
     return () => {
       window.clearInterval(timer)
+      window.removeEventListener('hashchange', navigate)
       document.removeEventListener('visibilitychange', poll)
     }
   }, [refresh, screen.kind])
@@ -111,7 +114,7 @@ export function useAdmin() {
       if (action.kind !== 'login' && unauthorized(e)) signOut(true)
       else if (e instanceof AdminError) {
         setError(e.message)
-        if (e.status === 412 || action.kind === 'publish') void refresh('change')
+        if (e.status === 412 || e.status === 409 || action.kind === 'publish') void refresh('change')
       }
       else setError('无法确认操作结果，请检查网络后重试。')
       return false

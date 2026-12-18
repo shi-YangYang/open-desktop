@@ -1,10 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Clock3, CloudOff, LayoutDashboard, LogOut, Monitor, Plus, RefreshCw, Server, Settings,
+  ClipboardList, Clock3, CloudOff, Laptop, LayoutDashboard, LogOut, Monitor, Plus, RefreshCw, Server, Settings,
 } from 'lucide-react'
 import { ConfirmLogin, LoginPolicy } from './settings/LoginPolicy'
-import type { Command, LoginChange, Removal } from './model'
+import { AccessDialog, Devices } from './enterprise/Devices'
+import { Audit } from './enterprise/Audit'
+import type { AccessChange, Command, LoginChange, Removal } from './model'
 import { useAdmin } from './useAdmin'
 import { Button, Message, Spinner, Status } from './ui'
 import { Brand } from './ui/Brand'
@@ -19,11 +21,13 @@ import { Publish } from './releases/Publish'
 const views = {
   overview: { title: '总览', icon: LayoutDashboard },
   sessions: { title: '远程会话', icon: Monitor },
+  devices: { title: '设备权限', icon: Laptop },
+  audit: { title: '操作审计', icon: ClipboardList },
   settings: { title: '设置', icon: Settings },
 }
 type View = keyof typeof views | 'releases'
 const activePage = (view: View) => view === 'releases' ? 'settings' : view
-type Panel = Removal | LoginChange | { kind: 'publish' }
+type Panel = AccessChange | Removal | LoginChange | { kind: 'publish' }
 type Admin = ReturnType<typeof useAdmin>
 
 function subscribe(listener: () => void) {
@@ -68,7 +72,7 @@ function Sidebar({ view, version, loginUntil, logout, busy }: {
   )
 }
 
-const notices = { dingtalk: '登录设置已保存', end: '会话已结束', withdraw: '版本已下架', publish: '新版本已发布' }
+const notices = { access: '接入范围已更新', policy: '设备权限已保存', revoke: '绑定已解除', dingtalk: '登录设置已保存', end: '会话已结束', withdraw: '版本已下架', publish: '新版本已发布' }
 const time = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false })
 
 function Workspace({ admin, view }: { admin: Admin; view: View }) {
@@ -138,6 +142,10 @@ function Workspace({ admin, view }: { admin: Admin; view: View }) {
             <a href="#releases" aria-current={view === 'releases' ? 'page' : undefined}>客户端更新</a>
           </nav>
         )}
+        {view === 'devices' && (data.directory
+          ? <Devices directory={data.directory} review={show} stale={stale} />
+          : !stale && <Spinner />)}
+        {view === 'audit' && (data.audit ? <Audit log={data.audit} /> : !stale && <Spinner />)}
         {view === 'settings' && (
           <LoginPolicy key={String(data.dingtalk.enabled) + ':' + data.dingtalk.corpId} data={data.dingtalk} review={show} />
         )}
@@ -151,7 +159,10 @@ function Workspace({ admin, view }: { admin: Admin; view: View }) {
         : dialog.kind === 'dingtalk'
           ? <ConfirmLogin {...dialogProps} action={dialog}
               changed={dialog.revision !== data.dingtalk.revision} proceed={() => apply(dialog)} />
-          : <Confirm {...dialogProps} action={dialog} proceed={() => apply(dialog)} />)}
+          : dialog.kind === 'end' || dialog.kind === 'withdraw'
+            ? <Confirm {...dialogProps} action={dialog} proceed={() => apply(dialog)} />
+            : <AccessDialog {...dialogProps} action={dialog} directory={data.directory}
+                stale={stale} proceed={apply} />)}
     </div>
   )
 }

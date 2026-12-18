@@ -58,7 +58,56 @@ export interface DingTalk {
 
 export type LoginChange = { kind: 'dingtalk' } & Pick<DingTalk, 'enabled' | 'corpId' | 'revision'>
 
+export const permissions = {
+  enabled: '允许连接', control: '键鼠控制', clipboard: '文本剪贴板',
+  files: '文件传输', sound: '系统声音', unattended: '允许本机授权无人值守',
+} as const
+
+export type Rights = Record<keyof typeof permissions, boolean>
+export interface Binding {
+  id: string
+  host: string
+  viewer: string
+  hostOnline: boolean
+  viewerOnline: boolean
+  created: string
+  revision: number
+  rights: Rights
+}
+
+export interface Directory {
+  devices: Binding[]
+  boundOnly: boolean
+  revision: number
+}
+
+export type AccessChange =
+  | { kind: 'access'; revision: number; boundOnly: boolean }
+  | { kind: 'policy' | 'revoke'; device: Binding }
+
+export interface AuditEvent {
+  id: number
+  at: string
+  action: string
+  actor: string
+  tag?: string
+  binding?: string
+  room?: string
+  reported?: boolean
+  rights?: Rights
+  hours?: number
+  release?: string
+}
+
+export interface HistoryPage {
+  events: AuditEvent[]
+  limit: number
+  writeError: boolean
+}
+
 export interface Overview extends Traffic {
+  directory?: Directory
+  audit?: HistoryPage
   dingtalk: DingTalk
   adminExpiresAt?: string
   started: string
@@ -85,6 +134,7 @@ export interface PublishJob {
 }
 
 export type Command =
+  | AccessChange
   | LoginChange
   | Removal
   | { kind: 'login'; key: string }

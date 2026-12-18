@@ -24,12 +24,25 @@ async function request(path: string, options: RequestInit) {
   return response
 }
 
-export async function overview(signal: AbortSignal): Promise<Overview> {
+export async function overview(signal: AbortSignal, pane: string): Promise<Overview> {
   const response = await request('overview', { signal })
   const data = await response.json()
   if (!Array.isArray(data?.sessions) || !Array.isArray(data.releases)
       || !Number.isFinite(Date.parse(data.now)) || !Number.isFinite(Date.parse(data.started))) {
     throw new Error('服务器响应无效')
+  }
+  // Device lists and audit metadata stay out of the normal overview poll.
+  if (pane === '#devices') {
+    const [devices, policy] = await Promise.all(
+      ['devices', 'device-policy'].map(async path => (await request(path, { signal })).json()),
+    )
+    if (!Array.isArray(devices) || typeof policy?.boundOnly !== 'boolean'
+        || !Number.isInteger(policy.revision)) throw new Error('设备策略无效')
+    data.directory = { ...policy, devices }
+  } else if (pane === '#audit') {
+    const audit = await (await request('audit', { signal })).json()
+    if (!Array.isArray(audit?.events)) throw new Error('审计记录无效')
+    data.audit = audit
   }
   return data
 }
@@ -79,6 +92,20 @@ export function send(action: Command) {
       return request('dingtalk', {
         ...post, headers: { 'Content-Type': 'application/json', 'If-Match': action.revision },
         body: JSON.stringify({ enabled: action.enabled, corpId: action.corpId }),
+      })
+    case 'access':
+      return request('device-policy', {
+        ...post, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ boundOnly: action.boundOnly, revision: action.revision }),
+      })
+    case 'policy':
+    case 'revoke':
+      return request('devices/' + encodeURIComponent(action.device.id) + '/' + action.kind, {
+        ...post, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          revision: action.device.revision,
+          rights: action.kind === 'policy' ? action.device.rights : undefined,
+        }),
       })
     case 'end':
       return request('sessions/' + encodeURIComponent(action.id) + '/end', post)
