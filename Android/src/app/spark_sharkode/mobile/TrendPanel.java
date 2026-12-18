@@ -55,10 +55,11 @@ final class TrendPanel {
         button.setContentDescription("网络详情："+label);
         button.setTextColor(s!=null&&s.warning?WARNING:ClientStyle.BLUE);
         if(dialog==null||!dialog.isShowing())return;
-        headline.setText(s==null?"暂无新采样":s.state+" · 操作往返 0–"+s.ceiling+" ms");
+        headline.setText(s==null?"暂无新采样":"近 "+s.recentCount+" 次 · "+s.state+" · 操作往返 0–"+s.ceiling+" ms");
         headline.setTextColor(s!=null&&s.warning?WARNING:ClientStyle.INK);
         chart.data=s;chart.invalidate();
-        counts.setText(s==null?"等待下一次回报":"最近 60 秒 · 有效延迟 "+s.valid+" / "+s.series.length+" 次");
+        counts.setText(s==null?"等待下一次回报":"最近 60 秒 · 有效 "+s.valid+" / "+s.series.length+
+            " 次 · ≥150 ms："+s.highDelay+" 次");
         averages.setText(s==null?"":"延迟 P95     "+(s.p95<0?"—":s.p95+" ms")+
             "\n平均上报帧率     "+s.fps+" FPS\n平均接收     "+speed(s.kbps));
     }

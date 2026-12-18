@@ -33,7 +33,7 @@ final class SessionTrend {
     static final class Summary {
         final Sample[] series;
         final Sample last;
-        final int valid,p95,fps,kbps;
+        final int valid,p95,fps,kbps,recentCount,highDelay;
         final long ceiling;
         final String state;
         final boolean warning;
@@ -42,13 +42,14 @@ final class SessionTrend {
             int n=series.length;
             last=series[n-1];
             int[] times=new int[n];
-            int count=0,recent=0,missing=0,high=0,low=Integer.MAX_VALUE,peak=0;
+            int count=0,recent=0,missing=0,high=0,totalHigh=0,low=Integer.MAX_VALUE,peak=0;
             long frames=0,rate=0;
             for(int i=0;i<n;i++){
                 Sample s=series[i];
                 frames+=s.fps;
                 rate+=s.kbps;
                 if(s.rtt>=0)times[count++]=s.rtt;
+                if(s.rtt>=150)totalHigh++;
                 if(i<n-5||now-s.time>=8000)continue;
                 recent++;
                 if(s.rtt<0){missing++;continue;}
@@ -62,7 +63,7 @@ final class SessionTrend {
             else state="采样中";
             warning=!"采样中".equals(state)&&!"延迟平稳".equals(state);
             Arrays.sort(times,0,count);
-            valid=count;
+            valid=count;recentCount=recent;highDelay=totalHigh;
             p95=count==0?-1:times[(count*95+99)/100-1];
             ceiling=count==0?100:Math.max(100,(times[count-1]+49L)/50*50);
             fps=(int)((frames+n/2)/n);
