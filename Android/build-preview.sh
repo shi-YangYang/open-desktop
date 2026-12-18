@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# CI builds without any signing materials. Never fall back to a debug key for that output.
+unsigned=false
+if [[ "${1:-}" == --unsigned ]]; then
+  [[ $# == 1 ]] || { echo "--unsigned 不能和开发参数一起使用" >&2; exit 1; }
+  unsigned=true
+  shift
+fi
 relay=$(go run ./Tools/release relay-flags "$@")
 B="${BUILD_TOOLS:-${ANDROID_HOME:?}/build-tools/35.0.0}"
 J="${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}"
@@ -56,6 +63,11 @@ jar cf "$D/classes.jar" -C "$D/classes" .
 (cd "$D" && zip -q app.zip lib/arm64-v8a/libgojni.so)
 zip -jq "$D/app.zip" "$D"/dex/classes*.dex
 "$B/zipalign" -f -P 16 4 "$D/app.zip" "$D/aligned.apk"
+if [[ "$unsigned" == true ]]; then
+  mv "$D/aligned.apk" "$out/spark-sharkode-unsigned.apk"
+  echo "$out/spark-sharkode-unsigned.apk"
+  exit 0
+fi
 apk="$out/spark-sharkode.apk"
 "$B/apksigner" sign --ks "$keystore" --ks-pass pass:android --out "$apk" "$D/aligned.apk"
 "$B/apksigner" verify "$apk"
