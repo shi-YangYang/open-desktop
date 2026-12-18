@@ -147,3 +147,36 @@ func TestFeedbackRecovery(t *testing.T) {
 		t.Fatal("path change requires a key frame")
 	}
 }
+
+func TestTabSuspendBlocksLateFramesUntilSelect(t *testing.T) {
+	l := &Link{host: true, events: make(chan *Event, 4)}
+	c := &connection{owner: l, ctx: context.Background()}
+	c.extended.Store(true)
+	c.flow.reset()
+	l.active.Store(c)
+	if !c.flow.reserve("first", 1024, true, true, time.Now()) {
+		t.Fatal("could not start stream")
+	}
+	if err := c.handle(&Event{Kind: "suspend"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if l.WantsFrame() || c.flow.reserve("late", 1024, true, true, time.Now()) {
+		t.Fatal("late frame entered the suspended window; viewer will not acknowledge it")
+	}
+	// A route failure and a queued IDR request cannot implicitly unpause.
+	c.flow.reset()
+	if err := c.handle(&Event{Kind: "refresh"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if l.WantsFrame() || c.flow.reserveAVC(c.ctx, "late", 1024, true) ||
+		c.flow.age(time.Now().Add(10*time.Second)) != 0 {
+		t.Fatal("suspended stream acquired ACK debt")
+	}
+	if err := c.handle(&Event{Kind: "select", Body: "$main-display"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !l.WantsFrame() || !l.NeedsKeyframe() || c.flow.reserveAVC(c.ctx, "delta", 60, false) ||
+		!c.flow.reserveAVC(c.ctx, "idr", 4096, true) {
+		t.Fatal("resume did not start with an independent picture")
+	}
+}

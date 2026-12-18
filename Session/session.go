@@ -347,16 +347,17 @@ func (c *connection) handle(e *Event, direct bool) error {
 		case "refresh", "select":
 			// A decoder reset abandons the entire previous dependency chain.
 			// Waiting for an ACK for that chain would deadlock a full window.
-			c.flow.refresh()
 			if e.Kind == "select" {
+				c.flow.suspend(false)
 				return c.deliver(e)
 			}
+			c.flow.refresh()
 			return nil
 		case "suspend":
 			if !c.extended.Load() {
 				return badPacket
 			}
-			c.flow.refresh()
+			c.flow.suspend(true)
 			return c.deliver(e)
 		case "list", "action":
 			return c.deliver(e)
@@ -486,7 +487,7 @@ func (l *Link) WantsFrame() bool {
 	}
 	c.flow.Lock()
 	defer c.flow.Unlock()
-	return !c.flow.blocked(time.Now())
+	return !c.flow.suspended && !c.flow.blocked(time.Now())
 }
 func (l *Link) NeedsKeyframe() bool {
 	c := l.active.Load()

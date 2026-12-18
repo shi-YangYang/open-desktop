@@ -19,6 +19,7 @@ type window struct {
 	pending               []flight
 	bytes                 int
 	keyNeeded, direct     bool
+	suspended             bool // survives direct-to-relay resets until the next selection
 	rate                  int
 	healthySince, changed time.Time
 	ackTime               time.Duration
@@ -53,6 +54,15 @@ func (w *window) discardLocked() {
 	w.slowACKs = 0
 	w.ackTime = 0
 	w.wakeLocked()
+}
+
+// Reject final frames racing a tab switch under the same lock as reserve.
+// A paused receiver deliberately drops late frames without an ACK.
+func (w *window) suspend(paused bool) {
+	w.Lock()
+	defer w.Unlock()
+	w.suspended = paused
+	w.discardLocked()
 }
 
 func (w *window) refresh() {
@@ -122,6 +132,9 @@ func (w *window) reserveAVC(ctx context.Context, id string, n int, key bool) boo
 }
 
 func (w *window) reserveLocked(id string, n int, key, direct bool, now time.Time) bool {
+	if w.suspended {
+		return false
+	}
 	if w.direct != direct {
 		w.discardLocked()
 		w.direct = direct
