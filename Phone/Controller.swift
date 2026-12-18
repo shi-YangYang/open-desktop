@@ -318,6 +318,26 @@ final class Viewer: ObservableObject {
     }
 }
 
+#if os(macOS)
+enum DesktopPreset: String, CaseIterable {
+    case automatic = "自动"
+    case economy = "省流 · 1280 / 30"
+    case balanced = "平衡 · 1920 / 60"
+    case reading = "阅读 · 2560 / 24"
+
+    func applying(to settings:PictureSettings) -> PictureSettings {
+        var next=settings
+        switch self {
+        case .automatic: (next.quality,next.edge,next.fps) = (.auto,0,0)
+        case .economy: (next.quality,next.edge,next.fps) = (.smooth,1280,30)
+        case .balanced: (next.quality,next.edge,next.fps) = (.auto,1920,60)
+        case .reading: (next.quality,next.edge,next.fps) = (.hd,2560,24)
+        }
+        return next
+    }
+}
+#endif
+
 struct Controller: View {
     @ObservedObject var model: Viewer
     let compact: Bool
@@ -484,6 +504,18 @@ struct Controller: View {
 
     private var pictureMenu: some View {
         Menu {
+            #if os(macOS)
+            Section("快捷应用 · 长边 / 帧率上限 · 保留编码") {
+                ForEach(DesktopPreset.allCases,id:\.self){preset in
+                    let next=preset.applying(to:model.settings)
+                    Button {model.settings=next} label: {
+                        if next==model.settings {Label(preset.rawValue,systemImage:"checkmark")}
+                        else {Text(preset.rawValue)}
+                    }
+                }
+            }
+            Divider()
+            #endif
             Picker("画质",selection:$model.settings.quality){
                 ForEach(RemoteQuality.allCases,id:\.self) {q in Text(q.label).tag(q)}
             }
