@@ -963,8 +963,8 @@ final class MacDesktop: DesktopIO {
     }
 }
 
-// Budget encoded samples, not raw screen buffers. A full automatic relay
-// GOP spans 1.5 s; 480 kB would evict the IDR before the next one arrives.
+// Bound encoded bytes independently of the sample count. A three-second
+// automatic relay GOP at 3 Mb/s typically needs about 1.13 MB.
 struct CaptureFrameBudget {
     static let maxUnit = WindowVideoSample.maxUnitBytes
     static let jpegLimit = 1_400_000
@@ -1024,8 +1024,9 @@ struct VideoPictureGate {
     // One second at 150% of the target bit rate, expressed in bytes.
     static func burstBytes(_ bitsPerSecond: Int) -> Int { bitsPerSecond * 3 / 16 }
 
-    static func needsKeyframe(economy: Bool, gap: Double, age: Double, refresh: Bool) -> Bool {
-        refresh || gap > (economy ? 1.5 : 0.25) || age >= (economy ? 1.5 : 0.45)
+    static func needsKeyframe(economy: Bool, gap: Double, age: Double, refresh: Bool, relay: Bool = false) -> Bool {
+        let interval = economy ? (relay ? 3.0 : 1.5) : 0.45
+        return refresh || gap > (economy ? 1.5 : 0.25) || age >= interval
     }
 
     private var previous: CVPixelBuffer?
@@ -1200,6 +1201,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
     private var lastSubmitted = -Double.infinity // accessed only on the sample handler queue
 
     private var refreshRequested=false
+    private var lastBacklogRepair = -Double.infinity // protected by lock
     private var lastKeyframe = -Double.infinity
     private var appliedRate: Int?
     private var directBudget = DirectVideoBudget()
@@ -1496,7 +1498,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
             }
             let needsKeyframe = (prioritizeFrames && compactVideo && now-lastKeyframe >= 0.20) || VideoPictureGate.needsKeyframe(
                 economy: heartbeat || (relayed && compactVideo && quality == .auto),
-                gap: now - lastSubmitted, age: now - lastKeyframe, refresh: refresh)
+                gap: now - lastSubmitted, age: now - lastKeyframe, refresh: refresh, relay: relayed)
             if needsKeyframe { lastKeyframe = now }
             lastSubmitted = now
             let options = needsKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
@@ -1546,7 +1548,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
             historyBytes += sample.bytes.count
             history.append(sample)
             // Retain a complete GOP for ordered relay batches, including a missed poll.
-            let capacity = relayed && compactVideo && quality == .auto ? Int(targetFPS) * 2 : max(48, Int(targetFPS) * 3 / 4)
+            let capacity = relayed && compactVideo && quality == .auto ? Int(targetFPS) * 4 : max(48, Int(targetFPS) * 3 / 4)
             while history.count > (video ? capacity : 6) || historyBytes > historyLimit { historyBytes -= history.removeFirst().bytes.count }
             // A real frame can precede the SCStream start callback. Only a
             // complete, accepted IDR may release the opener early. A stale
@@ -1595,6 +1597,13 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         }
         if PeerCapture.refreshVideo { lock.withLock { refreshRequested=true } }
         let existing=samples(after:time)
+        // Do not repay a relay stall by replaying hundreds of milliseconds
+        // of stale input contexts. For a still-active desktop ask for a sync
+        // picture. If no sync arrives, keep the contiguous chain instead.
+        if relayed, video, let first = existing.first, let last = existing.last,
+           last.time - first.time > 0.18, ProcessInfo.processInfo.systemUptime - last.time < 0.06 {
+            return await joinMovingWindow(after: last.time, resumeFrom: time)
+        }
         // Joining a moving, already encoded window can otherwise send up to
         // a GOP of history in one burst. Prefer a fresh, independent picture
         // within two or three capture ticks. Keep the complete chain if the
@@ -1621,10 +1630,17 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         return result
     }
 
-    private func joinMovingWindow(after cursor:Double) async -> [Sample] {
+    private func joinMovingWindow(after cursor:Double, resumeFrom:Double = 0) async -> [Sample] {
         let id=UUID(), (events,signal)=AsyncStream<Void>.makeStream()
         let shouldWait=lock.withLock {
             guard !history.contains(where:{$0.time>cursor && $0.headers != nil}) else {return false}
+            if relayed {
+                // A congested relay must not request an expensive new IDR
+                // on every read. Decoder-requested recovery is independent.
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - lastBacklogRepair >= 1 else { return false }
+                lastBacklogRepair = now
+            }
             joiners[id]=signal
             refreshRequested=true
             return true
@@ -1637,7 +1653,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
             defer {timeout.cancel()}
             for await _ in events {}
         }
-        return Task.isCancelled ? [] : samples(after:0)
+        return Task.isCancelled ? [] : samples(after:resumeFrom)
     }
 
     var hasVideo: Bool { lock.withLock { history.contains { $0.headers != nil } } }

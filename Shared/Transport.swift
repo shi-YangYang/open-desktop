@@ -99,6 +99,19 @@ final class Transport: @unchecked Sendable {
     }
     var inviteSeconds: Int { Int(SparkInviteSeconds(handle)) }
     var budget: SparkBudget { SparkReadBudget(handle) }
+
+    #if os(macOS)
+    // Neither the serial sender nor the input reader can wait for a
+    // renderer ACK. Retain the handle until this bounded wait returns.
+    func waitForFrame() async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                continuation.resume(returning: SparkWaitForFrame(handle) != 0)
+            }
+        }
+    }
+    #endif
+
     func close() { SparkClose(handle) }
     deinit { SparkRelease(handle) }
 

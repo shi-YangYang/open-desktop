@@ -230,6 +230,14 @@ func SparkReadBudget(n C.uintptr_t) C.SparkBudget {
 	return v
 }
 
+//export SparkWaitForFrame
+func SparkWaitForFrame(n C.uintptr_t) C.int {
+	if lookup(n).WaitForFrame(32) {
+		return 1
+	}
+	return 0
+}
+
 //export SparkClose
 func SparkClose(n C.uintptr_t) { lookup(n).Close() }
 

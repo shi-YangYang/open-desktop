@@ -276,7 +276,11 @@ final class Host: ObservableObject {
             let budget = socket.budget
             guard budget.bitrate > 0 else { return }
             if budget.wantsFrame == 0 {
-                try await Task.sleep(for:.milliseconds(12))
+                // Acknowledgments can arrive just after the budget read.
+                // Avoid a fixed 12 ms delay on that first available frame.
+                if !(await socket.waitForFrame()) {
+                    try await Task.sleep(for: .milliseconds(8))
+                }
                 continue
             }
             let direct = budget.direct != 0
