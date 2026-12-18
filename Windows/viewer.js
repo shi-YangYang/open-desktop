@@ -192,6 +192,7 @@ class Viewer {
       this.send('clip',enable?'on':'off');
     };
     this.bindInput();
+    this.editor=this.find('.tab-editor');
     this.trend=new TrendPanel(this.find,this.releaseKeys);
     const url=new URL('viewer',location.href);
     url.protocol='ws:';
@@ -231,6 +232,7 @@ class Viewer {
   }
   close(reason=''){
     if(this.closed)return;
+    this.editor.close();
     this.setFocus(false);
     this.releaseKeys();
     this.stopAudio();
@@ -245,6 +247,7 @@ class Viewer {
   }
   background(hidden){
     if(hidden){
+      this.editor.close();
       this.setFocus(false);
       this.releaseKeys();
       this.stopAudio();
@@ -572,7 +575,7 @@ class Viewer {
   }
   get canInput(){
     return this.info&&this.online&&!this.closed&&!this.suspended&&!this.backgrounded&&
-      !this.inputPaused&&!this.readOnly&&!this.trend.panel.open&&!this.root.hidden&&!$('control').hidden;
+      !this.inputPaused&&!this.readOnly&&!this.editor.open&&!this.trend.panel.open&&!this.root.hidden&&!$('control').hidden;
   }
   updateInput(){
     const locked=this.readOnly||this.inputPaused;
@@ -753,6 +756,35 @@ $('control-launch').onsubmit=e=>{
   $('control-link').value='';
   openRemote({link,relayOnly:$('relay-only').checked,bindName:takeDeviceName('viewer')});
 };
+function bindTabLabel(view,tab,original){
+  const label=tab.querySelector('.tab-label'),rename=tab.querySelector('.rename'),close=tab.querySelector('.dismiss');
+  const editor=view.editor,input=editor.querySelector('input');
+  let alias='';
+  function update(){
+    label.textContent=alias||original;
+    label.title=alias?alias+' · '+original:original;
+    close.setAttribute('aria-label','断开 '+label.title);
+    rename.setAttribute('aria-label','备注 '+label.title);
+  }
+  editor.querySelector('bdi').textContent=original;
+  editor.querySelector('button[type=button]').onclick=()=>editor.close();
+  editor.querySelector('form').onsubmit=e=>{
+    e.preventDefault();
+    if(!editor.open||view!==activeViewer||view.closed)return;
+    alias=input.value.trim();
+    update();
+    editor.close();
+    tab.scrollIntoView({block:'nearest',inline:'nearest'});
+  };
+  rename.onclick=()=>{
+    if(view!==activeViewer||view.closed||view.backgrounded)return;
+    view.releaseKeys();
+    input.value=alias;
+    editor.showModal();
+    input.select();
+  };
+  update();
+}
 function openRemote(request,name){
   if(phase!=='ready')return;
   selectPage(false,true);
@@ -760,11 +792,12 @@ function openRemote(request,name){
   $('control-error').textContent=$('tab-note').textContent='';
   const tab=document.createElement('div'),label=document.createElement('button'),close=document.createElement('button');
   tab.className='tab';
-  label.textContent=name||'设备 '+(++sequence);
-  label.title=label.textContent;
+  label.className='tab-label';
+  const rename=document.createElement('button');
+  rename.textContent='✎';rename.className='rename';rename.title='标签备注 · 仅本次连接';
+  rename.setAttribute('aria-haspopup','dialog');
   close.textContent='×';close.className='dismiss';
-  close.setAttribute('aria-label','断开 '+label.textContent);
-  tab.append(label,close);
+  tab.append(label,rename,close);
   $('view-tabs').insertBefore(tab,$('new-view'));$('view-tabs').hidden=false;
   const root=$('viewer-template').content.firstElementChild.cloneNode(true);
   $('viewers').append(root);
@@ -774,9 +807,10 @@ function openRemote(request,name){
     if(activeViewer===view){activeViewer=null;activate([...sessions.keys()].at(-1));}
     $('view-tabs').hidden=!sessions.size;
     $('new-view').disabled=sessions.size>=6;
-    if(reason)$('tab-note').textContent=label.textContent+' · '+reason;
+    if(reason)$('tab-note').textContent=label.title+' · '+reason;
     statusNow();
   });
+  bindTabLabel(view,tab,name||'设备 '+(++sequence));
   sessions.set(view,tab);
   label.onclick=()=>activate(view);
   close.onclick=()=>view.close();

@@ -141,8 +141,12 @@ section{width:min(100%,670px);margin:auto}
 .viewer-status .stats:hover{background:var(--tint)}
 .viewer-status .stats::after{content:"›";font-size:18px}
 .viewer-status .stats[data-warning],.trend strong[data-warning]{color:#985200}
-.trend{width:min(454px,92vw);max-height:90dvh;border:none;color:var(--ink);padding:22px;border-radius:19px;box-shadow:0 16px 60px #10264c2e}
-.trend::backdrop{background:#14203255}
+.trend,.tab-editor{width:min(454px,92vw);max-height:90dvh;border:none;color:var(--ink);padding:22px;border-radius:19px;box-shadow:0 16px 60px #10264c2e}
+.trend::backdrop,.tab-editor::backdrop{background:#14203255}
+.tab-editor .tools{justify-content:flex-end;margin-top:18px}
+.tab-editor small{display:block;margin-top:10px;overflow-wrap:anywhere}
+#view-tabs .tab:not([aria-current]) .rename{display:none}
+#view-tabs button.rename{padding:5px 6px}
 .trend .head{margin:0 0 16px}
 .trend .head button{margin-left:auto;min-height:32px;padding:3px 12px;font-size:14px}
 .trend strong{color:var(--green)}
@@ -294,6 +298,16 @@ section{width:min(100%,670px);margin:auto}
       </template>
       <template id="viewer-template">
         <article class="viewer">
+          <dialog class="tab-editor" aria-label="标签备注">
+            <form>
+              <label>标签备注<input placeholder="如：办公室主机" maxlength="32" autocomplete="off" autofocus></label>
+              <small>仅本次连接可见。留空恢复为「<bdi></bdi>」。</small>
+              <div class="tools">
+                <button class="light" type="button">取消</button>
+                <button>保存</button>
+              </div>
+            </form>
+          </dialog>
           <div class="tools">
             <select class="targets" aria-label="共享画面" disabled></select>
             <button class="light reload" disabled>刷新</button>
