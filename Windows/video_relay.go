@@ -33,6 +33,13 @@ type capturePlan struct {
 	bitrate int
 }
 
+// The optional native encoder cannot change rate without restarting.
+// Cross the relay-low threshold in place unless the actual rate change
+// also warrants a new GOP. A route switch is always independent.
+func (p capturePlan) needsRestart(direct bool, rate int) bool {
+	return direct != (p.mode == "direct") || rate <= p.bitrate*3/4 || rate > p.bitrate*3/2
+}
+
 // Filter before encoding, not after: AVC delta frames must keep their references.
 func relayFilter(fps int) string {
 	return "format=yuv420p,mpdecimate=hi=0:lo=0:frac=0:max=" + strconv.Itoa(fps-1) + ",format=nv12"
@@ -60,7 +67,7 @@ func (h *host) stream(ctx context.Context, l *session.Link, epoch, target string
 			if ctx.Err() != nil {
 				return context.Canceled
 			}
-			if rate := l.Bitrate(); mode(l) != quality || rate < plan.bitrate*3/4 || rate > plan.bitrate*3/2 {
+			if plan.needsRestart(l.Direct(), l.Bitrate()) {
 				reconfigure = true
 				return context.Canceled
 			}
@@ -112,7 +119,7 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 			if len(data) == 0 {
 				return errors.New("画面为空。")
 			}
-			key := l.NeedsKeyframe() || quality != priorMode
+			key := l.NeedsKeyframe() || (quality == "direct") != (priorMode == "direct")
 			changed := pixels.changed || len(pixels.bgra) == 0
 			// A fresh context is needed for the five-second input window.
 			if changed || key || time.Since(sent) >= 2*time.Second {
@@ -204,7 +211,7 @@ func gopDuration(mode string) time.Duration {
 	}
 	// WSS is ordered. Loss of decoder state requests a fresh IDR
 	// immediately via NeedsKeyframe; periodic insurance can be sparse.
-	return 8 * time.Second
+	return 90 * time.Second
 }
 
 // A slow ACK should change compression first, not keep resizing the decoder.
@@ -213,14 +220,11 @@ func captureFPS(quality string, avc bool) int {
 		// JPEG is a compatibility path. It also obeys the byte window.
 		return 30
 	}
-	if quality == "relay-low" {
-		return 36
-	}
-	if quality == "relay-auto" {
-		// 4 samples of headroom for jitter at a 60 Hz viewer. Static
+	if quality == "relay-auto" || quality == "relay-low" {
+		// Leave twelve slots of headroom for jitter at a 60 Hz viewer. Static
 		// captures are still skipped before encoding. A requested cap
 		// replaces this value, including an explicit 60 FPS selection.
-		return 64
+		return 72
 	}
 	return 60
 }

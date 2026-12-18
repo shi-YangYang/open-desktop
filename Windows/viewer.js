@@ -306,7 +306,7 @@ class Viewer {
         this.send('seen',this.staged.item.meta.id);
         this.staged.picture.close();
       }else{
-        this.drainTimer=setTimeout(()=>this.drainPicture(),7);
+        this.drainTimer=setTimeout(()=>this.drainPicture(),3);
       }
       this.staged={picture:picture.clone(),item};
       return;

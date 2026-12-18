@@ -23,8 +23,12 @@ func TestAutoFullHD(t *testing.T) {
 				t.Fatal("auto cadence", mode, avc)
 			}
 		}
-		if mode != "relay-low" && (captureFPS(mode, true) < 60 || captureFPS(mode, true) > 64) {
-			t.Fatal("automatic AVC lost 60 Hz", mode)
+		wantFPS := 72
+		if mode == "direct" {
+			wantFPS = 60
+		}
+		if captureFPS(mode, true) != wantFPS || captureFPS(mode, false) != 30 {
+			t.Fatal("unexpected automatic AVC/JPEG cadence", mode)
 		}
 		cap60 := videoTuning{FPS: 60}
 		if cap60.fps(captureFPS(mode, true), true) != 60 {
@@ -35,6 +39,13 @@ func TestAutoFullHD(t *testing.T) {
 		if w != 1280 || h != 540 || manual.fps(captureFPS(mode, true), true) != 15 {
 			t.Fatal("explicit choices must win", mode)
 		}
+	}
+}
+
+func TestNativeRelayRateHysteresis(t *testing.T) {
+	p := capturePlan{mode: "relay-low", bitrate: 1_390_000}
+	if p.needsRestart(false, 1_540_000) || !p.needsRestart(true, 1_540_000) || !p.needsRestart(false, 1_000_000) {
+		t.Fatal("native restart must track route and substantial rate changes, not quality labels")
 	}
 }
 
