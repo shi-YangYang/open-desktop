@@ -77,6 +77,7 @@ type host struct {
 	side      *sideChannel
 	audio     *audioHub
 	privacy   privacyScreen
+	virtual   virtualService
 	tuning    videoTuning
 	instance  string
 	frames    map[string]screenContext
@@ -169,6 +170,12 @@ func (h *host) selectTarget(ctx context.Context, l *session.Link, target string,
 }
 
 func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
 	defer h.reset()
 	if h.clip != nil {
 		defer h.clip.disable(l)
@@ -188,6 +195,18 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 		}
 		switch e.Kind {
 		case "connected":
+			if h.options.Virtual != "" {
+				if h.virtual == nil {
+					status("未找到可用虚拟显示器")
+					return
+				}
+				scoped, restore, err := h.virtual.attach(ctx, h.desktop, h.options.Virtual)
+				if err != nil {
+					status(err.Error())
+					return
+				}
+				h.desktop, release = scoped, restore
+			}
 			if h.options.Privacy {
 				if h.privacy == nil {
 					status("系统不支持隐私屏，已停止共享")
@@ -211,8 +230,8 @@ func (h *host) run(ctx context.Context, l *session.Link, status func(string)) {
 			h.reset()
 			status("已配对，等待选择画面")
 		case "offline":
-			if h.options.Privacy {
-				status("连接中断，隐私屏已恢复")
+			if h.options.Privacy || h.options.Virtual != "" {
+				status("连接中断，显示已恢复")
 				return
 			}
 			extended = false

@@ -296,6 +296,11 @@ section{width:min(100%,670px);margin:auto}
           <label class="checkline"><input type="checkbox" id="allow-clipboard">允许本次双向同步新复制的文本（不含历史记录）</label>
           <label class="checkline"><input type="checkbox" id="allow-files">允许本次双向传输文件（每个文件须确认）</label>
           <label class="checkline"><input type="checkbox" id="allow-sound">允许对方收听系统声音（所有应用，不含麦克风）</label>
+          <div class="tools">
+            <button type="button" id="scan-display" class="light">检测虚拟屏</button>
+            <select id="virtual-display" aria-label="共享范围"><option value="">显示器与窗口</option></select>
+            <small id="virtual-hint">选择已安装驱动提供的虚拟屏时，只共享该屏，不回退到实体桌面。</small>
+          </div>
           <label class="checkline"><input type="checkbox" id="allow-privacy">启用本机隐私屏（需 Windows 10 2004 或更高版本）</label>
           <small>配对后本地屏幕仅显示共享提示。按 Ctrl + Shift + F11 立即断开并恢复；本地键鼠仍然有效。</small>
           <button class="wide" id="start">开启共享</button>
@@ -560,11 +565,25 @@ async function changeShare(op,body){
     button.disabled=false;
   }
 }
+$('scan-display').onclick=async()=>{
+  const select=$('virtual-display'),hint=$('virtual-hint');
+  $('scan-display').disabled=true;
+  select.replaceChildren(new Option('显示器与窗口',''));
+  try{
+    const response=await fetch('virtual');
+    if(!response.ok)throw Error();
+    const rows=await response.json();
+    for(const row of rows)select.add(new Option('仅 '+row.label+(row.active?'':'（临时启用）'),row.id));
+    hint.textContent=rows.length?'临时启用的虚拟屏会在断开时尝试恢复；不改变已启用的屏幕。':'未检测到独立虚拟屏。请先安装已签名的虚拟显示驱动，并在系统显示设置中选择扩展显示。';
+  }catch{hint.textContent='无法读取系统显示配置，请检查驱动。';}
+  finally{$('scan-display').disabled=false;}
+};
 $('pair').onsubmit=event=>{
   event.preventDefault();
   if($('allow-privacy').checked&&!confirm('确认本次启用隐私屏？配对后按 Ctrl + Shift + F11 断开恢复。请先记住快捷键。'))return;
-  const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked,files:$('allow-files').checked,sound:$('allow-sound').checked,privacy:$('allow-privacy').checked}});
+  const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked,files:$('allow-files').checked,sound:$('allow-sound').checked,privacy:$('allow-privacy').checked,virtual:$('virtual-display').value}});
   $('secret').value='';
+  $('virtual-display').value='';
   $('allow-clipboard').checked=$('allow-files').checked=$('allow-sound').checked=$('allow-privacy').checked=false;
   changeShare('start',body);
 };

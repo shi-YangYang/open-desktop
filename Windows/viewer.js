@@ -180,7 +180,7 @@ class Viewer {
       const {reason}=JSON.parse(body);
       if(reason)this.warn.textContent=reason;
     }else if(kind==='targets'){
-      const indexes=new Map([['$main-display','主显示器']]);
+      const indexes=new Map([['$main-display',this.virtual?'虚拟显示器':'主显示器']]);
       for(const t of JSON.parse(body)||[]){
         if(t?.id&&!indexes.has(t.id))indexes.set(t.id,[t.app,t.title].filter(Boolean).join(' · ').slice(0,150));
       }
@@ -228,6 +228,7 @@ class Viewer {
   }
   aux(msg){
     if(msg.type==='hello'){
+      this.virtual=!!msg.virtual;
       this.canSuspend=!!msg.suspend;
       if(this.backgrounded)this.background(true);
       this.sound.hidden=!msg.sound;

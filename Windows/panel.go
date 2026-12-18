@@ -36,6 +36,7 @@ type panel struct {
 	side          sideChannel
 	audio         audioHub
 	privacy       privacyScreen
+	virtual       virtualService
 	confirmDevice func(string, int) bool
 	confirming    bool
 	link          *session.Link
@@ -131,7 +132,7 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 		defer close(done)
 		defer cancel()
 		defer link.Close()
-		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side, audio: &p.audio, privacy: p.privacy}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side, audio: &p.audio, privacy: p.privacy, virtual: p.virtual}
 		host.run(ctx, link, func(message string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
@@ -157,6 +158,18 @@ func (p *panel) handler(addr, route string) http.Handler {
 	p.encoderRoutes(mux, addr, route)
 	p.deviceRoutes(mux, route)
 	p.sideRoutes(mux, addr, route)
+	mux.HandleFunc("GET "+route+"virtual", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		if p.virtual == nil {
+			writeUpdate(w, 200, []virtualTarget{})
+			return
+		}
+		rows, err := p.virtual.targets()
+		if err != nil {
+			writeUpdate(w, 409, object{"error": err.Error()})
+			return
+		}
+		writeUpdate(w, 200, rows)
+	}))
 	mux.HandleFunc("GET "+route+"{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self' ws://"+addr+"; img-src data: blob:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
