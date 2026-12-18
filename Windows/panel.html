@@ -108,14 +108,22 @@ section{width:min(100%,670px);margin:auto}
 .tools button,.tools select{font:inherit;font-size:14px;border-radius:9px;min-height:36px;padding:7px 11px}
 .tools select{max-width:min(55%,320px);color:var(--ink);background:white;border:1px solid var(--line)}
 .tools .end{background:var(--red);margin-left:auto}
-.pause-input[aria-pressed="true"]{background:#fff1d6;color:#874707}
-.stage .input-state{align-self:start;justify-self:end;margin:10px 12px;padding:4px 10px;border-radius:14px;background:#142032dc;color:#fff;font-size:13px;pointer-events:none;z-index:1}
-.stage{background:#142032;display:grid;place-items:center;border-radius:14px;height:max(260px,calc(100dvh - 250px));overflow:hidden;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-.stage>*{grid-area:1/1}
+.screen{display:flex;flex-direction:column;height:max(280px,calc(100dvh - 250px));background:#142032;border-radius:14px;overflow:hidden;min-width:0}
+.screen:focus-within{box-shadow:0 0 0 2px #598eff}
+.screen:fullscreen{width:100vw;height:100dvh;border-radius:0}
+.stage{position:relative;flex:1;min-height:0;display:grid;place-items:center;overflow:hidden}
 .stage p{color:#e2ecff;text-align:center;padding:8px 20px}
-.stage canvas{max-height:100%;max-width:100%;touch-action:none;outline:0}
-.stage:focus-within{box-shadow:0 0 0 2px #598eff}
-.stage:fullscreen{width:100vw;height:100vh;border-radius:0}
+.stage canvas{position:absolute;inset:0 auto auto 0;touch-action:none;outline:0}
+.stage canvas.can-pan{cursor:grab}
+.stage canvas.panning{cursor:grabbing}
+.view-controls{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:5px 8px;background:#1e3049;color:#edf4ff;font-size:13px}
+.view-controls button{font:inherit;min-width:32px;min-height:30px;padding:4px 9px;border-radius:7px;background:#304764}
+.view-controls button:enabled:hover{background:#3d5677}
+.view-controls button:focus-visible{outline-color:#b1ccff}
+.view-controls .zoom-reset{width:104px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.view-controls .view-hint{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b5c9e8;padding-left:4px;font-size:12px}
+.view-controls .input-state{color:#ffe1a8;font-size:13px}
+.view-controls .pause-input[aria-pressed="true"]{background:#ffe1a8;color:#714006}
 .viewer-status{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
 .viewer-status span,#control-error{color:var(--red);overflow-wrap:anywhere}
 .viewer-status small{font-variant-numeric:tabular-nums}
@@ -248,15 +256,12 @@ section{width:min(100%,670px);margin:auto}
       <template id="viewer-template">
         <article class="viewer">
           <div class="tools">
-            <small class="read-only" hidden>仅查看</small>
             <select class="targets" aria-label="共享画面" disabled></select>
             <button class="light reload" disabled>刷新</button>
             <button class="light sound" hidden>收听声音</button>
             <button class="light clip" hidden>开启剪贴板</button>
             <button class="light tune" hidden aria-expanded="false">画质</button>
             <button class="light keys" aria-expanded="false">键盘</button>
-            <button class="light pause-input" aria-pressed="false" title="只暂停本标签的键鼠和文字输入，不中断画面" hidden>暂停键鼠</button>
-            <button class="light full">全屏</button>
             <button class="end">断开</button>
           </div>
           <form class="tools quality" hidden>
@@ -275,10 +280,20 @@ section{width:min(100%,670px);margin:auto}
             </form>
             <small>点击画面捕获按键，失焦即释放。系统保留组合键请使用上方按钮。</small>
           </div>
-          <div class="stage">
-            <canvas tabindex="0" hidden aria-label="远程画面，点击后可操作键鼠"></canvas>
-            <small class="input-state" hidden role="status"></small>
-            <p role="status">正在建立安全连接…</p>
+          <div class="screen">
+            <div class="stage">
+              <canvas tabindex="0" hidden aria-label="远程画面，点击后可操作键鼠"></canvas>
+              <p role="status">正在建立安全连接…</p>
+            </div>
+            <div class="view-controls" role="group" aria-label="本地画面">
+              <button class="zoom-out" aria-label="缩小画面" disabled>−</button>
+              <button class="zoom-reset" title="还原至适应窗口" disabled>适应</button>
+              <button class="zoom-in" aria-label="放大画面" disabled>＋</button>
+              <small class="view-hint"></small>
+              <small class="input-state" hidden role="status"></small>
+              <button class="pause-input" aria-pressed="false" title="只暂停本标签的键鼠和文字输入，不中断画面" hidden>暂停键鼠</button>
+              <button class="full">全屏</button>
+            </div>
           </div>
           <div class="viewer-status"><small class="transport"></small><small class="stats" title="操作通道往返延迟 · 实际显示帧率 · 画面与附加通道接收速率"></small><span role="status"></span></div>
         </article>

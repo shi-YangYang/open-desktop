@@ -21,6 +21,28 @@ function annexB(bytes,sets) {
   return data;
 }
 
+// Relative to the fitted picture. Keep the focus in source coordinates so
+// a resize, a decoder resolution change or a tab switch cannot move a click.
+class LocalViewport {
+  static levels=[1,1.25,1.5,2,3,4];
+  constructor(){this.reset();}
+  reset(){this.level=0;this.x=this.y=0.5;}
+  get scale(){return LocalViewport.levels[this.level];}
+  zoom(level,x=this.x,y=this.y){
+    const before=this.scale;
+    this.level=Math.max(0,Math.min(level,LocalViewport.levels.length-1));
+    this.x=x+(this.x-x)*before/this.scale;
+    this.y=y+(this.y-y)*before/this.scale;
+  }
+  layout(w,h,iw,ih){
+    const k=this.scale*Math.min(w/iw,h/ih),width=k*iw,height=k*ih;
+    const bound=(c,edge)=>edge>=0.5?0.5:Math.min(1-edge,Math.max(edge,c));
+    this.x=bound(this.x,w/(2*width));
+    this.y=bound(this.y,h/(2*height));
+    return {left:w/2-width*this.x,top:h/2-height*this.y,width,height};
+  }
+}
+
 class Viewer {
   constructor(root,request,done){
     this.root=root;
@@ -40,13 +62,7 @@ class Viewer {
     this.targets.onchange=()=>this.select(this.targets.value);
     this.find('.reload').onclick=()=>{this.send('list','spark-desktop/2');this.select(this.source);};
     this.find('.end').onclick=()=>this.close();
-    this.find('.full').onclick=async()=>{
-      try{
-        if(document.fullscreenElement)await document.exitFullscreen();
-        else await this.stage.requestFullscreen();
-        this.canvas.focus();
-      }catch{this.warn.textContent='当前环境无法切换全屏。';}
-    };
+    this.bindViewport();
     this.tune=this.find('.tune');
     this.quality=this.find('.quality');
     this.tune.onclick=()=>{
@@ -121,6 +137,7 @@ class Viewer {
     window.removeEventListener('blur',this.releaseKeys);
     this.closed=true;
     this.files?.dispose();
+    this.resize.disconnect();
     this.clear('');
     this.ws.close();
     this.root.remove();
@@ -144,7 +161,9 @@ class Viewer {
     this.backgrounded=hidden;
   }
   select(id){
-    this.identity=this.targets.selectedOptions[0]?.textContent;
+    const identity=this.targets.selectedOptions[0]?.textContent;
+    if(this.source!==id||this.identity!==identity)this.viewport.reset();
+    this.identity=identity;
     if(this.backgrounded&&this.canSuspend){this.source=id;return;}
     this.clear('正在请求画面…');
     this.source=id;
@@ -324,9 +343,9 @@ class Viewer {
     if(id>this.lastDrawn||!this.lastDrawn){
       const w=picture.displayWidth||picture.width,h=picture.displayHeight||picture.height;
       if(!w||!h||w>8192||h>8192||w*h>24000000)throw Error();
-      if(this.canvas.width!==w||this.canvas.height!==h){
-        this.canvas.width=w;this.canvas.height=h;
-      }
+      const resize=this.canvas.width!==w||this.canvas.height!==h;
+      const first=!this.info;
+      if(resize){this.canvas.width=w;this.canvas.height=h;}
       this.paint.drawImage(picture,0,0,w,h);
       this.send('shown',meta.id);
       this.lastDrawn=id;
@@ -334,6 +353,8 @@ class Viewer {
       this.failures=0;
       this.msg.hidden=true;
       this.canvas.hidden=false;
+      if(first||resize)this.placePicture();
+      if(first)this.updateViewControls();
       const label=[direct?'P2P 直连':'中转',w+' × '+h,meta.codec==='avc'?'H.264':'JPEG'].join(' · ');
       if(this.transport.textContent!==label)this.transport.textContent=label;
     }else this.send('seen',meta.id);
@@ -390,6 +411,52 @@ class Viewer {
     this.frames.set(item.id,item);
     this.decoder.decode(new EncodedVideoChunk({type:sets.length?'key':'delta',timestamp:item.id,data:annexB(bytes,sets)}));
   }
+  bindViewport(){
+    this.viewport=new LocalViewport();
+    const screen=this.find('.screen'),full=this.find('.full');
+    full.onclick=async()=>{
+      try{
+        if(document.fullscreenElement)await document.exitFullscreen();
+        else await screen.requestFullscreen();
+        this.canvas.focus({preventScroll:true});
+      }catch{this.warn.textContent='当前环境无法切换全屏。';}
+    };
+    screen.onfullscreenchange=()=>{full.textContent=document.fullscreenElement===screen?'退出全屏':'全屏';};
+    this.find('.zoom-in').onclick=()=>this.setZoom(this.viewport.level+1);
+    this.find('.zoom-out').onclick=()=>this.setZoom(this.viewport.level-1);
+    this.find('.zoom-reset').onclick=()=>this.setZoom(0);
+    this.resize=new ResizeObserver(()=>{this.cancelPointer();this.placePicture();});
+    this.resize.observe(this.stage);
+  }
+  setZoom(level,x,y){
+    if(!this.info)return;
+    this.cancelPointer();
+    this.viewport.zoom(level,x,y);
+    this.placePicture();
+    this.updateViewControls();
+  }
+  placePicture(){
+    if(!this.info)return;
+    const stage=this.stage.getBoundingClientRect();
+    if(!stage.width||!stage.height)return;
+    const c=this.canvas;
+    const box=this.viewport.layout(stage.width,stage.height,c.width,c.height);
+    c.style.width=box.width+'px';c.style.height=box.height+'px';
+    c.style.transform='translate('+box.left+'px,'+box.top+'px)';
+  }
+  updateViewControls(){
+    const {level,scale}=this.viewport,local=this.readOnly||this.inputPaused;
+    this.find('.zoom-in').disabled=!this.info||level===LocalViewport.levels.length-1;
+    this.find('.zoom-out').disabled=this.find('.zoom-reset').disabled=!this.info||level===0;
+    this.find('.zoom-reset').textContent=level?scale+'× · 还原':'适应';
+    this.canvas.classList.toggle('can-pan',local&&level>0);
+    const hint=this.find('.view-hint');
+    hint.textContent=hint.title=!this.info?'':local?'滚轮缩放 · 拖动平移':level?'按住中键平移，或暂停键鼠后拖动':'仅缩放本地画面';
+  }
+  cancelPointer(){
+    this.down=this.pan=null;
+    this.canvas.classList.remove('panning');
+  }
   get canInput(){
     return this.info&&this.online&&!this.closed&&!this.suspended&&!this.backgrounded&&
       !this.inputPaused&&!this.readOnly&&!this.root.hidden&&!$('control').hidden;
@@ -400,7 +467,7 @@ class Viewer {
     toggle.hidden=!this.online||this.readOnly;
     toggle.textContent=this.inputPaused?'恢复键鼠':'暂停键鼠';
     toggle.setAttribute('aria-pressed',String(this.inputPaused));
-    this.find('.read-only').hidden=!this.readOnly;
+    this.updateViewControls();
     this.find('.keys').hidden=locked;
     state.hidden=!this.online||!locked;
     state.textContent=this.readOnly?'仅查看':this.inputPaused?'键鼠已暂停':'';
@@ -430,13 +497,24 @@ class Viewer {
       const r=c.getBoundingClientRect(),unit=x=>Math.max(0,Math.min(1,x));
       return [unit((e.clientX-r.left)/r.width),unit((e.clientY-r.top)/r.height)];
     };
-    c.oncontextmenu=e=>e.preventDefault();
+    c.oncontextmenu=c.onauxclick=e=>e.preventDefault();
     c.onpointerdown=e=>{
-      if(!this.canInput||!e.isPrimary||![0,2].includes(e.button))return;
+      if(!e.isPrimary||!this.info)return;
+      if(e.button===1||((this.inputPaused||this.readOnly)&&e.button===0)){
+        e.preventDefault();this.cancelPointer();
+        if(!this.viewport.level)return;
+        const {width,height}=c.getBoundingClientRect();
+        c.setPointerCapture(e.pointerId);
+        this.pan={id:e.pointerId,x:e.clientX,y:e.clientY,width,height};
+        c.classList.add('panning');
+        return;
+      }
+      if(!this.canInput||this.pan||![0,2].includes(e.button))return;
       c.focus({preventScroll:true});c.setPointerCapture(e.pointerId);
       this.down={id:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,start:pos(e)};
     };
     c.onpointerup=e=>{
+      if(this.pan?.id===e.pointerId){this.cancelPointer();return;}
       const d=this.down;
       if(!d||d.id!==e.pointerId)return;
       this.down=null;
@@ -444,21 +522,42 @@ class Viewer {
       else if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>4)this.gesture('padDrag',...d.start,...pos(e));
       else this.gesture('click',...pos(e));
     };
-    c.onlostpointercapture=c.onpointercancel=()=>{this.down=null;};
+    c.onlostpointercapture=c.onpointercancel=e=>{
+      if(this.down?.id===e.pointerId||this.pan?.id===e.pointerId)this.cancelPointer();
+    };
     c.onpointermove=e=>{
-      if(!this.canInput||this.down||!e.isPrimary||e.timeStamp-this.lastMove<24)return;
+      const p=this.pan;
+      if(p?.id===e.pointerId){
+        this.viewport.x-=(e.clientX-p.x)/p.width;
+        this.viewport.y-=(e.clientY-p.y)/p.height;
+        p.x=e.clientX;p.y=e.clientY;
+        this.placePicture();
+        return;
+      }
+      if(!this.canInput||p||this.down||e.buttons||!e.isPrimary||e.timeStamp-this.lastMove<24)return;
       this.lastMove=e.timeStamp;this.gesture('pointerMove',...pos(e));
     };
     c.addEventListener('wheel',e=>{
       e.preventDefault();
-      if(!this.canInput)return;
+      if(this.pan||!this.info)return;
       const pixels=e.deltaMode===1?32:e.deltaMode===2?c.clientHeight:1;
+      if(this.inputPaused||this.readOnly){
+        if(e.timeStamp-this.wheelTime>300)this.wheelDelta=0;
+        this.wheelTime=e.timeStamp;
+        this.wheelDelta=(this.wheelDelta||0)+e.deltaY*pixels;
+        if(Math.abs(this.wheelDelta)>=48){
+          this.setZoom(this.viewport.level-Math.sign(this.wheelDelta),...pos(e));
+          this.wheelDelta=0;
+        }
+        return;
+      }
+      if(!this.canInput)return;
       const d=Math.round(-e.deltaY*pixels*10000/c.clientHeight);
       if(d)this.gesture('scrollPixels',...pos(e),Math.min(12000,Math.max(-12000,d)));
     },{passive:false});
     const down=new Set();
     this.releaseKeys=()=>{
-      this.down=null;
+      this.cancelPointer();
       for(const code of down)this.gesture('keyEvent',code,false);
       down.clear();
     };
