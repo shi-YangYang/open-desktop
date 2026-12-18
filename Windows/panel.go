@@ -220,7 +220,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 		p.mu.Unlock()
 		if l != nil {
 			p.clip.disable(l)
-			_ = sendAux(l, object{"type": "clipState", "enabled": false})
+			_ = sendAux(l, object{"type": "clipState", "enabled": false, "revoked": true})
 		}
 		w.WriteHeader(204)
 	}))

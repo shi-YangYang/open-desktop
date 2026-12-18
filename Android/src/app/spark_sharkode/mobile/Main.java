@@ -46,6 +46,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
     private TextView reason;
     private Button retry,source,quality,sound;
     private final RemoteAudio audio=new RemoteAudio();
+    private ClipboardSync clipboard;
     private final PictureSettings settings=new PictureSettings();
     private AlertDialog chooser;
     private JSONObject current;
@@ -99,7 +100,11 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
 
         remote=column();remote.setVisibility(View.GONE);
         remote.setPadding(dp(10),dp(8),dp(10),dp(8));
+        LinearLayout fixed=new LinearLayout(this);
+        HorizontalScrollView actions=new HorizontalScrollView(this);
         LinearLayout bar=new LinearLayout(this);
+        actions.addView(bar);
+        fixed.addView(actions,new LinearLayout.LayoutParams(0,-2,1));
         source=button("画面",v->choose());
         source.setEnabled(false);
         bar.addView(source);
@@ -108,12 +113,15 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         bar.addView(quality);
         sound=button("声音",v->toggleSound());
         sound.setVisibility(View.GONE);bar.addView(sound);
-        status=label("",13);status.setMaxLines(2);
-        bar.addView(status,new LinearLayout.LayoutParams(0,-2,1));
-        bar.addView(button("断开",v->disconnect("已断开")));
-        remote.addView(bar);
+        clipboard=new ClipboardSync(this,bar);
+        fixed.addView(button("断开",v->disconnect("已断开")));
+        remote.addView(fixed);
+        LinearLayout metrics=new LinearLayout(this);
+        status=label("",12);status.setMaxLines(2);
+        metrics.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         statistics=label("",12);statistics.setVisibility(View.GONE);
-        remote.addView(statistics);
+        metrics.addView(statistics);
+        remote.addView(metrics);
         stage=new FrameLayout(this);
         stage.setBackgroundColor(Color.BLACK);
         video=new TextureView(this);video.setSurfaceTextureListener(this);
@@ -237,6 +245,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
             }
             boolean restricted=!channel.allows("control");
             boolean audioAllowed=channel.allows("sound");
+            boolean clipAllowed=channel.allows("clipboard");
             boolean binding=!name.isEmpty()&&device.isEmpty();
             synchronized(this){if(epoch!=generation)return;link=channel;}
             meter.reset();
@@ -275,6 +284,8 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
                 }else if(kind.equals("aux")){
                     JSONObject ext=new JSONObject(body);
                     String op=ext.optString("type");
+                    if(clipAllowed&&("hello".equals(op)||"clipState".equals(op)||"clipText".equals(op)))
+                        ui(epoch,()->clipboard.receive(ext));
                     if(audioAllowed&&"hello".equals(op)&&ext.optBoolean("sound"))ui(epoch,()->sound.setVisibility(View.VISIBLE));
                     if("audio".equals(op))audio.play(ext.optString("data"));
                     if("sound".equals(op)&&!ext.optBoolean("enabled"))ui(epoch,()->{
@@ -393,6 +404,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
         sound.setText(audio.enabled()?"静音":"声音");
     }
     private void offline(){
+        clipboard.reset();
         audio.stop();sound.setText("声音");sound.setVisibility(View.GONE);
         statistics.setVisibility(View.GONE);
         quality.setVisibility(View.GONE);
@@ -443,6 +455,7 @@ public final class Main extends Activity implements TextureView.SurfaceTextureLi
             select(list[i]);
         }).show();
     }
+    boolean auxiliary(String body){return online&&send("aux",body);}
     private boolean send(String kind,String body){
         Link active=link;
         if(active==null)return false;

@@ -258,6 +258,7 @@ class Viewer {
       this.files?.receive(msg);
     }else if(msg.type==='clipState'){
       this.setClipboard(!!msg.enabled);
+      if(msg.revoked)this.clip.hidden=true;
     }
   }
   recover(){
