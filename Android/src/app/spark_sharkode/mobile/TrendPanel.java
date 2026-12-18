@@ -9,6 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Locale;
+import org.json.JSONObject;
 
 final class TrendPanel {
     private static final int WARNING=0xff9c5100;
@@ -17,7 +18,8 @@ final class TrendPanel {
     private SessionTrend trend=new SessionTrend();
     private final Runnable expiry=this::render;
     private AlertDialog dialog;
-    private TextView headline,counts,averages;
+    private TextView headline,counts,averages,usage;
+    private long elapsedSec=-1,receivedBytes=-1;
     private Chart chart;
 
     TrendPanel(Main host){
@@ -27,7 +29,11 @@ final class TrendPanel {
         button.setFocusable(true);
         button.setOnClickListener(v->show());
     }
-    void record(int rtt,int fps,int kbps){
+    void record(JSONObject sample){
+        int rtt=sample.optInt("rtt",-1),fps=sample.optInt("fps",-1),kbps=sample.optInt("kbps",-1);
+        if(rtt< -1||fps<0||kbps<0)return;
+        elapsedSec=sample.optLong("elapsedSec",-1);
+        receivedBytes=sample.optLong("receivedBytes",-1);
         trend.add(SystemClock.elapsedRealtime(),rtt,fps,kbps);
         button.removeCallbacks(expiry);
         button.postDelayed(expiry,4001);
@@ -35,6 +41,7 @@ final class TrendPanel {
         render();
     }
     void reset(){
+        elapsedSec=receivedBytes=-1;
         trend=new SessionTrend();
         button.removeCallbacks(expiry);
         button.setVisibility(View.GONE);
@@ -43,6 +50,18 @@ final class TrendPanel {
     }
     private static String speed(int rate){
         return rate>=1000?String.format(Locale.ROOT,"%.2f Mbps",rate/1000.0):rate+" kbps";
+    }
+    private static String usageLabel(long sec,long bytes){
+        if(sec<0||bytes<0)return "";
+        String duration=String.format(Locale.ROOT,"%02d:%02d:%02d",sec/3600,sec/60%60,sec%60);
+        double amount=bytes;
+        String unit="B";
+        for(String next:new String[]{"KB","MB","GB","TB"}){
+            if(amount<1000)break;
+            amount/=1000;unit=next;
+        }
+        String value=bytes<1000?Long.toString(bytes):String.format(Locale.ROOT,"%.2f",amount);
+        return "本次连接 "+duration+" · 已接收 "+value+" "+unit;
     }
     private void render(){
         SessionTrend.Summary s=trend.snapshot(SystemClock.elapsedRealtime());
@@ -58,6 +77,9 @@ final class TrendPanel {
         headline.setText(s==null?"暂无新采样":"近 "+s.recentCount+" 次 · "+s.state+" · 操作往返 0–"+s.ceiling+" ms");
         headline.setTextColor(s!=null&&s.warning?WARNING:ClientStyle.INK);
         chart.data=s;chart.invalidate();
+        String total=s==null?"":usageLabel(elapsedSec,receivedBytes);
+        usage.setVisibility(total.isEmpty()?View.GONE:View.VISIBLE);
+        usage.setText(total);
         counts.setText(s==null?"等待下一次回报":"最近 60 秒 · 有效 "+s.valid+" / "+s.series.length+
             " 次 · ≥150 ms："+s.highDelay+" 次");
         averages.setText(s==null?"":"延迟 P95     "+(s.p95<0?"—":s.p95+" ms")+
@@ -78,10 +100,15 @@ final class TrendPanel {
         counts=style.detail("");content.addView(counts);
         averages=host.label("",15);averages.setLineSpacing(host.dp(4),1);
         style.append(content,averages,4);
-        style.append(content,style.detail("延迟是操作通道的往返时间，不是画面延迟。画面静止时帧率可降低，接收速率包含附加通道。"),6);
+        usage=style.title("",14);
+        usage.setBackground(style.rounded(ClientStyle.TINT,8,false));
+        int inset=host.dp(8);
+        usage.setPadding(inset,inset,inset,inset);
+        style.append(content,usage,6);
+        style.append(content,style.detail("延迟是操作通道的往返时间，不是画面延迟。静止时帧率可降低。接收量只计画面和附加通道，不等于计费流量。"),6);
         dialog=new AlertDialog.Builder(host).setTitle("网络详情").setView(scroll)
             .setPositiveButton("关闭",null).setOnDismissListener(d->{
-                dialog=null;chart=null;headline=counts=averages=null;
+                dialog=null;chart=null;headline=counts=averages=usage=null;
             }).show();
         render();
     }

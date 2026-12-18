@@ -340,10 +340,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
                     ui(epoch,()->{offline();status.setText(body);});
                 }else if(kind.equals("stats")){
                     JSONObject sample=new JSONObject(body);
-                    int ms=sample.optInt("rtt",-1);
-                    int fps=sample.optInt("fps",-1),kbps=sample.optInt("kbps",-1);
                     ui(epoch,()->{
-                        if(visible&&online&&current!=null)trend.record(ms,fps,kbps);
+                        if(visible&&online&&current!=null)trend.record(sample);
                     });
                 }else if(kind.equals("aux")){
                     JSONObject ext=new JSONObject(body);
