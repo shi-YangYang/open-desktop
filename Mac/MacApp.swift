@@ -32,7 +32,7 @@ struct SharePanel: View {
     @EnvironmentObject private var directory: DeviceDirectory
     @State private var key = ""
     @State private var copied = false
-    @State private var shareSound = false
+    @State private var options = LocalShare()
     @State private var binding = BindChoice()
 
     var body: some View {
@@ -49,7 +49,7 @@ struct SharePanel: View {
                     Label("配对成功后，对方可查看画面并操作键鼠。",systemImage:"lock.shield")
                         .font(.callout).foregroundStyle(SparkStyle.muted)
                     BindingFields(choice:$binding)
-                    Toggle("允许对方收听系统声音（所有应用，不含麦克风）",isOn:$shareSound)
+                    ShareFields(options:$options)
                     Button("开启共享",action:start).buttonStyle(SparkButtonStyle()).disabled(key.isEmpty || !binding.valid)
                 } else {
                     if !host.binding.isEmpty { Text(host.binding).font(.callout) }
@@ -59,6 +59,7 @@ struct SharePanel: View {
                     } else if host.viewing {
                         Label(host.readOnly ? "对方只能查看画面。" : "对方正在查看画面，可以操作键鼠。",systemImage:"eye").foregroundStyle(SparkStyle.muted)
                     }
+                    ClipboardTools(bridge:host.clipboard,host:true)
                     if host.allowSound {
                         Button(host.sharingSound ? "正在共享系统声音 · 关闭" : "撤销声音授权") {host.revokeSound()}
                     }
@@ -107,9 +108,9 @@ struct SharePanel: View {
     private func start() {
         guard !key.isEmpty, binding.valid, !host.active else {return}
         copied = false
-        host.start(server:account.server,key:key,sound:shareSound,bindName:binding.value)
+        host.start(server:account.server,key:key,options:options,bindName:binding.value)
         binding = BindChoice()
-        shareSound=false
+        options = LocalShare()
         key = ""
     }
 

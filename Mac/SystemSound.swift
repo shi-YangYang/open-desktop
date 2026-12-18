@@ -8,6 +8,7 @@ struct DesktopHello: Encodable {
     let suspend = true
     let sound:Bool
     let readOnly:Bool
+    let clipboard:Bool
 }
 
 private struct SoundPacket: Encodable {

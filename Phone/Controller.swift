@@ -13,6 +13,7 @@ final class Viewer: ObservableObject {
     @Published private(set) var listening = false
     @Published private(set) var readOnly = false
     @Published private(set) var binding = ""
+    let clipboard = ClipboardBridge()
     private let player = RemoteAudioPlayer()
     @Published private(set) var canTune = false
     private var resumeAfterList = false
@@ -83,7 +84,10 @@ final class Viewer: ObservableObject {
                     case "aux":
                         if let msg = try? JSONSerialization.jsonObject(with:Data(event.body.utf8)) as? [String:Any] {
                             switch msg["type"] as? String {
+                            case "clipState","clipText":
+                                if let clip = try? event.decode(ClipMessage.self) { _ = clipboard.handle(clip) }
                             case "hello":
+                                clipboard.configure(link,host:false,allowed:msg["clipboard"] as? Bool == true)
                                 canSuspend = msg["suspend"] as? Bool == true
                                 if !visibleTab {activateTab(false)}
                                 supportsSound = link.allows("sound") && msg["sound"] as? Bool == true
@@ -100,6 +104,7 @@ final class Viewer: ObservableObject {
                             }
                         }
                     case "offline":
+                        clipboard.reset()
                         player.stop();listening=false;supportsSound=false
                         statistics = ""
                         canTune = false
@@ -183,6 +188,7 @@ final class Viewer: ObservableObject {
     }
     func activateTab(_ visible:Bool) {
         visibleTab=visible
+        if !visible { clipboard.stop() }
         if !visible && listening {toggleSound()}
         guard online,canSuspend,let socket else {return}
         if visible && suspended {
@@ -265,6 +271,7 @@ final class Viewer: ObservableObject {
         clearFrame()
         task?.cancel()
         task = nil
+        clipboard.reset()
         socket?.close()
         socket = nil
         player.stop();listening=false;supportsSound=false
@@ -313,6 +320,7 @@ struct Controller: View {
                     } label: {Label("画面",systemImage:"display")}
                     .disabled(!model.online)
                     if model.canTune {pictureMenu}
+                    ClipboardTools(bridge:model.clipboard)
                     if model.supportsSound {
                         Button {model.toggleSound()} label:{Image(systemName:model.listening ? "speaker.wave.2" : "speaker.slash")}
                             .accessibilityLabel(model.listening ? "停止收听" : "收听系统声音")

@@ -98,11 +98,11 @@ struct ClientWorkspace: View {
                             guard !locked, let viewer = tabs.items.first(where: { $0.id == tabs.selected })?.model else { return }
                             page = .control
                             viewer.connect("",onlyRelay:relay,device:row.id)
-                        } accept: { row, sound in
+                        } accept: { row, options in
                             #if os(macOS)
                             guard !locked else {return}
                             page = .share
-                            host.start(sound:sound,device:row)
+                            host.start(options:options,device:row)
                             #endif
                         }
                     case .settings: EmptyView()

@@ -157,7 +157,7 @@ struct DevicesPane: View {
     @EnvironmentObject private var directory: DeviceDirectory
     let compact: Bool
     let connect: (DeviceRow,Bool) -> Void
-    let accept: (DeviceRow,Bool) -> Void
+    let accept: (DeviceRow,LocalShare) -> Void
     @State private var relay = false
     @State private var removal: DeviceRow?
     @State private var approval: DeviceRow?
@@ -232,14 +232,14 @@ struct DevicesPane: View {
 private struct DeviceInvitation: View {
     @EnvironmentObject private var directory: DeviceDirectory
     let row: DeviceRow
-    let accept: (DeviceRow,Bool) -> Void
-    @State private var sound = false
+    let accept: (DeviceRow,LocalShare) -> Void
+    @State private var options = LocalShare()
     var body: some View {
         Text(row.rights.control ? "请求查看桌面并控制键鼠" : "请求查看桌面（仅查看）")
-        if row.rights.sound { Toggle("允许共享系统声音，不含麦克风",isOn:$sound) }
+        ShareFields(options:$options,rights:row.rights)
         HStack {
             Button("拒绝"){directory.change("decline",row)}
-            Button("同意本次"){accept(row,sound)}.buttonStyle(.borderedProminent)
+            Button("同意本次"){accept(row,options)}.buttonStyle(.borderedProminent)
         }
     }
 }
