@@ -4,6 +4,11 @@ import android.app.AlertDialog;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
+import java.util.ArrayList;
+import java.util.Locale;
 import android.widget.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -19,7 +24,22 @@ final class DeviceList {
     private final ExecutorService work=Executors.newSingleThreadExecutor();
     private final CheckBox remember;
     private final EditText name;
-    private final LinearLayout rows;
+    private final LinearLayout rows,filters;
+    private final EditText deviceSearch;
+    private final CheckBox onlineOnly;
+    private final TextView count;
+    private final Button clear;
+    private final ArrayList<Choice> choices=new ArrayList<>();
+    private static final class Choice {
+        final View card;
+        final String name,id;
+        final boolean online;
+        Choice(View card,String name,String id,boolean online){
+            this.card=card;
+            this.name=name.toLowerCase(Locale.ROOT);this.id=id.toLowerCase(Locale.ROOT);
+            this.online=online;
+        }
+    }
     private final ClientStyle style;
     private final Runnable update=this::refresh;
     private int epoch;
@@ -40,10 +60,48 @@ final class DeviceList {
         panel.addView(name);
         remember.setOnCheckedChangeListener((btn,on)->name.setVisibility(on?View.VISIBLE:View.GONE));
         rows=host.column();
+        filters=host.column();filters.setVisibility(View.GONE);
+        deviceSearch=host.input("搜索设备名或编号");
+        deviceSearch.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
+        style.field(deviceSearch);filters.addView(deviceSearch);
+        LinearLayout tools=new LinearLayout(host);
+        onlineOnly=new CheckBox(host);
+        onlineOnly.setText("仅在线");onlineOnly.setTextColor(ClientStyle.INK);
+        onlineOnly.setSaveEnabled(false);
+        tools.addView(onlineOnly,new LinearLayout.LayoutParams(0,-2,1));
+        clear=host.button("重置",v->resetFilter());
+        style.button(clear,false);tools.addView(clear);
+        style.append(filters,tools,6);
+        count=style.detail("");filters.addView(count);
+        onlineOnly.setOnCheckedChangeListener((btn,on)->filter());
+        deviceSearch.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int before,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int after){}
+            public void afterTextChanged(Editable s){filter();}
+        });
     }
     void attachList(LinearLayout panel){
         style.append(panel,style.title("已绑定电脑",17),14);
+        style.append(panel,filters,8);
         panel.addView(rows);
+    }
+    private void resetFilter(){
+        onlineOnly.setChecked(false);
+        deviceSearch.setText("");
+    }
+    private void filter(){
+        String query=deviceSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
+        int shown=0,online=0;
+        for(Choice item:choices){
+            if(item.online)online++;
+            boolean match=(!onlineOnly.isChecked()||item.online)&&
+                (query.isEmpty()||item.name.contains(query)||item.id.contains(query));
+            item.card.setVisibility(match?View.VISIBLE:View.GONE);
+            if(match)shown++;
+        }
+        count.setText("在线 "+online+" / "+choices.size()+" · "+(shown==0?"没有匹配的设备":"显示 "+shown+" 台"));
+        filters.setVisibility(choices.isEmpty()?View.GONE:View.VISIBLE);
+        clear.setEnabled(deviceSearch.length()!=0||onlineOnly.isChecked());
     }
     void resetChoice(){remember.setChecked(false);name.setText("");}
     String bindingName(){
@@ -54,7 +112,7 @@ final class DeviceList {
     void account(Account next){
         epoch++;account=next;reading=false;
         if(confirmation!=null)confirmation.dismiss();
-        last="";rows.removeAllViews();resetChoice();refresh();
+        last="";rows.removeAllViews();choices.clear();resetFilter();resetChoice();refresh();
     }
     void foreground(boolean on){
         active=on;
@@ -81,7 +139,7 @@ final class DeviceList {
         });
     }
     private void render(String data){
-        rows.removeAllViews();last=data;
+        rows.removeAllViews();choices.clear();last=data;
         try{
             JSONArray entries=new JSONArray(data);
             for(int i=0;i<entries.length();i++){
@@ -100,11 +158,13 @@ final class DeviceList {
                 tools.addView(join);
                 tools.addView(host.button("解除绑定",v->remove(id,label)));
                 item.addView(tools);rows.addView(item);
+                choices.add(new Choice(item,label,id,online&&enabled));
             }
             if(rows.getChildCount()==0)rows.addView(style.detail("暂无绑定设备"));
         }catch(JSONException|IndexOutOfBoundsException bad){
-            rows.removeAllViews();rows.addView(style.detail("暂时无法获取设备状态，将自动重试。"));
+            choices.clear();rows.removeAllViews();rows.addView(style.detail("暂时无法获取设备状态，将自动重试。"));
         }
+        filter();
     }
     private void remove(String id,String label){
         int version=epoch;
