@@ -24,6 +24,7 @@ type encoderBridge struct {
 	mu     sync.Mutex
 	ws     *websocket.Conn
 	serial uint32
+	ref    uint32
 }
 
 func (p *panel) encoderRoutes(mux *http.ServeMux, addr, route string) {
@@ -43,6 +44,7 @@ func (p *panel) encoderRoutes(mux *http.ServeMux, addr, route string) {
 			b.ws.Close()
 		}
 		b.ws = ws
+		b.ref = 0
 		b.mu.Unlock()
 		// Ownership passes to encode. Read and write are serialized together.
 	}))
@@ -50,6 +52,7 @@ func (p *panel) encoderRoutes(mux *http.ServeMux, addr, route string) {
 func (b *encoderBridge) reset() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.ref = 0
 	if b.ws != nil {
 		_ = b.ws.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
 		if b.ws.WriteMessage(websocket.TextMessage, []byte("stop")) != nil {
@@ -78,6 +81,12 @@ func (b *encoderBridge) encode(ctx context.Context, p *pixelCache, fps, bitrate 
 	if key {
 		head[0] = 1
 	}
+	payload := p.bgra
+	if b.ref != 0 && p.rows.base == b.ref && len(p.rows.patch) > 0 {
+		head[1] = 1
+		payload = p.rows.patch
+	}
+	b.ref = 0
 	binary.BigEndian.PutUint16(head[2:], uint16(p.width))
 	binary.BigEndian.PutUint16(head[4:], uint16(p.height))
 	binary.BigEndian.PutUint16(head[6:], uint16(fps))
@@ -93,7 +102,7 @@ func (b *encoderBridge) encode(ctx context.Context, p *pixelCache, fps, bitrate 
 	if _, err = w.Write(head[:]); err != nil {
 		return nil, nil, err
 	}
-	if _, err = w.Write(p.bgra); err != nil {
+	if _, err = w.Write(payload); err != nil {
 		return nil, nil, err
 	}
 	if err = w.Close(); err != nil {
@@ -106,7 +115,12 @@ func (b *encoderBridge) encode(ctx context.Context, p *pixelCache, fps, bitrate 
 	if kind != websocket.BinaryMessage || len(reply) <= 4 || binary.BigEndian.Uint32(reply) != b.serial {
 		return nil, nil, invalidVideo
 	}
-	return parseAnnexB(reply[4:], key)
+	data, sets, err = parseAnnexB(reply[4:], key)
+	if err == nil && len(p.bgra) <= 16<<20 {
+		b.ref = b.serial
+		p.rows.ref = b.serial
+	}
+	return
 }
 
 func parseAnnexB(src []byte, key bool) ([]byte, [][]byte, error) {

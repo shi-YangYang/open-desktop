@@ -10,6 +10,7 @@ import (
 // A cache belongs to exactly one selection. The GDI worker never retains
 // foreign memory, nor does it allocate or compress a repeated desktop.
 type pixelCache struct {
+	rows          rowDelta
 	width, height int
 	changed       bool
 	bgra          []byte
@@ -19,10 +20,15 @@ type pixelCache struct {
 }
 
 func (p *pixelCache) update(bgra []byte, w, h int) {
+	p.rows.patch = p.rows.patch[:0]
 	p.changed = p.width != w || p.height != h || !bytes.Equal(p.bgra, bgra)
 	if !p.changed {
 		return
 	}
+	if p.rows.ref != 0 && w == p.width && h == p.height {
+		p.rows.prepare(p.bgra, bgra, w, h)
+	}
+	p.rows.ref = 0
 	p.width, p.height = w, h
 	p.still = nil
 	p.bgra = append(p.bgra[:0], bgra...)
