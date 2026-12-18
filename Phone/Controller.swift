@@ -350,6 +350,7 @@ struct Controller: View {
     @State private var mode = Mode.click
     #if os(macOS)
     @State private var viewport = LocalViewport()
+    @State private var focusPicture = false
     #endif
     @Environment(\.scenePhase) private var scene
 
@@ -419,6 +420,17 @@ struct Controller: View {
                     } else {
                         if model.inputPaused {
                             Label("键鼠已暂停", systemImage:"pause.circle").foregroundStyle(.secondary)
+                        } else {
+                            if focusPicture {
+                                Picker("鼠标",selection:$mode) {
+                                    ForEach(Mode.allCases,id:\.self) {Text($0.rawValue).tag($0)}
+                                }.pickerStyle(.menu).labelsHidden().fixedSize()
+                                hardwareKeyboard.disabled(model.image == nil)
+                            }
+                            Button(focusPicture ? "还原" : "专注",
+                                   systemImage:focusPicture ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
+                                focusPicture.toggle()
+                            }.help("收起快捷键和文字输入栏，保留鼠标模式和外接键盘开关")
                         }
                         Button(model.inputPaused ? "恢复键鼠" : "暂停键鼠",
                                systemImage:model.inputPaused ? "play" : "pause") {
@@ -429,7 +441,7 @@ struct Controller: View {
                         .disabled(!model.online)
                     }
                 }
-                if !model.readOnly && !model.inputPaused {inputBar.disabled(model.image == nil)}
+                if !model.readOnly && !model.inputPaused && !focusPicture {inputBar.disabled(model.image == nil)}
                 #else
                 if model.readOnly { Label("仅查看 · 已禁用键鼠",systemImage:"eye") }
                 else { inputBar.disabled(model.image == nil) }
@@ -486,7 +498,10 @@ struct Controller: View {
         .onDisappear { if model.active {model.disconnect()} }
         #if os(macOS)
         .onChange(of:model.selected) {_,_ in viewport=LocalViewport()}
-        .onChange(of:model.active) {_,active in if !active {viewport=LocalViewport()} }
+        .onChange(of:model.active) {_,active in
+            if !active {viewport=LocalViewport();focusPicture=false;text=""}
+        }
+        .onChange(of:model.visibleTab) {_,visible in if !visible {focusPicture=false} }
         #endif
         #if os(iOS)
         .onChange(of:scene) { _,phase in
@@ -533,6 +548,12 @@ struct Controller: View {
         .onChange(of:model.settings){_,_ in model.applyPictureSettings()}
     }
 
+    private var hardwareKeyboard: some View {
+        HardwareKeyboard(available:model.visibleTab && model.image != nil && scene == .active) {
+            model.send(.manualKey($0))
+        }
+    }
+
     private var inputBar: some View {
         VStack(spacing:8) {
             Picker("鼠标",selection:$mode) {
@@ -540,9 +561,7 @@ struct Controller: View {
             }.pickerStyle(.segmented).labelsHidden()
             ScrollView(.horizontal, showsIndicators:false) {
                 HStack {
-                    HardwareKeyboard(available:model.visibleTab && model.image != nil && scene == .active) {
-                        model.send(.manualKey($0))
-                    }
+                    hardwareKeyboard
                     ForEach(["Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a","⌘|x","⌘|s","⌘|f","⌘|⇧|z","Home","End","PageUp","PageDown","Del","Insert","⌥|Tab","⌃|⇧|Esc","inputSource","⌥|F4","Win|d"] + (1...24).map { "F\($0)" },id:\.self) {key in
                         Button(key == "space" ? "空格" : key.replacingOccurrences(of:"|",with:"+")) {
                             model.send(.manualKey(key))
@@ -582,7 +601,7 @@ struct Controller: View {
         return DesktopCanvas(picture:picture,viewport:$viewport,browsing:browsing,moving:mode == .move,
                       move:{model.send(.pointerMove($0.x,$0.y))},
                       finish:{finishDrag($0.x,$0.y,$1.x,$1.y)})
-            .id(browsing)
+            .id(browsing).id(focusPicture)
         #else
         GeometryReader { proxy in
             let size = proxy.size
