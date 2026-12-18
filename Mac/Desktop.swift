@@ -963,9 +963,12 @@ final class MacDesktop: DesktopIO {
     }
 }
 
-// Bound encoded bytes independently of the sample count. A three-second
-// automatic relay GOP at 3 Mb/s typically needs about 1.13 MB.
+// Bound encoded bytes independently of the number of captured frames.
 struct CaptureFrameBudget {
+    // Leave capture headroom for 60 Hz sources. No synthetic refreshes.
+    static let relayFPS = 72
+    static let relayGOP = 6
+    static let relayHistorySeconds = relayGOP + 1
     static let maxUnit = WindowVideoSample.maxUnitBytes
     static let jpegLimit = 1_400_000
     static func history(video: Bool, mediaTrack: Bool) -> Int {
@@ -1024,9 +1027,13 @@ struct VideoPictureGate {
     // One second at 150% of the target bit rate, expressed in bytes.
     static func burstBytes(_ bitsPerSecond: Int) -> Int { bitsPerSecond * 3 / 16 }
 
-    static func needsKeyframe(economy: Bool, gap: Double, age: Double, refresh: Bool, relay: Bool = false) -> Bool {
-        let interval = economy ? (relay ? 3.0 : 1.5) : 0.45
-        return refresh || gap > (economy ? 1.5 : 0.25) || age >= interval
+    static func needsKeyframe(economy: Bool, gap: Double, age: Double, refresh: Bool,
+                              relay: Bool = false, repeated: Bool = false) -> Bool {
+        let interval = economy ? (relay ? Double(CaptureFrameBudget.relayGOP) : 1.5) : 0.45
+        // A deliberate idle renewal isn't a capture interruption. Still
+        // honor every explicit decoder reset and the periodic sync limit.
+        let interrupted = !(relay && economy && repeated) && gap > (economy ? 1.5 : 0.25)
+        return refresh || interrupted || age >= interval
     }
 
     private var previous: CVPixelBuffer?
@@ -1046,7 +1053,7 @@ struct VideoPictureGate {
             let elapsed = now - sentAt
             // Keep the relay's original idle renewal. A direct receiver also
             // needs regular fresh samples while a link is being handed over.
-            if (direct || elapsed < 1.5) && Self.equal(previous, buffer) {
+            if Self.equal(previous, buffer) {
                 guard elapsed >= (direct ? 0.1 : 1.5) else { return false }
                 repeated = true
             }
@@ -1223,7 +1230,9 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         // Capture at display cadence. A 30 Hz request can slip to 20 Hz when
         // ScreenCaptureKit coalesces slightly early callbacks.
         let fast = video && PeerCapture.prioritizeFrames
-        let defaultFPS = fast || compactVideo ? 60 : min(120, max(60, displays.max(by: { $0.0 < $1.0 })?.1 ?? 60))
+        let automaticRelay = video && compactVideo && PeerCapture.relayBitrate != nil && PeerCapture.quality == .auto && !fast
+        let displayFPS = min(120, max(60, displays.max(by: { $0.0 < $1.0 })?.1 ?? 60))
+        let defaultFPS = automaticRelay ? CaptureFrameBudget.relayFPS : (fast || compactVideo ? 60 : displayFPS)
         let fps = settings.fps == 0 ? defaultFPS : settings.fps
         targetFPS = Int32(fps)
         let config = SCStreamConfiguration()
@@ -1279,9 +1288,9 @@ private final class ReadingStream: NSObject, SCStreamOutput {
                     // between requests. Leave one second of headroom. These
                     // hints are optional on drivers with a fixed cadence.
                     VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval,
-                                         value: NSNumber(value: fps * 4))
+                                         value: NSNumber(value: fps * CaptureFrameBudget.relayHistorySeconds))
                     VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
-                                         value: NSNumber(value: 4.0))
+                                         value: NSNumber(value: CaptureFrameBudget.relayHistorySeconds))
                 }
                 // Without a short rate window the encoder can spend all the
                 // idle credit in the first scroll. Keep the real capture PTS.
@@ -1508,7 +1517,8 @@ private final class ReadingStream: NSObject, SCStreamOutput {
             }
             let needsKeyframe = (prioritizeFrames && compactVideo && now-lastKeyframe >= 0.20) || VideoPictureGate.needsKeyframe(
                 economy: heartbeat || (relayed && compactVideo && quality == .auto),
-                gap: now - lastSubmitted, age: now - lastKeyframe, refresh: refresh, relay: relayed)
+                gap: now - lastSubmitted, age: now - lastKeyframe, refresh: refresh,
+                relay: relayed, repeated: pictureGate.repeated)
             if needsKeyframe { lastKeyframe = now }
             lastSubmitted = now
             let options = needsKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
@@ -1558,7 +1568,8 @@ private final class ReadingStream: NSObject, SCStreamOutput {
             historyBytes += sample.bytes.count
             history.append(sample)
             // Retain a complete GOP for ordered relay batches, including a missed poll.
-            let capacity = relayed && compactVideo && quality == .auto ? Int(targetFPS) * 4 : max(48, Int(targetFPS) * 3 / 4)
+            let capacity = relayed && compactVideo && quality == .auto
+                ? Int(targetFPS) * CaptureFrameBudget.relayHistorySeconds : max(48, Int(targetFPS) * 3 / 4)
             while history.count > (video ? capacity : 6) || historyBytes > historyLimit { historyBytes -= history.removeFirst().bytes.count }
             // A real frame can precede the SCStream start callback. Only a
             // complete, accepted IDR may release the opener early. A stale
