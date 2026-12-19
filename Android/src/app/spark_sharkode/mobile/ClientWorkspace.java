@@ -13,6 +13,7 @@ final class ClientWorkspace {
     private final LinearLayout rail,brand,control,settings,connectTab,settingsTab;
     private final TextView title,identity,endpoint,health;
     private final Button logout;
+    private final Switch keep;
     private final ScrollView scroll;
 
     ClientWorkspace(Main host,EditText code,Switch relay,TextView notice,Button update,
@@ -85,6 +86,26 @@ final class ClientWorkspace {
         logout=host.button("切换服务器",v->switchAccount.run());
         ui.button(logout,false);
         ui.append(login,logout,14);
+        LinearLayout background=ui.card();
+        ui.append(settings,background,14);
+        keep=new Switch(host);
+        keep.setText("切到后台保留连接");
+        keep.setMinHeight(host.dp(48));
+        android.content.SharedPreferences prefs=host.getSharedPreferences("session",Main.MODE_PRIVATE);
+        keep.setChecked(prefs.getBoolean("keep",true));
+        keep.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("keep",on).apply());
+        background.addView(keep);
+        background.addView(ui.detail("暂停画面、键鼠、声音和剪贴板，2 分钟内可返回。锁屏即断开。扫码和选择文件最多等待 60 秒。"));
+        Button notifications=host.button("管理暂停通知",v->{
+            android.content.Intent intent=new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,host.getPackageName());
+            try{host.startActivity(intent);}
+            catch(android.content.ActivityNotFoundException missing){
+                Toast.makeText(host,"请在系统设置中管理通知。",Toast.LENGTH_SHORT).show();
+            }
+        });
+        ui.button(notifications,false);
+        ui.append(background,notifications,12);
         LinearLayout version=ui.card();
         ui.append(settings,version,14);
         version.addView(ui.title("客户端更新",18));
@@ -93,6 +114,8 @@ final class ClientWorkspace {
         resize();
         select(false);
     }
+
+    boolean keepSessions(){return keep.isChecked();}
 
     private LinearLayout tab(boolean gear) {
         LinearLayout item=new LinearLayout(host);

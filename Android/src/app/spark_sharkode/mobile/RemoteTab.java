@@ -406,7 +406,9 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
                         quality.setVisibility(View.VISIBLE);
                         if(settings.changed)send("aux",settings.encode());
                     });
-                    if("tuned".equals(op))ui(epoch,()->select(target));
+                    if("tuned".equals(op))ui(epoch,()->{
+                        if(!resumeAfterList&&acceptingFrames)select(target);
+                    });
                 }else if(kind.equals("targets")){
                     PictureSource[] items=PictureSource.parse(new JSONArray(body));
                     ui(epoch,()->listed(items));

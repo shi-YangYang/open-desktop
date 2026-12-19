@@ -3,9 +3,17 @@ package app.spark_sharkode.mobile;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.PowerManager;
+import android.os.ResultReceiver;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
@@ -24,7 +32,14 @@ public final class Main extends Activity {
     private AlertDialog tabEditor;
     private int serial;
     private boolean scanning,away;
-    private final Runnable timeout=()->{if(away)disconnectAll("返回超时，已断开远程连接。");};
+    private long returnBy;
+    private final Runnable timeout=()->{if(returnBy!=0)disconnectAll("返回超时，已断开远程连接。");};
+    private final BroadcastReceiver screenOff=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            if(returnBy!=0&&Intent.ACTION_SCREEN_OFF.equals(intent.getAction()))
+                disconnectAll("屏幕已关闭，远程连接已断开。");
+        }
+    };
     private ClientUpdates updates;
     private ClientAccess access;
     private Button update;
@@ -183,7 +198,11 @@ public final class Main extends Activity {
         strip.removeAllViews();
         tabBar.setVisibility(tabs.isEmpty()||selected!=null&&selected.focused()?View.GONE:View.VISIBLE);
         workspace.sessions(!tabs.isEmpty());
-        if(tabs.isEmpty()){getWindow().clearFlags(SESSION_FLAGS);return;}
+        if(tabs.isEmpty()){
+            cancelPause();
+            getWindow().clearFlags(SESSION_FLAGS);
+            return;
+        }
         Button home=button(selected==null?"连接电脑":"＋ 连接",v->select(null));
         ClientStyle style=new ClientStyle(this);
         style.sessionButton(home,false);
@@ -225,11 +244,45 @@ public final class Main extends Activity {
         if(workspace!=null)workspace.resize();
         for(RemoteTab tab:tabs)tab.adjustKeyboard(next);
     }
+    private boolean locked(){
+        return !getSystemService(PowerManager.class).isInteractive()
+            ||getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+    private void pauseSessions(){
+        if(tabs.isEmpty()||returnBy!=0)return;
+        boolean picker=scanning||(selected!=null&&selected.picking());
+        if(isFinishing()||isChangingConfigurations()||locked()||(!picker&&!workspace.keepSessions())){
+            disconnectAll("已断开，请重新配对。");
+            return;
+        }
+        if(selected!=null)selected.foreground(false);
+        long delay=picker?60000:120000;
+        long deadline=SystemClock.elapsedRealtime()+delay;
+        returnBy=deadline;
+        registerReceiver(screenOff,new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        root.postDelayed(timeout,delay);
+        PausedSession.start(this,deadline,new ResultReceiver(new Handler(getMainLooper())){
+            @Override protected void onReceiveResult(int code,Bundle data){
+                // A late action from an old notification cannot end a new session.
+                if(away&&returnBy==deadline)disconnectAll("远程连接已断开。");
+            }
+        });
+    }
+    private void cancelPause(){
+        if(returnBy==0)return;
+        returnBy=0;
+        root.removeCallbacks(timeout);
+        unregisterReceiver(screenOff);
+        stopService(new Intent(this,PausedSession.class));
+    }
     @Override protected void onResume(){
         super.onResume();
         if(access!=null)access.resume();
         workspace.devices.foreground(true);
-        root.removeCallbacks(timeout);away=false;
+        // Handler delays exclude deep sleep. Never revive an expired tab after wake.
+        if(returnBy!=0&&(SystemClock.elapsedRealtime()>=returnBy||locked()))timeout.run();
+        cancelPause();
+        away=false;
         if(selected!=null)selected.foreground(true);
     }
     @Override public void onWindowFocusChanged(boolean focused){
@@ -241,16 +294,11 @@ public final class Main extends Activity {
         workspace.devices.foreground(false);
         if(access!=null)access.pause();
         away=true;
-        // Only our QR scanner or a user-initiated system document picker
-        // may keep suspended sessions for up to one minute.
-        if(scanning||(selected!=null&&selected.picking())){
-            if(selected!=null)selected.foreground(false);
-            root.postDelayed(timeout,60000);
-        }else if(!tabs.isEmpty())disconnectAll("已断开，请重新配对。");
+        pauseSessions();
         super.onStop();
     }
     @Override protected void onDestroy(){
-        root.removeCallbacks(timeout);
+        cancelPause();
         disconnectAll("");
         workspace.devices.close();
         if(access!=null)access.close();
