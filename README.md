@@ -4,7 +4,7 @@
 
 ## 目录
 
-[开发环境](#开发环境) · [启动中转服务](#启动中转服务) · [P2P 直连](#p2p-直连) · [Web 管理后台](#web-管理后台) · [钉钉登录](#钉钉登录) · [构建客户端](#构建客户端) · [客户端在线更新](#客户端在线更新) · [GitHub Actions](#github-actions) · [本地发布](#本地发布) · [连接](#连接)
+[开发环境](#开发环境) · [生产环境](#生产环境) · [启动中转服务](#启动中转服务) · [P2P 直连](#p2p-直连) · [Web 管理后台](#web-管理后台) · [钉钉登录](#钉钉登录) · [构建客户端](#构建客户端) · [客户端在线更新](#客户端在线更新) · [GitHub Actions](#github-actions) · [本地发布](#本地发布) · [连接](#连接)
 
 ## 开发环境
 
@@ -34,6 +34,25 @@ npm run dev -- web --port 48701        # 更换本机监听端口
 开发产物位于 `build/dev/`，iOS 沿用 `build/ios/` 和根目录的 Xcode 工程。Android 工具链见[构建客户端](#构建客户端)，已安装在 SDK 下的 NDK 可自动识别。Linux 可运行后台和中转，没有 Linux 桌面客户端。
 
 Web 和中转仅监听 `127.0.0.1`，每次启动生成临时密钥。登录后台时复制终端所示 `admin.key` 文件的内容。按 Ctrl+C 停止并清理临时密钥。本地更新数据放在 `build/dev/web/releases/`，不使用生产发布目录。客户端联调仍需受信任的 HTTPS 地址。可以在[构建客户端](#构建客户端)所述的 `.env` 中预设。
+
+## 生产环境
+
+在项目根目录运行 `npm run prod`，按编号或名称选择与开发版相同的六个目标。默认先构建再启动，`--build-only` 只构建。此命令只操作本机或指定的设备，不部署、不推送，也不创建 GitHub Release。
+
+```sh
+npm run prod                        # 交互选择
+npm run prod:mac                    # 也可用 npm run prod -- mac
+npm run prod:windows -- --build-only
+npm run prod:android -- --device SERIAL
+npm run prod:ios -- --device UDID
+npm run prod:web -- --port 48701
+npm run prod:relay
+```
+
+- 客户端从根目录 `.env` 读取 `SPARK_SHARKODE_PUBLIC_URL`，正式产物位于 `build/`。Mac 使用优化构建，Windows 在非 Windows 主机上只交叉编译。
+- Android 安装正式包需要原发布证书。设置本机 `ANDROID_KEYSTORE_PATH` 或沿用 CI 的 `ANDROID_KEYSTORE_BASE64`，并提供 `ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`，密钥密码不同时再设 `ANDROID_KEY_PASSWORD`。没有签名时可用 `--build-only` 生成未签名 APK，不回退到调试证书。默认只自动选择唯一在线的 ARM64 模拟器。
+- iOS 需要完整 Xcode、XcodeGen、本机已配置的签名和 `DEVELOPMENT_TEAM`。用 `--device` 或 `IOS_DEVICE_UDID` 指定已配对的 iPhone，构建 Release 后安装启动；`--build-only` 仅编译未签名真机应用。
+- 服务端使用下节导出的环境变量，不生成临时密钥。`prod:web` 需要中转和管理密钥，构建并内嵌管理台；`prod:relay` 只需中转密钥，不启用管理台和更新。默认监听 `127.0.0.1:48700`，可设 `SPARK_SHARKODE_ADDR`，传 `--port` 时改为指定的本机回环端口。
 
 ## 启动中转服务
 

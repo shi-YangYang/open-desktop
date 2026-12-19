@@ -14,9 +14,9 @@ function install(run, env) {
   }
 }
 
-export function buildPanel(run) {
-  install(run, process.env)
-  npm(run, process.env, 'run', 'build:panel')
+export function buildFrontend(run, target, env) {
+  install(run, env)
+  npm(run, env, 'run', `build:${target}`)
 }
 
 export async function bundleAdmin(run, env, out, watch) {
