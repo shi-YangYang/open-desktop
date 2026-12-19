@@ -7,6 +7,10 @@
 <svg width="0" height="0" class="symbols" aria-hidden="true">
   <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 4 14h7l-1 9 10-13h-7z"/></symbol>
   <symbol id="monitor" viewBox="0 0 24 24"><rect x="2.4" y="3.5" width="19.2" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 .3l4-4a4.2 4.2 0 1 0-6-6l-2 2M14 11a4 4 0 0 0-6-.3l-4 4a4.2 4.2 0 1 0 6 6l2-2"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></symbol>
+  <symbol id="volume" viewBox="0 0 24 24"><path d="m3 9 4-.1L12 4v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
   <symbol id="gear" viewBox="0 0 24 24"><path d="m9 4 1-2h4l1 2 2 1 2-.3 2.3 3.6L20 10v4l1.3 1.7-2.3 3.6-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2.3-3.6L4 14v-4L2.7 8.3 5 4.7 7 5z"/><circle cx="12" cy="12" r="3.6"/></symbol>
   <symbol id="badge" viewBox="0 0 24 24"><path d="m12 2 9 4v5q0 7-9 11-9-4-9-11V6zM8 12l3 3 5-6"/></symbol>
   <symbol id="down" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v11m-5-5 5 5 5-5"/></symbol>
@@ -20,25 +24,23 @@
   </button>
   <button id="close" aria-label="关闭" title="关闭"><svg class="icon" viewBox="0 0 20 20"><path d="m4 4 12 12m-12 0L16 4"/></svg></button>
 </div>
-<div id="gate">
-  <div class="intro">
+<div id="gate" class="access-page">
+  <div class="access-scene">
     <div class="brand">spark-sharkode</div>
-    <div class="intro-body">
-      <div class="orbit"><svg class="icon"><use href="#monitor"/></svg></div>
-      <h1>远程桌面</h1><p>连接到你的设备</p>
-    </div>
   </div>
   <div id="account"></div>
 </div>
 <div id="desktop" hidden>
-  <aside>
-    <div class="brand">spark-sharkode</div>
-    <button id="control-tab"><svg class="icon"><use href="#bolt"/></svg>远程控制</button>
-    <button id="share-tab" aria-current="page"><svg class="icon"><use href="#monitor"/></svg>共享本机</button>
-    <button id="device-tab"><svg class="icon"><use href="#badge"/></svg>设备列表</button>
-    <button id="settings-tab"><svg class="icon"><use href="#gear"/></svg>设置</button>
-    <div class="account">
-      <svg class="icon"><use href="#badge"/></svg>
+  <aside class="rail">
+    <div class="brand" aria-label="spark-sharkode"><span>spark-sharkode</span></div>
+    <nav aria-label="远程桌面">
+      <button class="nav-item" id="control-tab" title="远程控制"><svg class="icon" aria-hidden="true"><use href="#bolt"/></svg><span>远程控制</span></button>
+      <button class="nav-item" id="share-tab" title="共享本机" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#monitor"/></svg><span>共享本机</span></button>
+      <button class="nav-item" id="device-tab" title="设备列表"><svg class="icon" aria-hidden="true"><use href="#link"/></svg><span>设备列表</span></button>
+    </nav>
+    <button class="nav-item" id="settings-tab" title="设置"><svg class="icon" aria-hidden="true"><use href="#gear"/></svg><span>设置</span></button>
+    <div class="rail-account">
+      <span class="avatar"><svg class="icon" aria-hidden="true"><use href="#badge"/></svg></span>
       <div><strong id="identity"></strong><small id="server-host"></small></div>
     </div>
   </aside>
@@ -68,16 +70,32 @@
     <section id="control" hidden>
       <div id="view-tabs" aria-label="设备标签" hidden><button id="new-view">＋ 新连接</button></div>
       <p id="tab-note" role="status"></p>
-      <form id="control-launch" class="card">
-        <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>连接另一台电脑</h2><small>请先获得对方授权，仅连接你信任的设备。</small></div></div>
-        <label>一次性配对链接<input type="password" id="control-link" placeholder="粘贴对方的 spark-sharkode:// 链接" maxlength="2048" autocomplete="off" required></label>
-        <label class="checkline"><input id="relay-only" type="checkbox">仅通过中转连接，不尝试直连</label>
-        <div class="remember">
-          <label class="checkline"><input id="viewer-bind" type="checkbox">绑定设备（需双方勾选）</label>
-          <input id="viewer-name" pattern=".*\S.*" hidden maxlength="32" placeholder="本机名称，如：办公笔记本" aria-label="主控设备名称">
+      <form id="control-launch" class="card launch-card">
+        <div class="launch-banner">
+          <div><h2>连接另一台电脑</h2><p>请先获得对方授权，仅连接可信设备。</p></div>
+          <div class="desktop-art remote-art" aria-hidden="true">
+            <div class="monitor-art"><i></i></div>
+            <i class="phone-art"></i>
+            <svg viewBox="0 0 32 36"><path d="M4 3 29 20 19 21 14 32Z"/></svg>
+          </div>
         </div>
-        <button id="connect-peer">连接设备</button>
-        <p id="control-error" role="alert"></p>
+        <div class="launch-body">
+          <label for="control-link">一次性配对链接</label>
+          <div class="field">
+            <svg class="icon" aria-hidden="true"><use href="#link"/></svg>
+            <input type="password" id="control-link" placeholder="粘贴对方的 spark-sharkode:// 链接" maxlength="2048" autocomplete="off" required>
+          </div>
+          <details class="connection-options">
+            <summary>连接选项</summary>
+            <label class="checkline"><input id="relay-only" type="checkbox">仅通过中转连接，不尝试直连</label>
+            <div class="remember">
+              <label class="checkline"><input id="viewer-bind" type="checkbox">绑定设备（需对方同意）</label>
+              <input id="viewer-name" pattern=".*\S.*" hidden maxlength="32" placeholder="本机名称，如：办公笔记本" aria-label="主控设备名称">
+            </div>
+          </details>
+          <button id="connect-peer" class="wide">连接设备<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+          <p id="control-error" role="alert"></p>
+        </div>
       </form>
       <div id="viewers"></div>
       <template id="file-template">
@@ -188,23 +206,34 @@
       </template>
     </section>
     <section id="sharing">
-      <div class="card">
-        <div class="head">
-          <svg class="icon"><use href="#monitor"/></svg>
-          <div><h2>这台 Windows 电脑</h2><small id="state">尚未共享</small></div>
+      <div class="card launch-card">
+        <div class="launch-banner">
+          <div>
+            <h2>这台 Windows 电脑</h2>
+            <small id="state" role="status">尚未共享</small>
+          </div>
+          <div class="desktop-art" aria-hidden="true">
+            <div class="monitor-art"><i></i></div>
+            <svg viewBox="0 0 32 36"><path d="M4 3 29 20 19 21 14 32Z"/></svg>
+          </div>
         </div>
-        <form id="pair">
+        <form id="pair" class="launch-body">
           <input id="address" type="hidden">
-          <label>中转密钥<input id="secret" type="password" placeholder="4～8 位或原有长密钥" autocomplete="off" minlength="4" required></label>
+          <label for="secret">中转密钥</label>
+          <div class="field">
+            <svg class="icon" aria-hidden="true"><use href="#lock"/></svg>
+            <input id="secret" type="password" placeholder="4～8 位或原有长密钥" autocomplete="off" minlength="4" required>
+          </div>
           <label class="policy-row share-sound">
-            <span>共享系统声音<small>包含所有应用，不含麦克风</small></span>
+            <svg class="icon" aria-hidden="true"><use href="#volume"/></svg>
+            <span>共享系统声音<small>所有应用，不含麦克风</small></span>
             <input type="checkbox" role="switch" class="policy-switch" id="allow-sound" aria-label="共享系统声音">
           </label>
-          <p id="share-note">配对后可操作键鼠、同步新复制的文本和传输文件（逐个确认）。对方同意后绑定设备，不授予无人值守。</p>
           <small id="share-range" hidden></small>
           <button class="wide" id="start" aria-describedby="share-note">开启共享</button>
+          <p id="share-note">配对后可操作键鼠、同步新复制的文本，文件传输需逐个确认。<br>对方同意后绑定设备，不授予无人值守。</p>
         </form>
-        <div id="active" hidden>
+        <div id="active" class="launch-body" hidden>
           <div id="invite" hidden>
             <img id="qr" alt="一次性配对码" width="182" height="182">
             <div><h3>用控制端扫码配对</h3><span id="remaining" role="timer"></span><p>也可以粘贴一次性链接。链接包含密钥，请勿转发。</p><button id="copy" class="light">复制配对链接</button></div>
@@ -220,8 +249,8 @@
     <section id="settings" hidden>
       <div class="card" id="host-settings">
         <div class="head"><svg class="icon" aria-hidden="true"><use href="#monitor"/></svg><h2>本机共享</h2></div>
-        <label>绑定时显示的名称<input id="host-name" maxlength="32" autocomplete="off" placeholder="Windows 电脑"></label>
-        <label>配对共享范围<select id="virtual-display" aria-describedby="virtual-hint"><option value="">显示器与窗口</option></select></label>
+        <label>本机名称<input id="host-name" maxlength="32" autocomplete="off" placeholder="Windows 电脑"></label>
+        <label>共享范围<select id="virtual-display" aria-describedby="virtual-hint"><option value="">显示器与窗口</option></select></label>
         <small id="virtual-hint">选择虚拟屏后，仅共享该屏，不会自动切换到实体屏。</small>
       </div>
       <div id="account-settings"></div>

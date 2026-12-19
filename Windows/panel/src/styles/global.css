@@ -1,48 +1,82 @@
 :root {
-  color-scheme: light;
-  --blue: #335ef5;
-  --ink: #17243b;
-  --muted: #5e6e89;
-  --line: #dfe6f3;
-  --tint: #edf2ff;
-  --primary: var(--blue);
-  --primary-strong: #067958;
-  --green: #078960;
-  --mint: #effbf6;
-  --red: #c52b43;
-  --danger: var(--red);
-  --rose: #fff0f3;
-  --sand: #fff4dd;
-  --amber: #804900;
+  --line: var(--stroke);
+  --tint: var(--ice);
+  --red: var(--danger);
   --gap: 16px;
-  --tight: 8px;
-  --radius: 11px;
-  --small-radius: var(--radius);
-  --sm: 14px;
-  font: 15px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif;
   color: var(--ink);
-  background: #f6f8fd;
 }
-*,*::before,*::after{box-sizing:border-box}
-.symbols{position:absolute}
-body,p,h1,h2,h3{margin:0}
-[hidden]{display:none!important}
-body{min-height:100vh;user-select:none}
-h1{font-size:25px;line-height:1.35}
-h2{font-size:18px}
-p,small{color:var(--muted);font-size:14px}
-label{display:block;font-size:14px;font-weight:600}
-small{display:block;font-weight:400}
-input,button{font:inherit}
-input{width:100%;padding:11px 14px;margin-top:8px;background:white;color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);user-select:text}
-input::placeholder{color:#8a97ae}
-input:focus{outline:3px solid #335ef51a;border-color:var(--blue)}
-button{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:43px;padding:9px 18px;border:0;border-radius:var(--radius);font-weight:600;cursor:pointer;background:var(--blue);color:white}
-button:enabled:hover{filter:brightness(.95)}
-button:disabled{cursor:default;opacity:.5}
-button:focus-visible{outline:3px solid #7592ff;outline-offset:2px}
-button.light{color:var(--blue);background:var(--tint)}
-button.text{background:transparent;color:var(--blue);font-size:14px;padding-inline:0}
-button.wide{width:100%;min-height:46px}
-.icon{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.brand{--brand-size:36px;display:flex;align-items:center;gap:10px;font:700 17px "Segoe UI",sans-serif;letter-spacing:-.4px}
+*, *::before, *::after { box-sizing: border-box; }
+.symbols { position: absolute; }
+body, p, h1, h2, h3 { margin: 0; }
+[hidden] { display: none !important; }
+body { min-height: 100vh; user-select: none; }
+h1 { font-size: 25px; line-height: 1.35; letter-spacing: -.03em; }
+h2 { font-size: 17px; letter-spacing: -.02em; }
+p, small { color: var(--muted); font-size: var(--sm); }
+label { display: block; font-weight: 600; }
+small { display: block; font-weight: 400; }
+input, button, select { font: inherit; }
+input, #virtual-display {
+  width: 100%;
+  padding: 11px 14px;
+  margin-top: 8px;
+  font-weight: 400;
+  color: var(--ink);
+  background: white;
+  border: var(--border);
+  border-radius: var(--small-radius);
+  user-select: text;
+}
+input::placeholder { color: #7b8ba2; }
+input:focus:not([type="checkbox"]), #virtual-display:focus {
+  outline: 3px solid #2858d91a;
+  border-color: var(--blue);
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 9px 18px;
+  border: 0;
+  border-radius: var(--small-radius);
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--blue);
+  color: white;
+  transition: background-color .16s, box-shadow .16s, color .16s;
+}
+button:enabled:hover { filter: brightness(.96); }
+button:disabled { cursor: default; opacity: .52; }
+:focus-visible { outline: 3px solid #7592ff; outline-offset: 2px; }
+button.light { color: var(--blue); background: var(--tint); }
+button.text { background: transparent; color: var(--blue); padding-inline: 0; }
+button.wide { width: 100%; min-height: 46px; }
+.icon {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+.card {
+  display: grid;
+  gap: var(--gap);
+  padding: var(--pad);
+  border-radius: var(--radius);
+  border: var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+.head { display: flex; align-items: center; gap: 14px; }
+.head .icon { background: var(--tint); color: var(--blue); width: 44px; height: 44px; padding: 11px; border-radius: 13px; }
+.head small { margin-top: 3px; }
+@media (max-width: 680px) {
+  :root { --pad: 17px; --gap: 12px; --radius: 14px; }
+  h1 { font-size: 22px; }
+}

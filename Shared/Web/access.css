@@ -1,0 +1,84 @@
+/* The same local illustration and sign-in layout serve both shells. */
+.access-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(390px, 1fr);
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: clamp(14px, 1.6vw, 28px);
+  background: var(--surface);
+}
+.access-scene {
+  --brand-size: 39px;
+  --brand-font: 23px;
+  display: flex;
+  align-items: flex-start;
+  padding: clamp(26px, 3.2vw, 56px);
+  border-radius: 24px;
+  background: #bbe3ff var(--coast) center 52% / cover no-repeat;
+  box-shadow: inset 0 0 0 1px #09214e08;
+}
+.access-scene .brand { color: #0e2549; }
+.access-form {
+  align-self: center;
+  justify-self: center;
+  width: min(78%, 386px);
+  padding: 40px 0;
+}
+.access-form .access-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  color: var(--blue);
+  background: var(--ice);
+  border-radius: 17px;
+  margin-bottom: 25px;
+}
+.access-form h1 {
+  color: var(--ink);
+  font-size: clamp(27px, 2.45vw, 36px);
+  line-height: 1.25;
+  letter-spacing: -.03em;
+}
+.access-form h1 + p {
+  margin-top: 12px;
+  margin-bottom: 32px;
+  color: var(--muted);
+  font-size: var(--md);
+  overflow-wrap: anywhere;
+}
+.access-form .message { margin-top: 14px; }
+.access-form input { font-size: 15px; }
+.access-form .button {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 16px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+.access-form .primary {
+  background: var(--primary);
+  color: white;
+  box-shadow: 0 5px 13px #2858d926;
+  gap: 10px;
+}
+.access-form .primary:enabled:hover { background: var(--primary-strong); }
+.access-form .primary:disabled { opacity: .72; }
+@media (max-width: 780px) {
+  .access-page { display: flex; flex-direction: column; padding: 0; }
+  .access-scene {
+    --brand-size: 31px;
+    --brand-font: 18px;
+    min-height: clamp(181px, 32svh, 285px);
+    padding: 22px 24px;
+    background-position: center 49%;
+    border-radius: 0;
+  }
+  .access-form { width: min(100% - 48px, 410px); padding: 38px 0; }
+  .access-form .access-icon { display: none; }
+  .access-form h1 + p { margin-bottom: 24px; }
+}
+@media (max-height: 560px) and (max-width: 780px) {
+  .access-scene { min-height: 0; padding-block: 16px; background: var(--surface); }
+  .access-form { padding-block: 10px 32px; }
+}

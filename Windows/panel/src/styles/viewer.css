@@ -1,5 +1,4 @@
 #control{width:100%;max-width:1500px}
-#control-launch{max-width:670px;margin:auto}
 #desktop[data-focus]{grid-template-columns:minmax(0,1fr)}
 #desktop[data-focus] aside,#desktop[data-focus] #page-title,.screen:fullscreen .focus-view{display:none}
 #desktop[data-focus] main{display:flex;flex-direction:column;height:100dvh;padding:10px 12px}
