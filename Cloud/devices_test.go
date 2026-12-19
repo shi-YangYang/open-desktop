@@ -287,3 +287,26 @@ func TestRememberedDeviceApproval(t *testing.T) {
 		}
 	}
 }
+func TestClosedApprovalDoesNotBlockNewRequest(t *testing.T) {
+	f := pairDevices(t)
+	// The host accepted, but the room was stopped before the viewer collected it.
+	now := time.Now()
+	p := &pairing{id: "ended", binding: f.device, done: make(chan struct{}), timer: time.NewTimer(time.Hour)}
+	f.g.registry.mu.Lock()
+	f.g.mu.Lock()
+	f.g.devices[p.id] = p
+	f.g.registry.entries[f.device].pending = &deviceRequest{room: p, expires: now.Add(requestWindow)}
+	f.g.mu.Unlock()
+	f.g.registry.mu.Unlock()
+	if !f.g.endSession(p.id) {
+		t.Fatal("unable to end first session")
+	}
+	req, done, call := f.request()
+	defer call.Cancel()
+	if _, err := f.host.AnswerDevice(f.device, req, false); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-done; result.err == nil {
+		t.Fatal("declined request should not connect")
+	}
+}

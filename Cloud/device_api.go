@@ -1,0 +1,131 @@
+package main
+
+import (
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+)
+
+var deviceRoles = [...]string{"host", "viewer"}
+
+type deviceProof struct{ ID, Token, Approval string }
+type deviceInput struct {
+	ID, Name, Token, Request, Role string
+	Hours                          int
+	Proofs                         []deviceProof
+}
+
+func (a *console) devices(w http.ResponseWriter, r *http.Request) {
+	g := a.owner
+	d := &g.registry
+	d.mu.Lock()
+	g.mu.Lock()
+	scope := g.scope()
+	g.mu.Unlock()
+	now := time.Now()
+	items := make([]deviceView, 0, len(d.entries))
+	for _, e := range d.entries {
+		if e.Scope == scope {
+			items = append(items, e.view(now))
+		}
+	}
+	d.mu.Unlock()
+	sort.Slice(items, func(i, j int) bool { return items[i].Created.After(items[j].Created) })
+	respond(w, items)
+}
+
+func (g *gateway) deviceRoutes(mux *http.ServeMux) {
+	if g.registry.root == "" {
+		return
+	}
+	for _, op := range []string{"bind", "presence", "request", "collect", "accept", "decline", "cancel", "unbind", "arm", "automatic"} {
+		mux.HandleFunc("POST /v1/enroll/"+op, func(w http.ResponseWriter, r *http.Request) {
+			var in deviceInput
+			if !readOne(http.MaxBytesReader(w, r.Body, 8192), &in) {
+				w.WriteHeader(400)
+				return
+			}
+			status, result := g.deviceOp(r, op, in)
+			if status == http.StatusOK {
+				respond(w, result)
+				return
+			}
+			w.WriteHeader(status)
+		})
+	}
+}
+
+func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any) {
+	d := &g.registry
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	g.mu.Lock()
+	login := digest(r.Header.Get("X-Spark-Session"))
+	scope, valid := g.scope(), g.validLogin(login) && !g.draining
+	g.mu.Unlock()
+	if !valid {
+		return 403, nil
+	}
+	now := time.Now()
+	if op == "presence" {
+		return d.presence(in.Proofs, login, scope, now)
+	}
+	if !deviceID(in.ID) {
+		return 400, nil
+	}
+	if op == "bind" {
+		return g.bind(r, in, login, scope)
+	}
+	e := d.entries[in.ID]
+	if e == nil || e.Scope != scope {
+		return 410, nil
+	}
+	proof, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	side, valid := e.peerSide(proof)
+	if !bearer || !valid {
+		return 410, nil
+	}
+	e.seen[side] = now
+
+	if op == "unbind" {
+		if err := g.unbind(e); err != nil {
+			return http.StatusInternalServerError, nil
+		}
+		g.history.add(auditEvent{Actor: deviceRoles[side], Action: op, Binding: e.ID})
+		return http.StatusNoContent, nil
+	}
+	caller := deviceCaller{
+		side: side, login: login, scope: scope,
+		policyAware: r.Header.Get("X-Spark-Policy") == "1",
+	}
+	return g.deviceCall(r.Context(), op, in, caller, e, now)
+}
+
+func (d *directory) presence(proofs []deviceProof, login [32]byte, scope string, now time.Time) (int, any) {
+	if len(proofs) > 16 {
+		return 400, nil
+	}
+	rows := make([]deviceView, 0, len(proofs))
+	for _, proof := range proofs {
+		e := d.entries[proof.ID]
+		if e == nil || e.Scope != scope {
+			continue
+		}
+		side, ok := e.peerSide(proof.Token)
+		if !ok {
+			continue
+		}
+		e.seen[side] = now
+		row := e.view(now)
+		if side == hostSide && now.Before(e.arm.until) && e.arm.login == login && matches(e.arm.proof, proof.Approval) {
+			row.TrustedUntil = e.arm.until.Unix()
+		}
+		row.Role = deviceRoles[side]
+		if q := e.pending; side == hostSide && q != nil && q.room == nil && now.Before(q.expires) {
+			row.Request = q.id
+		}
+		rows = append(rows, row)
+	}
+	return 200, rows
+}
