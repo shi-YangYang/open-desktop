@@ -1,4 +1,4 @@
-import { $, takeDeviceName } from './dom'
+import { $ } from './dom'
 
 export function setupDevices({openRemote,selectPage,statusNow,changeShare}){
   let enabled=false,version=0,busy=false,latest=[],timer,locked=false,canView=true;
@@ -30,15 +30,6 @@ export function setupDevices({openRemote,selectPage,statusNow,changeShare}){
   // Keep the actual request cards and their consent fields intact while typing.
   search.oninput=onlineOnly.onchange=role.onchange=filter;
   $('device-clear').onclick=resetFilter;
-  for(const role of ['host','viewer']){
-    const mark=$(role+'-bind'),input=$(role+'-name');
-    mark.onchange=()=>{
-      input.hidden=!mark.checked;
-      input.required=mark.checked;
-      input.pattern='.*\\S.*';
-      if(mark.checked)input.focus();
-    };
-  }
   function render(){
     const armed=latest.filter(row=>row.role==='host'&&row.trustedUntil*1000>Date.now());
     $('armed-banner').hidden=!armed.length;
@@ -92,18 +83,22 @@ export function setupDevices({openRemote,selectPage,statusNow,changeShare}){
         prompt.textContent=readOnly?'此设备请求查看桌面（不能控制键鼠），同意仅对本次有效。':'此设备请求查看桌面并控制键鼠，同意仅对本次有效。';
         card.append(prompt);
         button('拒绝','light',()=>act('decline',row));
-        const clip=document.createElement('input'),label=document.createElement('label');
-        clip.type='checkbox';label.className='checkline';label.append(clip,'允许文本剪贴板');card.append(label);
-        const files=document.createElement('input'),fileLabel=document.createElement('label');
-        files.type='checkbox';fileLabel.className='checkline';fileLabel.append(files,'允许文件传输');card.append(fileLabel);
-        const sound=document.createElement('input'),soundLabel=document.createElement('label');
-        sound.type='checkbox';soundLabel.className='checkline';soundLabel.append(sound,'允许共享所有系统声音（不含麦克风）');card.append(soundLabel);
-        label.hidden=!allowed('clipboard');fileLabel.hidden=!allowed('files');soundLabel.hidden=!allowed('sound');
-        const privacy=document.createElement('input'),screenLabel=document.createElement('label');
-        privacy.type='checkbox';screenLabel.className='checkline';screenLabel.append(privacy,'本机隐私屏 · Ctrl + Shift + F11 断开恢复');card.append(screenLabel);
+        const clipboard=allowed('clipboard'), files=allowed('files');
+        const grants=[clipboard&&'同步新复制的文本',files&&'传输文件（逐个确认）'].filter(Boolean);
+        if(grants.length)prompt.textContent+=' 本次允许'+grants.join('、')+'。';
+        let sound;
+        if(allowed('sound')){
+          const label=document.createElement('label');
+          label.className='policy-row share-sound';
+          sound=document.createElement('input');
+          sound.type='checkbox';
+          sound.setAttribute('role','switch');
+          sound.className='policy-switch';
+          label.append('共享系统声音（不含麦克风）',sound);
+          card.append(label);
+        }
         button('同意本次','',()=>{
-          if(privacy.checked&&!confirm('启用隐私屏？本机按 Ctrl + Shift + F11 可断开恢复。'))return;
-          act('accept',row,0,{clipboard:clip.checked,files:files.checked,sound:sound.checked,privacy:privacy.checked});
+          act('accept',row,0,{clipboard,files,sound:!!sound?.checked});
         },locked);
       }
       card.prepend(title,detail);card.append(tools);
@@ -163,7 +158,6 @@ export function setupDevices({openRemote,selectPage,statusNow,changeShare}){
     else{
       ++version;clearTimeout(timer);
       latest=[];render();resetFilter();$('bind-state').textContent='';
-      for(const role of ['viewer','host'])takeDeviceName(role);
     }
   }
   $('disarm-all').onclick=async()=>{await changeShare('stop','');await refresh();};

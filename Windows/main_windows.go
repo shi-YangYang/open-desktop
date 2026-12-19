@@ -27,7 +27,7 @@ func main() {
 	ctx, end := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer end()
 	route := "/" + uuid.NewString() + "/"
-	local := &panel{interactive: captureDesktopAccess, virtual: displayService{}, privacy: openPrivacyScreen, audio: audioHub{capture: loopback}, clip: clipHub{system: windowsClipboard{}}, confirmDevice: func(id string, hours int) bool {
+	local := &panel{interactive: captureDesktopAccess, virtual: displayService{}, audio: audioHub{capture: loopback}, clip: clipHub{system: windowsClipboard{}}, confirmDevice: func(id string, hours int) bool {
 		if _, err := uuid.Parse(id); err != nil || len(id) != 36 {
 			return false
 		}

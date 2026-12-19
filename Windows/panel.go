@@ -41,7 +41,6 @@ type panel struct {
 	clip          clipHub
 	side          sideChannel
 	audio         audioHub
-	privacy       privacyScreen
 	virtual       virtualService
 	interactive   func() error
 	confirmDevice func(string, int) bool
@@ -184,7 +183,7 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 		defer close(done)
 		defer cancel()
 		defer link.Close()
-		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side, audio: &p.audio, privacy: p.privacy, virtual: p.virtual}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side, audio: &p.audio, virtual: p.virtual}
 		host.run(ctx, link, func(message string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()

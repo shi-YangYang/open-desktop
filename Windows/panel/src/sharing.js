@@ -1,4 +1,4 @@
-import { $, takeDeviceName } from './dom'
+import { $ } from './dom'
 import { setupHostTools } from './transfer'
 
 export function setupSharing(statusNow,message){
@@ -55,23 +55,41 @@ export function setupSharing(statusNow,message){
       button.disabled=false;
     }
   }
-  $('scan-display').onclick=async()=>{
-    const select=$('virtual-display'),hint=$('virtual-hint');
-    $('scan-display').disabled=true;
-    select.replaceChildren(new Option('显示器与窗口',''));
+  const display=$('virtual-display');
+  const scope=$('share-range');
+  const hint=$('virtual-hint');
+  const defaultHint=hint.textContent;
+  let scan;
+  display.onchange=()=>{
+    scope.hidden=!display.value;
+    scope.textContent=display.value?'仅共享：'+display.selectedOptions[0].textContent:'';
+  };
+  $('settings-tab').addEventListener('click',async()=>{
+    scan?.abort();
+    const request=scan=new AbortController();
     try{
-      const response=await fetch('virtual');
+      const response=await fetch('virtual',{signal:request.signal});
       if(!response.ok)throw Error();
       const rows=await response.json();
-      for(const row of rows)select.add(new Option('仅 '+row.label+(row.active?'':'（临时启用）'),row.id));
-      hint.textContent=rows.length?'临时启用的虚拟屏会在断开时尝试恢复；不改变已启用的屏幕。':'未检测到独立虚拟屏。请先安装已签名的虚拟显示驱动，并在系统显示设置中选择扩展显示。';
-    }catch{hint.textContent='无法读取系统显示配置，请检查驱动。';}
-    finally{$('scan-display').disabled=false;}
-  };
+      if(request.signal.aborted)return;
+      const last=display.value;
+      const options=rows.map(row=>new Option(row.label+(row.active?'':'（临时启用）'),row.id));
+      // A missing virtual display must not silently broaden capture to the desktop.
+      if(last&&!rows.some(row=>row.id===last))options.push(new Option('已选虚拟屏不可用',last));
+      display.replaceChildren(new Option('显示器与窗口',''),...options);
+      display.value=last;
+      display.onchange();
+      hint.textContent=rows.length||last?defaultHint:'未检测到虚拟屏。安装虚拟显示驱动后，可在这里选择独立屏幕。';
+    }catch{if(!request.signal.aborted)hint.textContent='无法读取显示配置，请检查驱动后重新打开设置。';}
+  });
   $('pair').onsubmit=event=>{
     event.preventDefault();
-    if($('allow-privacy').checked&&!confirm('确认本次启用隐私屏？配对后按 Ctrl + Shift + F11 断开恢复。请先记住快捷键。'))return;
-    const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked,files:$('allow-files').checked,sound:$('allow-sound').checked,privacy:$('allow-privacy').checked,virtual:$('virtual-display').value}});
+    const body=JSON.stringify({
+      server:$('address').value,
+      key:$('secret').value,
+      bindName:$('host-name').value.trim()||'Windows 电脑',
+      options:{clipboard:true,files:true,sound:$('allow-sound').checked,virtual:display.value}
+    });
     event.currentTarget.reset();
     changeShare('start',body);
   };
@@ -100,6 +118,11 @@ export function setupSharing(statusNow,message){
     // Draft sharing permissions belong to the current account only.
     $('pair').reset();
     $('address').value='';
+    $('host-name').value='';
+    scan?.abort();
+    display.replaceChildren(new Option('显示器与窗口',''));
+    display.onchange();
+    hint.textContent=defaultHint;
     hostTools('');
     clearInvite();
     message('');

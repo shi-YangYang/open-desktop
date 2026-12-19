@@ -1,8 +1,22 @@
-import { $, takeDeviceName } from '../dom'
+import { $ } from '../dom'
 import { Viewer } from './Viewer'
 
 export function setupViewers({canOpen,selectPage,statusNow}){
   const sessions=new Map();
+  const bind=$('viewer-bind'),name=$('viewer-name');
+  bind.onchange=()=>{
+    name.hidden=!bind.checked;
+    name.required=bind.checked;
+    if(bind.checked)name.focus();
+  };
+  function takeViewerName(){
+    const value=bind.checked?name.value.trim():'';
+    bind.checked=false;
+    name.value='';
+    name.hidden=true;
+    name.required=false;
+    return value;
+  }
   let activeViewer,sequence=0;
   function activate(view){
     if(activeViewer&&activeViewer!==view){
@@ -25,6 +39,7 @@ export function setupViewers({canOpen,selectPage,statusNow}){
     for(const view of [...sessions.keys()])view.close();
     $('control-link').value='';
     $('tab-note').textContent='';
+    takeViewerName();
   };
   window.addEventListener('pagehide',closeViewers);
   $('new-view').onclick=()=>{activate(null);$('control-link').focus();};
@@ -34,7 +49,7 @@ export function setupViewers({canOpen,selectPage,statusNow}){
     const link=$('control-link').value.trim();
     if(!link)return;
     $('control-link').value='';
-    openRemote({link,relayOnly:$('relay-only').checked,bindName:takeDeviceName('viewer')});
+    openRemote({link,relayOnly:$('relay-only').checked,bindName:takeViewerName()});
   };
   function bindTabLabel(view,tab,original){
     const label=tab.querySelector('.tab-label'),rename=tab.querySelector('.rename'),close=tab.querySelector('.dismiss');

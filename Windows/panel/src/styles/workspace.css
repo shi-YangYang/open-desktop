@@ -35,6 +35,8 @@ section{width:min(100%,670px);margin:auto}
 .head small{margin-top:3px}
 #state{user-select:text}
 #state[data-live]{color:var(--green)}
+#account-settings{margin-top:16px}
+#virtual-display{display:block;margin-top:8px;border:1px solid var(--line);border-radius:var(--radius);width:100%;background:white;color:var(--ink);padding:10px;font:inherit}
 #pair,#active{display:grid;gap:20px;border-top:1px solid var(--line);padding-top:20px}
 #invite{display:flex;align-items:center;gap:25px}
 #invite img{width:182px;height:182px;object-fit:contain;border:1px solid var(--line);border-radius:12px}

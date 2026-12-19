@@ -50,7 +50,7 @@
     <p id="bind-state" role="status"></p>
     <section id="device" hidden>
       <div class="card">
-        <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>已绑定设备</h2><small>在两端配对前勾选「绑定设备」。绑定后默认逐次确认。无人值守须在被控端单独授权，仅在本次运行且桌面已解锁时可用。</small></div></div>
+        <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>已绑定设备</h2><small>主控端在配对时确认绑定。每次连接仍需同意，无人值守需单独授权。</small></div></div>
         <p id="device-error" role="alert"></p>
         <div class="tools" id="device-filters" hidden>
           <input type="search" id="device-search" aria-label="搜索设备名或编号" placeholder="搜索设备名或编号" maxlength="64" autocomplete="off">
@@ -74,7 +74,7 @@
         <label class="checkline"><input id="relay-only" type="checkbox">仅通过中转连接，不尝试直连</label>
         <div class="remember">
           <label class="checkline"><input id="viewer-bind" type="checkbox">绑定设备（需双方勾选）</label>
-          <input id="viewer-name" hidden maxlength="32" placeholder="本机名称，如：办公笔记本" aria-label="主控设备名称">
+          <input id="viewer-name" pattern=".*\S.*" hidden maxlength="32" placeholder="本机名称，如：办公笔记本" aria-label="主控设备名称">
         </div>
         <button id="connect-peer">连接设备</button>
         <p id="control-error" role="alert"></p>
@@ -196,22 +196,13 @@
         <form id="pair">
           <input id="address" type="hidden">
           <label>中转密钥<input id="secret" type="password" placeholder="4～8 位或原有长密钥" autocomplete="off" minlength="4" required></label>
-          <p>配对成功后，对方可查看画面并操作键鼠。</p>
-          <div class="remember">
-            <label class="checkline"><input id="host-bind" type="checkbox">绑定设备（需双方勾选，不授予无人值守）</label>
-            <input id="host-name" hidden maxlength="32" placeholder="本机名称，如：工作室电脑" aria-label="被控设备名称">
-          </div>
-          <label class="checkline"><input type="checkbox" id="allow-clipboard">允许本次双向同步新复制的文本（不含历史记录）</label>
-          <label class="checkline"><input type="checkbox" id="allow-files">允许本次双向传输文件（每个文件须确认）</label>
-          <label class="checkline"><input type="checkbox" id="allow-sound">允许对方收听系统声音（所有应用，不含麦克风）</label>
-          <div class="tools">
-            <button type="button" id="scan-display" class="light">检测虚拟屏</button>
-            <select id="virtual-display" aria-label="共享范围"><option value="">显示器与窗口</option></select>
-            <small id="virtual-hint">选择已安装驱动提供的虚拟屏时，只共享该屏，不回退到实体桌面。</small>
-          </div>
-          <label class="checkline"><input type="checkbox" id="allow-privacy">启用本机隐私屏（需 Windows 10 2004 或更高版本）</label>
-          <small>配对后本地屏幕仅显示共享提示。按 Ctrl + Shift + F11 立即断开并恢复；本地键鼠仍然有效。</small>
-          <button class="wide" id="start">开启共享</button>
+          <label class="policy-row share-sound">
+            <span>共享系统声音<small>包含所有应用，不含麦克风</small></span>
+            <input type="checkbox" role="switch" class="policy-switch" id="allow-sound" aria-label="共享系统声音">
+          </label>
+          <p id="share-note">配对后可操作键鼠、同步新复制的文本和传输文件（逐个确认）。对方同意后绑定设备，不授予无人值守。</p>
+          <small id="share-range" hidden></small>
+          <button class="wide" id="start" aria-describedby="share-note">开启共享</button>
         </form>
         <div id="active" hidden>
           <div id="invite" hidden>
@@ -226,7 +217,15 @@
         <div id="error"></div>
       </div>
     </section>
-    <section id="settings" hidden></section>
+    <section id="settings" hidden>
+      <div class="card" id="host-settings">
+        <div class="head"><svg class="icon" aria-hidden="true"><use href="#monitor"/></svg><h2>本机共享</h2></div>
+        <label>绑定时显示的名称<input id="host-name" maxlength="32" autocomplete="off" placeholder="Windows 电脑"></label>
+        <label>配对共享范围<select id="virtual-display" aria-describedby="virtual-hint"><option value="">显示器与窗口</option></select></label>
+        <small id="virtual-hint">选择虚拟屏后，仅共享该屏，不会自动切换到实体屏。</small>
+      </div>
+      <div id="account-settings"></div>
+    </section>
   </main>
 </div>
 <script src="encoder.js"></script>

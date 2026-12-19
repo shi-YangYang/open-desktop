@@ -84,7 +84,7 @@ function Settings({ account, action, busy, active, installed, ...updates }: Acce
 }
 
 const access = createRoot(document.getElementById('account')!)
-const settings = document.getElementById('settings')!
+const settings = document.getElementById('account-settings')!
 const error = createRoot(document.getElementById('error')!)
 
 export function showStartup(offline: boolean) {
