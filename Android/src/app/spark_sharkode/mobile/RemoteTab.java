@@ -14,7 +14,7 @@ import session.Link;
 
 /** One independent network, media and UI lifetime per tab. Only the
  * selected foreground tab may publish input or display received frames. */
-final class RemoteTab implements TextureView.SurfaceTextureListener {
+final class RemoteTab {
     private final Main host;
     private final ClientAccess access;
     private final ClientWorkspace workspace;
@@ -37,16 +37,11 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private Button focus,focusMode,mouse,keyDrawer;
     private boolean focused,compact,keysExpanded;
     private static final String[] MODES={"点按","右键","双击","拖动","滚动","指针"};
-    private volatile Surface surface;
     private volatile int generation;
     private volatile PictureSource target=PictureSource.MAIN;
     private volatile boolean acceptingFrames;
     private volatile int revision;
-    private FrameLayout stage;
-    private TextureView video;
-    private ImageView still;
-    private boolean newStill;
-    private long lastTextureTime;
+    private PictureStage stage;
     private TextView status;
     private final TrendPanel trend;
     private EditText keyboard;
@@ -65,7 +60,6 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private int mode;
     private final LocalViewport viewport=new LocalViewport();
     private final RectF picture=viewport.picture;
-    private final Matrix transform=new Matrix();
     private float startX,startY;
     private String touchInstance;
     private int imageWidth,imageHeight;
@@ -120,18 +114,9 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         metrics.addView(trend.button);
         remote.addView(metrics);
         files=new FileSharing(host,bar,remote);
-        stage=new FrameLayout(host);
-        stage.setBackgroundColor(Color.BLACK);
-        stage.setContentDescription("远程画面，双指捏合缩放、滑动平移");
-        video=new TextureView(host);video.setOpaque(false);video.setSurfaceTextureListener(this);
-        still=new ImageView(host){
-            @Override protected void onDraw(Canvas canvas){
-                super.onDraw(canvas);
-                if(newStill){newStill=false;trend.drawn();}
-            }
-        };
-        still.setScaleType(ImageView.ScaleType.MATRIX);
-        stage.addView(video);stage.addView(still);
+        stage=new PictureStage(host,()->{
+            if(visible&&acceptingFrames)send("refresh","");
+        });
         problem=column();
         problem.setPadding(dp(14),dp(8),dp(14),dp(8));
         problem.setGravity(Gravity.CENTER);
@@ -367,7 +352,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
                 if(e==null||epoch!=generation)break;
                 String body=e.getBody(),kind=e.getKind();
                 if(kind.equals("ended")){ending=body;break;}
-                if(!acceptingFrames&&decoder.active()){decoder.close();pending.clear();}
+                if(decoder.active()&&(!acceptingFrames||stage.output()==null)){decoder.close();pending.clear();}
                 if(kind.equals("connected")){
                     final Link currentLink=channel;
                     boolean remember=binding;
@@ -439,8 +424,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
                         if(image==null)throw new IOException("画面解码失败");
                         ui(epoch,()->present(next,image.getWidth(),image.getHeight(),image));
                     }else{
-                        Surface active=surface;
-                        if(active==null||!active.isValid())continue;
+                        PictureStage.Output active=stage.output();
+                        if(active==null){send("seen",frame.getString("id"));continue;}
                         long stamp=System.nanoTime()/1000;
                         pending.put(stamp,next);
                         while(pending.size()>32)pending.pollFirstEntry();
@@ -475,12 +460,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     }
     private void present(Picture next,int w,int h,Bitmap image){
         if(!acceptingFrames||next.revision!=revision||!target.id.equals(next.frame.optString("source"))||w<=0||h<=0)return;
-        newStill=image!=null;
-        if(newStill){
-            still.setImageBitmap(image);still.setVisibility(View.VISIBLE);video.setAlpha(0f);
-        }else{
-            still.setVisibility(View.GONE);video.setAlpha(1f);
-        }
+        stage.show(image);
+        trend.submitted();
         boolean resize=w!=imageWidth||h!=imageHeight;
         current=next.frame;imageWidth=w;imageHeight=h;
         if(showKeyboard()&&canInput()&&!keyboard.isEnabled())keyboard.setEnabled(true);
@@ -493,14 +474,7 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         int w=stage.getWidth(),h=stage.getHeight();
         if(w==0||h==0||imageHeight==0||imageWidth==0)return;
         viewport.layout(w,h,imageWidth,imageHeight);
-        // Keep the decoder surface fixed. Transform its content, not the
-        // TextureView layout; JPEG and video share precisely the same crop.
-        transform.setScale(picture.width()/w,picture.height()/h);
-        transform.postTranslate(picture.left,picture.top);
-        video.setTransform(transform);
-        transform.setScale(picture.width()/imageWidth,picture.height()/imageHeight);
-        transform.postTranslate(picture.left,picture.top);
-        still.setImageMatrix(transform);
+        stage.fit(picture,imageWidth,imageHeight);
     }
     private void chooseZoom(){
         if(current==null||!visible)return;
@@ -665,13 +639,12 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private void clearFrame(){
         releaseKeyboard();
         trend.reset();
-        newStill=false;
-        lastTextureTime=0;
         acceptingFrames=false;
         revision++;current=null;picture.setEmpty();touchInstance=null;
         viewport.cancel();zoom.setEnabled(false);
         keyboard.setEnabled(false);
-        still.setImageBitmap(null);video.setAlpha(0f);imageWidth=imageHeight=0;
+        stage.clear();
+        imageWidth=imageHeight=0;
     }
     synchronized void disconnect(String why){
         if(closed)return;
@@ -682,17 +655,5 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         offline();files.close();
         writer.shutdownNow();reader.shutdownNow();
         host.ended(this,why);
-    }
-    @Override public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){surface=new Surface(t);if(visible&&acceptingFrames)send("refresh","");}
-    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture t){
-        Surface old=surface;surface=null;if(old!=null)old.release();return true;
-    }
-    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
-    @Override public void onSurfaceTextureUpdated(SurfaceTexture t){
-        long timestamp=t.getTimestamp();
-        if(visible&&acceptingFrames&&video.getAlpha()>0&&timestamp!=lastTextureTime){
-            lastTextureTime=timestamp;
-            trend.drawn();
-        }
     }
 }

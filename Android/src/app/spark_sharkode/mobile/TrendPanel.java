@@ -22,7 +22,7 @@ final class TrendPanel {
     private long elapsedSec=-1,receivedBytes=-1;
     private Chart chart;
     private long sampleStart;
-    private int drawings;
+    private int submissions;
 
     TrendPanel(Main host){
         this.host=host;
@@ -31,17 +31,17 @@ final class TrendPanel {
         button.setFocusable(true);
         button.setOnClickListener(v->show());
     }
-    // Several codec releases can coalesce into a single TextureView update.
-    void drawn(){
+    // Count local video/JPEG submissions, not network ACKs or display refreshes.
+    void submitted(){
         if(sampleStart==0)sampleStart=SystemClock.elapsedRealtime();
-        drawings++;
+        submissions++;
     }
     void record(JSONObject sample){
         long now=SystemClock.elapsedRealtime();
         if(sampleStart==0||now-sampleStart<500)return;
-        int fps=Math.round(drawings*1000f/(now-sampleStart));
+        int fps=Math.round(submissions*1000f/(now-sampleStart));
         sampleStart=now;
-        drawings=0;
+        submissions=0;
         elapsedSec=sample.optLong("elapsedSec",-1);
         receivedBytes=sample.optLong("receivedBytes",-1);
         trend.add(now,sample.optInt("rtt",-1),fps,sample.optInt("kbps"));
@@ -52,7 +52,7 @@ final class TrendPanel {
     }
     void reset(){
         elapsedSec=receivedBytes=-1;
-        sampleStart=0;drawings=0;
+        sampleStart=0;submissions=0;
         trend=new SessionTrend();
         button.removeCallbacks(expiry);
         button.setVisibility(View.GONE);
@@ -79,7 +79,7 @@ final class TrendPanel {
         String label="暂无新采样";
         if(s!=null){
             SessionTrend.Sample last=s.last;
-            label=(s.warning?"⚠ ":"")+(last.rtt<0?"—":last.rtt+" ms")+" · "+last.fps+" FPS · ↓ "+speed(last.kbps);
+            label=(s.warning?"⚠ ":"")+(last.rtt<0?"—":last.rtt+" ms")+" · 送显 "+last.fps+" FPS · ↓ "+speed(last.kbps);
         }
         button.setText(label+" ›");
         button.setContentDescription("网络详情："+label);
@@ -94,7 +94,7 @@ final class TrendPanel {
         counts.setText(s==null?"等待下一次回报":"最近 60 秒 · 有效 "+s.valid+" / "+s.series.length+
             " 次\n≥150 ms："+s.highDelay+" 次");
         averages.setText(s==null?"":"延迟 P95     "+(s.p95<0?"—":s.p95+" ms")+
-            "\n平均绘制帧率     "+s.fps+" FPS\n平均接收     "+speed(s.kbps));
+            "\n平均送显帧率     "+s.fps+" FPS\n平均接收     "+speed(s.kbps));
     }
     private void show(){
         if(dialog!=null)return;
@@ -116,7 +116,7 @@ final class TrendPanel {
         int inset=host.dp(8);
         usage.setPadding(inset,inset,inset,inset);
         style.append(content,usage,6);
-        style.append(content,style.detail("延迟是操作通道的往返时间，不是画面延迟。静止时帧率可降低。接收量只计画面和附加通道，不等于计费流量。"),6);
+        style.append(content,style.detail("延迟是操作通道的往返时间，不是画面延迟。送显帧率是交给系统显示的画面数，不等于屏幕实际刷新帧率。接收量只计画面和附加通道，不等于计费流量。"),6);
         dialog=new AlertDialog.Builder(host).setTitle("网络详情").setView(scroll)
             .setPositiveButton("关闭",null).setOnDismissListener(d->{
                 dialog=null;chart=null;headline=counts=averages=usage=null;

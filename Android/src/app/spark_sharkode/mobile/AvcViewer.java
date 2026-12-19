@@ -2,16 +2,14 @@ package app.spark_sharkode.mobile;
 
 import android.media.MediaCodec;
 import android.os.Handler;
-import android.os.HandlerThread;
+import android.os.Looper;
 import android.util.Base64;
-import android.view.Surface;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Locale;
-import java.util.concurrent.locks.LockSupport;
 
 final class AvcViewer {
     interface Presentation {void released(long pts,int width,int height);}
@@ -19,10 +17,9 @@ final class AvcViewer {
     private final DecoderTrial trial=new DecoderTrial();
     private String alternative;
     private volatile StreamMeter meter;
-    private HandlerThread renderEvents;
     private MediaCodec decoder;
     private int videoWidth,videoHeight;
-    private Surface configuredSurface;
+    private PictureStage.Output configuredSurface;
     private byte[] config;
     private Thread outputThread;
     private volatile boolean running;
@@ -38,7 +35,7 @@ final class AvcViewer {
         System.arraycopy(bytes,0,result,4,bytes.length);
         return result;
     }
-    private void configure(JSONArray sets,Surface surface)throws Exception {
+    private void configure(JSONArray sets,PictureStage.Output surface)throws Exception {
         byte[] sps=nal(sets.getString(0)),pps=nal(sets.getString(1));
         byte[] both=ByteBuffer.allocate(sps.length+pps.length).put(sps).put(pps).array();
         boolean changed=surface!=configuredSurface||!Arrays.equals(both,config);
@@ -49,24 +46,25 @@ final class AvcViewer {
         }else{
             if(meter!=null)decision=meter.compare(trial);
             if(decision==DecoderTrial.Action.KEEP){
-                if(trial.finished())stopMeasuring();
+                if(meter!=null&&trial.finished()){
+                    decoder.setOnFrameRenderedListener(null,null);
+                    meter=null;
+                }
                 return;
             }
         }
         int[] size=AvcHeader.dimensions(sps);
         String next=decision==DecoderTrial.Action.TRY_SOFTWARE?alternative:null;
         close();
-        decoder=VideoDecoder.open(size[0],size[1],sps,pps,surface,next);
+        decoder=VideoDecoder.open(size[0],size[1],sps,pps,surface.surface,next);
         if(next!=null&&!next.equalsIgnoreCase(decoder.getName()))trial.abort();
         if(changed&&Math.max(size[0],size[1])<=1280&&DecoderTrial.qualcomm(decoder.getName().toLowerCase(Locale.ROOT)))
             alternative=VideoDecoder.software(size[0],size[1]);
         if(alternative!=null&&!trial.finished()){
-            StreamMeter measurements=new StreamMeter();
-            meter=measurements;
-            renderEvents=new HandlerThread("spark-sharkode-decoder-trial");
-            renderEvents.start();
-            decoder.setOnFrameRenderedListener((codec,pts,ns)->measurements.rendered(ns,pts),
-                    new Handler(renderEvents.getLooper()));
+            StreamMeter sample=new StreamMeter();
+            meter=sample;
+            decoder.setOnFrameRenderedListener((codec,pts,ns)->sample.rendered(ns,pts),
+                new Handler(Looper.getMainLooper()));
         }
         videoWidth=size[0];videoHeight=size[1];
         config=both;configuredSurface=surface;
@@ -75,7 +73,7 @@ final class AvcViewer {
         outputThread.start();
     }
 
-    boolean render(JSONObject frame,byte[] payload,long pts,Surface surface)throws Exception {
+    boolean render(JSONObject frame,byte[] payload,long pts,PictureStage.Output surface)throws Exception {
         JSONArray sets=frame.optJSONArray("avcParameterSets");
         if(sets!=null&&sets.length()==2)configure(sets,surface);
         if(decoder==null||configuredSurface!=surface)return false;
@@ -107,13 +105,15 @@ final class AvcViewer {
     private void drain(){
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
         MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
-        long lastRelease=0;
+        long interval=configuredSurface.periodNs;
+        long due=0;
         try{
             while(running){
                 int output=decoder.dequeueOutputBuffer(info,12000);
                 if(output<0)continue;
                 long pts=info.presentationTimeUs;
-                long staleBefore=System.nanoTime()/1000-42000;
+                long now=System.nanoTime();
+                long staleBefore=(now-2*interval)/1000;
                 // Supersede stale frames only when newer decoded output is ready.
                 while(running&&pts<newestInput&&pts<staleBefore){
                     int next=decoder.dequeueOutputBuffer(info,0);
@@ -122,35 +122,26 @@ final class AvcViewer {
                     output=next;
                     pts=info.presentationTimeUs;
                 }
-                // Space short bursts for TextureView without building an unbounded playout queue.
-                long due=Math.min(lastRelease+15_000_000L,pts*1000+30_000_000L);
-                LockSupport.parkNanos(due-System.nanoTime());
                 if(!running){decoder.releaseOutputBuffer(output,false);break;}
-                lastRelease=System.nanoTime();
+                // Give every output its own timestamp. Limit the queue to two
+                // refresh periods and present immediately after a stall.
+                due=Math.min(now+2*interval,Math.max(now,due+interval));
                 StreamMeter measurements=meter;
                 if(measurements!=null)measurements.submitted(pts);
-                decoder.releaseOutputBuffer(output,lastRelease);
+                decoder.releaseOutputBuffer(output,due);
                 presentation.released(pts,videoWidth,videoHeight);
             }
         }catch(RuntimeException e){outputError=e;}
     }
-    private void stopMeasuring(){
-        if(renderEvents==null)return;
-        decoder.setOnFrameRenderedListener(null,null);
-        renderEvents.quit();
-        renderEvents=null;
-        meter=null;
-    }
     void close(){
         running=false;
         if(outputThread!=null){
-            LockSupport.unpark(outputThread);
             boolean interrupted=false;
             while(outputThread.isAlive())try{outputThread.join();}catch(InterruptedException e){interrupted=true;}
             if(interrupted)Thread.currentThread().interrupt();
             outputThread=null;
         }
-        stopMeasuring();
+        meter=null;
         if(decoder!=null){decoder.release();decoder=null;}
         configuredSurface=null;
         outputError=null;config=null;newestInput=0;
