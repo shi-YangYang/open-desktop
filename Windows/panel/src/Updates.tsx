@@ -158,7 +158,7 @@ export function Updates({ viewers, download, downloading, setDownloading, showBa
   }
 
   return (
-    <div className="card" id="updates">
+    <div className="settings-group" id="updates">
       <div className="head">
         <svg className="icon" aria-hidden="true"><use href="#down" /></svg>
         <div>

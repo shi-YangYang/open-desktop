@@ -25,6 +25,7 @@ struct ClientWorkspace: View {
     @StateObject private var tabs = ViewerTabs()
     @StateObject private var directory = DeviceDirectory()
     @State private var page: Destination
+    @State private var enteredCode = ""
     #if os(macOS)
     @StateObject private var host = Host()
     #else
@@ -58,24 +59,11 @@ struct ClientWorkspace: View {
         HStack(spacing:0) {
             if !tabs.busy { sidebar }
             VStack(alignment:.leading,spacing:0) {
-                if !tabs.busy {
+                if !tabs.busy && page != .devices {
                     Text(page.rawValue)
                         .font(.system(size:compact ? 21 : 24,weight:.bold))
                         .padding(.horizontal,compact ? 16 : 34).padding(.top,compact ? 20 : 28)
                 }
-                #if os(macOS)
-                if !tabs.busy && !directory.armed.isEmpty {
-                    HStack {
-                        Label("无人值守已授权：" + directory.armed.map(\.viewer).joined(separator:"、"),systemImage:"clock.badge.checkmark")
-                            .lineLimit(1).foregroundStyle(.orange)
-                        Spacer()
-                        Button("全部撤销",role:.destructive) { directory.reset(); host.stop() }
-                    }.padding(.horizontal,30).padding(.top,8)
-                }
-                if !locked && page != .devices && directory.pending {
-                    Button("收到设备连接申请 · 查看") { page = .devices }.padding(.horizontal,30).padding(.top,8)
-                }
-                #endif
                 ZStack {
                     // Keep auto-check mounted, without displaying an update button
                     // outside Settings or interrupting a remote session.
@@ -94,10 +82,10 @@ struct ClientWorkspace: View {
                             .padding(.top,tabs.busy ? 40 : 0)
                             #endif
                     case .devices:
-                        DevicesPane(compact:compact) { row,relay in
+                        DevicesPane(compact:compact,locked:locked) { row,relay,code in
                             guard !locked, let viewer = tabs.items.first(where: { $0.id == tabs.selected })?.model else { return }
                             page = .control
-                            viewer.connect("",onlyRelay:relay,device:row)
+                            viewer.connect(code,onlyRelay:relay,device:row)
                         } accept: { row, options in
                             #if os(macOS)
                             guard !locked else {return}
@@ -111,11 +99,32 @@ struct ClientWorkspace: View {
             }
         }
         .environmentObject(directory)
+        .alert("设备验证码",isPresented:Binding(
+            get: {directory.prompt != nil}, set: {if !$0 {directory.prompt = nil}}
+        ),presenting:directory.prompt) { item in
+            if let submit = item.submit {
+                SecureField("8 位设备验证码",text:$enteredCode)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                Button("连接") { submit(enteredCode) }.disabled(enteredCode.count != 8)
+            }
+            Button(item.submit == nil ? "关闭" : "取消",role:.cancel) {}
+        } message: { item in
+            Text(item.submit == nil ? "仅限「\(item.name)」，5 分钟内可用一次。\n\(item.code)" : "请在「\(item.name)」的设备列表中查看验证码。")
+        }
+        .task(id:directory.prompt?.id) {
+            enteredCode = ""
+            guard let item = directory.prompt, item.submit == nil else {return}
+            do {try await Task.sleep(for:.seconds(300))} catch {return}
+            if directory.prompt?.id == item.id {directory.prompt = nil}
+        }
         .task {
             await directory.watch {
                 #if os(macOS)
-                guard !locked, !directory.busy, let row = directory.armed.first(where: { $0.request != nil }) else {return}
+                guard !locked, !directory.busy, let row = directory.rows.first(where: { $0.canAnswer }) else {return}
                 guard DeviceDirectory.localDesktop else {directory.reset();return}
+                directory.prompt = nil
                 page = .share
                 host.start(device:row,automatic:true)
                 #endif
@@ -137,7 +146,7 @@ struct ClientWorkspace: View {
             while !Task.isCancelled && (host.active || !directory.armed.isEmpty) {
                 guard DeviceDirectory.localDesktop else {
                     directory.reset()
-                    host.stop("桌面已锁定，已停止共享并撤销无人值守授权。")
+                    host.stop("桌面已锁定，已停止共享和心跳续期。")
                     return
                 }
                 do {try await Task.sleep(for:.seconds(1))} catch {return}
@@ -154,6 +163,13 @@ struct ClientWorkspace: View {
             host.stop()
         }
         #endif
+    }
+
+    private func navigationLocked(_ target: Destination) -> Bool {
+        #if os(macOS)
+        if host.active && (target == .devices || target == .share) {return false}
+        #endif
+        return locked && page != target
     }
 
     private var sidebar: some View {
@@ -174,13 +190,21 @@ struct ClientWorkspace: View {
                         Text(compact && target == .control ? "控制" : target.rawValue)
                             .font(.system(size:compact ? 12 : 15,weight:selected ? .semibold : .medium))
                         if !compact { Spacer() }
+                        if target == .devices && directory.pending {
+                            Circle().fill(.orange).frame(width:7,height:7).accessibilityLabel("有连接申请")
+                        }
+                        #if os(macOS)
+                        if target == .share && host.active {
+                            Circle().fill(SparkStyle.green).frame(width:7,height:7).accessibilityLabel("共享中")
+                        }
+                        #endif
                     }
                     .padding(.horizontal,compact ? 0 : 15)
                     .frame(maxWidth:.infinity,minHeight:compact ? 60 : 46)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(NavigationStyle(selected:selected))
-                .disabled(directory.busy || locked && !selected)
+                .disabled(directory.busy || navigationLocked(target))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             if !compact {

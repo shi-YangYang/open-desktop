@@ -13,7 +13,7 @@ const actions: Record<string, string> = {
   revoke: '管理员解除绑定', invite: '创建邀请', claim: '接受邀请', stop: '主动断开',
   connected: '双方已接入', reconnected: '恢复连接', closed: '会话关闭', bind: '双方确认绑定',
   unbind: '主动解除绑定', request: '申请连接', cancel: '取消申请', accept: '同意本次连接',
-  decline: '拒绝连接', automatic: '已授权的无人值守连接', arm: '授权无人值守', disarm: '撤销无人值守',
+  decline: '拒绝连接', automatic: '免验证码重连', verified: '验证码连接', arm: '开启心跳续期', disarm: '停止心跳续期', disconnect: '断开连接',
   control: '发送键鼠操作', clipboard: '发送剪贴板文本', 'file-offer': '发起文件传输',
   'file-verified': '接收并校验文件', sound: '发送系统声音',
 }

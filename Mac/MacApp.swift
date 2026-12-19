@@ -50,7 +50,7 @@ struct SharePanel: View {
                         .font(.callout).foregroundStyle(SparkStyle.muted)
                     BindingFields(choice:$binding)
                     ShareFields(options:$options)
-                    Button("开启共享",action:start).buttonStyle(SparkButtonStyle()).disabled(key.isEmpty || !binding.valid)
+                    Button(binding.enabled ? "共享并绑定" : "开启共享",action:start).buttonStyle(SparkButtonStyle()).disabled(key.isEmpty || !binding.valid)
                 } else {
                     if !host.binding.isEmpty { Text(host.binding).font(.callout) }
                     if !host.remoteName.isEmpty { Label(host.remoteName, systemImage:"laptopcomputer") }

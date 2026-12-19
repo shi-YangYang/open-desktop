@@ -5,15 +5,17 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"spark-sharkode/Session/devicepolicy"
 )
 
 var deviceRoles = [...]string{"host", "viewer"}
 
 type deviceProof struct{ ID, Token, Approval string }
 type deviceInput struct {
-	ID, Name, Token, Request, Role string
-	Hours                          int
-	Proofs                         []deviceProof
+	ID, Name, Token, Request, Role, Code string
+	Hours                                int
+	Proofs                               []deviceProof
 }
 
 func (a *console) devices(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +41,8 @@ func (g *gateway) deviceRoutes(mux *http.ServeMux) {
 	if g.registry.root == "" {
 		return
 	}
-	for _, op := range []string{"bind", "presence", "request", "collect", "accept", "decline", "cancel", "unbind", "arm", "automatic"} {
+	mux.HandleFunc("POST /v1/enroll/approval-heartbeat", g.approvalHeartbeat)
+	for _, op := range []string{"bind", "presence", "request", "collect", "accept", "decline", "cancel", "unbind", "arm", "automatic", "disconnect", "device-code", "verified"} {
 		mux.HandleFunc("POST /v1/enroll/"+op, func(w http.ResponseWriter, r *http.Request) {
 			var in deviceInput
 			if !readOne(http.MaxBytesReader(w, r.Body, 8192), &in) {
@@ -69,7 +72,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	}
 	now := time.Now()
 	if op == "presence" {
-		return d.presence(in.Proofs, login, scope, now)
+		return g.presence(in.Proofs, login, scope, now)
 	}
 	if !deviceID(in.ID) {
 		return 400, nil
@@ -98,14 +101,25 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	caller := deviceCaller{
 		side: side, login: login, scope: scope,
 		policyAware: r.Header.Get("X-Spark-Policy") == "1",
+		rolling:     r.Header.Get(devicepolicy.RollingApprovalHeader) == "1",
 	}
 	return g.deviceCall(r.Context(), op, in, caller, e, now)
 }
 
-func (d *directory) presence(proofs []deviceProof, login [32]byte, scope string, now time.Time) (int, any) {
+func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, now time.Time) (int, any) {
 	if len(proofs) > 16 {
 		return 400, nil
 	}
+	// Distinguish a connected room from a device that is merely online.
+	d := &g.registry
+	active := make(map[string]bool)
+	g.mu.Lock()
+	for _, p := range g.devices {
+		if g.connectedPair(p, now) {
+			active[p.approvalDevice()] = true
+		}
+	}
+	g.mu.Unlock()
 	rows := make([]deviceView, 0, len(proofs))
 	for _, proof := range proofs {
 		e := d.entries[proof.ID]
@@ -118,12 +132,19 @@ func (d *directory) presence(proofs []deviceProof, login [32]byte, scope string,
 		}
 		e.seen[side] = now
 		row := e.view(now)
-		if side == hostSide && now.Before(e.arm.until) && e.arm.login == login && matches(e.arm.proof, proof.Approval) {
-			row.TrustedUntil = e.arm.until.Unix()
+		if side == hostSide {
+			e.arm.present = now.Before(e.arm.until) && e.arm.login == login && matches(e.arm.proof, proof.Approval)
+			if e.arm.present {
+				row.TrustedUntil = e.arm.until.Unix()
+			}
 		}
+		row.CanReturn = e.canReturn(now)
+		row.NeedsCode = e.codeRequired && !row.CanReturn
+		row.Connected = active[e.ID]
 		row.Role = deviceRoles[side]
 		if q := e.pending; side == hostSide && q != nil && q.room == nil && now.Before(q.expires) {
 			row.Request = q.id
+			row.Verified = q.verifiedBy != [32]byte{} && q.verifiedBy == login
 		}
 		rows = append(rows, row)
 	}

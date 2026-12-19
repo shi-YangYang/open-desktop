@@ -136,9 +136,9 @@ public final class Main extends Activity {
         open(text,"",bind,"");
     }
 
-    void connectDevice(String id,String title){
+    void connectDevice(String id,String title,String pin){
         for(RemoteTab tab:tabs)if(tab.device.equals(id)){select(tab);return;}
-        open("",id,"",title);
+        open(pin,id,"",title);
     }
     private void open(String text,String device,String name,String title){
         if(selected!=null||!access.ready()||away)return;
@@ -224,6 +224,7 @@ public final class Main extends Activity {
     }
     void ended(RemoteTab tab,String reason){
         if(!tabs.remove(tab))return;
+        if(!tab.device.isEmpty())workspace.devices.refresh();
         if(editing==tab&&tabEditor!=null)tabEditor.dismiss();
         root.removeView(tab.remote);
         if(tab==selected){
@@ -252,7 +253,7 @@ public final class Main extends Activity {
         if(tabs.isEmpty()||returnBy!=0)return;
         boolean picker=scanning||(selected!=null&&selected.picking());
         if(isFinishing()||isChangingConfigurations()||locked()||(!picker&&!workspace.keepSessions())){
-            disconnectAll("已断开，请重新配对。");
+            disconnectAll("已结束本次远控。");
             return;
         }
         if(selected!=null)selected.foreground(false);

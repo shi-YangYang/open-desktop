@@ -58,7 +58,7 @@ final class Host: ObservableObject {
                 } else {
                     socket = try await Transport.host(server,key:key)
                 }
-                var pendingName = bindName
+                var pendingBinding = !bindName.isEmpty || (device?.rights.unattended == true && (!automatic || device?.verified == true))
                 guard !Task.isCancelled else { socket.close(); return }
                 guard DeviceDirectory.localDesktop else {
                     socket.close();stop("桌面已锁定，已停止共享。");return
@@ -74,18 +74,9 @@ final class Host: ObservableObject {
                     try Task.checkCancellation()
                     switch event.kind {
                     case "connected":
-                        if !pendingName.isEmpty {
-                            let name = pendingName
-                            pendingName = ""
-                            binding = "等待对方确认绑定…"
-                            Task {
-                                do {
-                                    try await socket.bind(name)
-                                    if link === socket { binding = "已绑定，后续连接请前往设备列表。" }
-                                } catch {
-                                    if link === socket { binding = "本次未绑定：" + error.localizedDescription }
-                                }
-                            }
+                        if pendingBinding {
+                            pendingBinding = false
+                            Task { await finishBinding(socket, name: bindName) }
                         }
                         choices = []
                         invite = ""
@@ -152,6 +143,25 @@ final class Host: ObservableObject {
             } catch {
                 if !Task.isCancelled { stop(error.localizedDescription) }
             }
+        }
+    }
+
+    private func finishBinding(_ socket: Transport, name: String) async {
+        guard link === socket else { return }
+        if !name.isEmpty {
+            binding = "等待对方确认绑定…"
+            do { try await socket.bind(name) }
+            catch {
+                if link === socket { binding = "本次未绑定：" + error.localizedDescription }
+                return
+            }
+        }
+        guard link === socket, DeviceDirectory.localDesktop, socket.allows("unattended") else { return }
+        do {
+            try await socket.allowReconnect()
+            if link === socket { binding = "" }
+        } catch {
+            if link === socket { binding = "心跳续期未开启。" }
         }
     }
 

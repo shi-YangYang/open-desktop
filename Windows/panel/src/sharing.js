@@ -82,13 +82,19 @@ export function setupSharing(statusNow,message){
       hint.textContent=rows.length||last?defaultHint:'未检测到虚拟屏。安装虚拟显示驱动后，可在这里选择独立屏幕。';
     }catch{if(!request.signal.aborted)hint.textContent='无法读取显示配置，请检查驱动后重新打开设置。';}
   });
+  const single=$('single-share');
+  single.onchange=()=>{
+    $('start').textContent=single.checked?'开启共享':'共享并绑定';
+    $('binding-note').hidden=single.checked;
+    $('single-note').hidden=!single.checked;
+  };
   $('pair').onsubmit=event=>{
     event.preventDefault();
     const body=JSON.stringify({
       server:$('address').value,
       key:$('secret').value,
-      bindName:$('host-name').value.trim()||'Windows 电脑',
-      options:{clipboard:true,files:true,sound:$('allow-sound').checked,virtual:display.value}
+      bindName:single.checked?'':$('host-name').value.trim()||'Windows 电脑',
+      options:{reconnect:!single.checked,clipboard:true,files:true,sound:$('allow-sound').checked,virtual:display.value}
     });
     event.currentTarget.reset();
     changeShare('start',body);
@@ -101,8 +107,8 @@ export function setupSharing(statusNow,message){
 
   function status(data,started){
     $('state').toggleAttribute('data-live',data.active);
-    $('state').textContent = (data.trusted?'已授权无人值守 · ':'')+data.status;
-    $('stop').textContent=data.trusted?'停止共享并撤销无人值守授权':'停止共享';
+    $('state').textContent = data.status;
+    $('stop').textContent='停止共享';
     $('pair').hidden = data.active || !!data.installed;
     if(data.installed) {
       $('state').textContent='已更新至 v'+data.installed+'，请关闭程序并重新打开。';
@@ -119,6 +125,8 @@ export function setupSharing(statusNow,message){
     $('pair').reset();
     $('address').value='';
     $('host-name').value='';
+    single.checked=false;
+    single.onchange();
     scan?.abort();
     display.replaceChildren(new Option('显示器与窗口',''));
     display.onchange();

@@ -6,6 +6,7 @@ import android.os.Looper;
 import android.view.View;
 import android.text.Editable;
 import android.text.InputFilter;
+import android.text.InputType;
 import android.text.TextWatcher;
 import java.util.ArrayList;
 import java.util.Locale;
@@ -27,7 +28,7 @@ final class DeviceList {
     private final LinearLayout rows,filters;
     private final EditText deviceSearch;
     private final CheckBox onlineOnly;
-    private final TextView count;
+    private final TextView empty;
     private final Button clear;
     private final ArrayList<Choice> choices=new ArrayList<>();
     private static final class Choice {
@@ -52,13 +53,14 @@ final class DeviceList {
         this.host=host;this.style=style;
         remember=new CheckBox(host);
         remember.setSaveEnabled(false);
-        remember.setText("双方同意后绑定，连接仍需授权");
+        remember.setText("绑定这台手机，24 小时免验证码");
         remember.setTextColor(ClientStyle.INK);
         style.append(panel,remember,10);
-        name=host.input("本机名称，最多 32 个字符");
+        name=host.input("本机名称（选填，默认 Android 手机）");
         style.field(name);name.setVisibility(View.GONE);
         panel.addView(name);
         remember.setOnCheckedChangeListener((btn,on)->name.setVisibility(on?View.VISIBLE:View.GONE));
+        remember.setChecked(true);
         rows=host.column();
         filters=host.column();filters.setVisibility(View.GONE);
         deviceSearch=host.input("搜索设备名或编号");
@@ -72,7 +74,7 @@ final class DeviceList {
         clear=host.button("重置",v->resetFilter());
         style.button(clear,false);tools.addView(clear);
         style.append(filters,tools,6);
-        count=style.detail("");filters.addView(count);
+        empty=style.detail("没有匹配的设备");filters.addView(empty);
         onlineOnly.setOnCheckedChangeListener((btn,on)->filter());
         deviceSearch.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int before,int after){}
@@ -91,23 +93,23 @@ final class DeviceList {
     }
     private void filter(){
         String query=deviceSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
-        int shown=0,online=0;
+        int shown=0;
         for(Choice item:choices){
-            if(item.online)online++;
             boolean match=(!onlineOnly.isChecked()||item.online)&&
                 (query.isEmpty()||item.name.contains(query)||item.id.contains(query));
             item.card.setVisibility(match?View.VISIBLE:View.GONE);
             if(match)shown++;
         }
-        count.setText("在线 "+online+" / "+choices.size()+" · "+(shown==0?"没有匹配的设备":"显示 "+shown+" 台"));
+        empty.setVisibility(shown==0?View.VISIBLE:View.GONE);
         filters.setVisibility(choices.isEmpty()?View.GONE:View.VISIBLE);
         clear.setEnabled(deviceSearch.length()!=0||onlineOnly.isChecked());
     }
-    void resetChoice(){remember.setChecked(false);name.setText("");}
+    void resetChoice(){name.setText("");}
     String bindingName(){
         if(!remember.isChecked())return "";
         String value=name.getText().toString().trim();
-        return value.isEmpty()||value.codePointCount(0,value.length())>32?null:value;
+        if(value.isEmpty())return "Android 手机";
+        return value.codePointCount(0,value.length())>32?null:value;
     }
     void account(Account next){
         epoch++;account=next;reading=false;
@@ -118,8 +120,9 @@ final class DeviceList {
         active=on;
         ui.removeCallbacks(update);
         if(active)refresh();
+        else if(confirmation!=null)confirmation.dismiss();
     }
-    private void refresh(){
+    void refresh(){
         ui.removeCallbacks(update);
         Account current=account;
         if(!active||current==null||reading)return;
@@ -150,21 +153,64 @@ final class DeviceList {
                 boolean enabled=rights.getBoolean("enabled"),online=row.getBoolean("hostOnline");
                 LinearLayout item=host.column();
                 style.append(item,style.title(label,15),10);
-                String status=!enabled?"已停用":(online?"在线":"离线")+(rights.getBoolean("control")?"":" · 仅查看");
-                item.addView(style.detail(status+" · "+id.substring(0,8)));
+                boolean connected=row.optBoolean("connected"),renewing=row.optBoolean("canReturn");
+                boolean needsCode=row.optBoolean("needsCode");
+                String status=!enabled?"已停用":(connected?"已连接":online?"在线":"离线")+
+                    (rights.getBoolean("control")?"":" · 仅查看")+(renewing?" · 心跳续期":"");
+                item.addView(style.detail(status));
                 LinearLayout tools=new LinearLayout(host);
-                Button join=host.button("连接",v->host.connectDevice(id,label));
-                join.setEnabled(enabled&&online);
-                tools.addView(join);
-                tools.addView(host.button("解除绑定",v->remove(id,label)));
+                if(!connected){
+                    Button join=host.button("连接",v->{
+                        if(needsCode)verify(id,label);
+                        else host.connectDevice(id,label,"");
+                    });
+                    join.setEnabled(enabled&&online);
+                    tools.addView(join);
+                }
+                if(connected||renewing)tools.addView(host.button("断开连接",v->disconnect(id)));
+                ImageButton forget=new ImageButton(host);
+                forget.setContentDescription("解除绑定");
+                forget.setImageResource(android.R.drawable.ic_menu_delete);
+                forget.setColorFilter(ClientStyle.INK);
+                forget.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+                forget.setOnClickListener(v->remove(id,label));
+                tools.addView(forget,host.dp(44),host.dp(48));
                 item.addView(tools);rows.addView(item);
                 choices.add(new Choice(item,label,id,online&&enabled));
             }
             if(rows.getChildCount()==0)rows.addView(style.detail("暂无绑定设备"));
-        }catch(JSONException|IndexOutOfBoundsException bad){
+        }catch(JSONException bad){
             choices.clear();rows.removeAllViews();rows.addView(style.detail("暂时无法获取设备状态，将自动重试。"));
         }
         filter();
+    }
+    private void verify(String id,String label){
+        int version=epoch;
+        EditText field=host.input("8 位设备验证码");
+        field.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
+        AlertDialog dialog=new AlertDialog.Builder(host).setTitle("连接「"+label+"」")
+            .setMessage("请在被控电脑的设备列表中查看验证码。").setView(field)
+            .setNegativeButton("取消",null).setPositiveButton("连接",null).create();
+        confirmation=dialog;
+        dialog.setOnDismissListener(d->field.setText(""));
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(version!=epoch||!active)return;
+            if(field.length()!=8){field.setError("请输入 8 位验证码");return;}
+            String code=field.getText().toString();
+            dialog.dismiss();
+            host.connectDevice(id,label,code);
+        });
+    }
+    private void disconnect(String id){
+        int version=epoch;
+        Account current=account;
+        if(current==null||!active)return;
+        work.execute(()->{
+            try{current.disconnectDevice(id);ui.post(()->{if(epoch==version)refresh();});}
+            catch(Exception error){note(version,"未能断开连接，请检查网络后重试。");}
+        });
     }
     private void remove(String id,String label){
         int version=epoch;
@@ -189,7 +235,7 @@ final class DeviceList {
                 current.bindDevice(link,name);
                 note(version,"绑定成功，可在设备列表中连接。");
                 ui.post(()->{if(epoch==version)refresh();});
-            }catch(Exception error){note(version,"本次未绑定，请在连接前由双方勾选绑定。");}
+            }catch(Exception error){note(version,"本次未绑定，请在首次配对时选择绑定设备。");}
         });
     }
     private void note(int version,String message){

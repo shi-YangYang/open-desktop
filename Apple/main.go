@@ -68,14 +68,24 @@ func SparkBind(n C.uintptr_t, name *C.char) *C.char {
 	return message(account.BindDevice(lookup(n), C.GoString(name)))
 }
 
+//export SparkAllowReconnect
+func SparkAllowReconnect(n C.uintptr_t) *C.char {
+	return message(account.AllowReconnect(lookup(n), ""))
+}
+
 //export SparkDevices
 func SparkDevices() C.SparkUpdateResult { return updateResult(account.Devices()) }
+
+//export SparkDeviceCode
+func SparkDeviceCode(id *C.char) C.SparkUpdateResult {
+	return updateResult(account.DeviceCode(C.GoString(id)))
+}
 
 //export SparkClearApprovals
 func SparkClearApprovals() { account.ClearApprovals() }
 
 //export SparkManageDevice
-func SparkManageDevice(op, id, request *C.char, hours C.int) *C.char {
+func SparkManageDevice(op, id, request *C.char) *C.char {
 	key := C.GoString(id)
 	switch C.GoString(op) {
 	case "decline":
@@ -83,23 +93,26 @@ func SparkManageDevice(op, id, request *C.char, hours C.int) *C.char {
 		return message(err)
 	case "forget":
 		return message(account.ForgetDevice(key))
-	case "arm":
-		return message(account.AuthorizeDevice(key, int(hours)))
+	case "disconnect":
+		return message(account.DisconnectDevice(key))
 	}
 	return message(errors.New("无效的设备操作"))
 }
 
 //export SparkAnswerDevice
 func SparkAnswerDevice(id, request *C.char, automatic C.int) C.SparkResult {
-	if automatic != 0 {
+	if automatic == 2 {
+		return result(account.OpenVerified(C.GoString(id), C.GoString(request)))
+	}
+	if automatic == 1 {
 		return result(account.OpenAuthorized(C.GoString(id), C.GoString(request)))
 	}
 	return result(account.AnswerDevice(C.GoString(id), C.GoString(request), true))
 }
 
 //export SparkDeviceRequest
-func SparkDeviceRequest(id *C.char, only C.int) C.SparkResult {
-	c, err := account.RequestDevice(C.GoString(id), only != 0)
+func SparkDeviceRequest(id, code *C.char, only C.int) C.SparkResult {
+	c, err := account.RequestDeviceWithCode(C.GoString(id), only != 0, C.GoString(code))
 	if err != nil {
 		return C.SparkResult{error: C.CString(err.Error())}
 	}

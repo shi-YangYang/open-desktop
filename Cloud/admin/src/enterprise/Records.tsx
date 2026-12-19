@@ -8,7 +8,7 @@ export function describe(rights: Rights) {
   const extras = (['clipboard', 'files', 'sound'] as const)
     .filter(key => rights[key]).map(key => permissions[key])
   return [rights.control ? '键鼠控制' : '仅查看', ...extras,
-    ...(rights.unattended ? ['可授权无人值守'] : [])].join(' · ')
+    ...(rights.unattended ? ['心跳续期'] : [])].join(' · ')
 }
 
 const perPage = 20

@@ -19,10 +19,11 @@ var noDevice = errors.New("设备未绑定或绑定已撤销，请重新配对")
 var noVault = errors.New("无法使用本机安全存储，未保存绑定")
 
 type deviceIdentity struct {
-	ID     string `json:"id"`
-	Token  string `json:"token"`
-	Secret string `json:"secret"`
-	Role   string `json:"role"`
+	Display string `json:"display,omitempty"`
+	ID      string `json:"id"`
+	Token   string `json:"token"`
+	Secret  string `json:"secret"`
+	Role    string `json:"role"`
 }
 type deviceAccess struct {
 	permission
@@ -110,6 +111,12 @@ func randomDeviceToken() string {
 // BindDevice is called only for an opt-in made before the attended connection.
 // The directory gets a random role-specific proof, never the shared media key.
 func (a *Account) BindDevice(l *Link, name string) error {
+	return a.BindDisplay(l, name, "")
+}
+
+// A binding restricted to a virtual display retains that limit across
+// verification as well as automatic reconnects. It stays in the local vault.
+func (a *Account) BindDisplay(l *Link, name, display string) error {
 	d, err := a.directory()
 	if err != nil {
 		return err
@@ -125,7 +132,7 @@ func (a *Account) BindDevice(l *Link, name string) error {
 	if err != nil {
 		return err
 	}
-	entry := deviceIdentity{l.grant.Device, randomDeviceToken(), encoding.EncodeToString(key), role}
+	entry := deviceIdentity{ID: l.grant.Device, Token: randomDeviceToken(), Secret: encoding.EncodeToString(key), Role: role, Display: display}
 	var ack struct{ ID string }
 	ctx, cancel := context.WithTimeout(l.ctx, 12*time.Second)
 	defer cancel()
@@ -161,13 +168,18 @@ func (a *Account) Devices() (string, error) {
 		proofs = append(proofs, map[string]string{"id": v.ID, "token": v.Token, "approval": arm.proof})
 	}
 	var rows []struct {
+		Connected    bool                `json:"connected,omitempty"`
 		Rights       devicepolicy.Rights `json:"rights"`
 		ID           string              `json:"id"`
 		Role         string              `json:"role"`
 		Host         string              `json:"host"`
 		Viewer       string              `json:"viewer"`
 		Request      string              `json:"request,omitempty"`
+		Verified     bool                `json:"verified,omitempty"`
+		CanReturn    bool                `json:"canReturn,omitempty"`
+		NeedsCode    bool                `json:"needsCode,omitempty"`
 		TrustedUntil int64               `json:"trustedUntil,omitempty"`
+		Renewable    bool                `json:"renewable,omitempty"`
 		HostOnline   bool                `json:"hostOnline"`
 		ViewerOnline bool                `json:"viewerOnline"`
 	}
@@ -185,6 +197,10 @@ func (a *Account) Devices() (string, error) {
 			rows[i].TrustedUntil = 0
 		} else {
 			rows[i].TrustedUntil = min(v.TrustedUntil, arm.until.Unix())
+			rows[i].Renewable = arm.renewable
+		}
+		if v.Role == "host" {
+			rows[i].CanReturn = rows[i].TrustedUntil > 0
 		}
 		own, err := d.lookup(v.ID)
 		if err != nil || v.Role != own.Role || seen[v.ID] {
@@ -222,7 +238,7 @@ func (a *Account) ForgetDevice(id string) error {
 	return a.saveDevice(d, v, true)
 }
 
-func (d deviceAccess) join(v deviceIdentity, g grant, request string, relayOnly bool) (*Link, error) {
+func (d deviceAccess) join(v deviceIdentity, g grant, request string, relayOnly bool, renewal *approvalRenewal) (*Link, error) {
 	if !g.valid() || g.Rights == nil || !g.Rights.Enabled || g.Claim != "" || d.ctx.Err() != nil {
 		return nil, invalidResponse
 	}
@@ -236,10 +252,25 @@ func (d deviceAccess) join(v deviceIdentity, g grant, request string, relayOnly 
 	if err != nil {
 		return nil, err
 	}
-	return d.protect(startRole(d.endpoint, g, [32]byte(key), "", v.Role == "host", relayOnly)), nil
+	g.binding = v.ID
+	if v.Display != "" {
+		g.display = v.Display
+	}
+	return d.protect(startRole(d.endpoint, g, [32]byte(key), "", v.Role == "host", relayOnly, renewal)), nil
 }
 
 func (a *Account) AnswerDevice(id, request string, allow bool) (*Link, error) {
+	if !allow {
+		return a.answerDevice(id, request, "decline")
+	}
+	return a.answerDevice(id, request, "accept")
+}
+
+func (a *Account) OpenVerified(id, request string) (*Link, error) {
+	return a.answerDevice(id, request, "verified")
+}
+
+func (a *Account) answerDevice(id, request, op string) (*Link, error) {
 	d, err := a.directory()
 	if err != nil {
 		return nil, err
@@ -249,19 +280,20 @@ func (a *Account) AnswerDevice(id, request string, allow bool) (*Link, error) {
 		return nil, noDevice
 	}
 	data := map[string]string{"id": id, "request": request}
-	if !allow {
-		return nil, enroll(d.ctx, d.endpoint, "decline", v.Token, d.token, data, nil)
+	if op == "decline" {
+		return nil, enroll(d.ctx, d.endpoint, op, v.Token, d.token, data, nil)
 	}
 	var g grant
-	if err = enroll(d.ctx, d.endpoint, "accept", v.Token, d.token, data, &g); err != nil {
+	if err = enroll(d.ctx, d.endpoint, op, v.Token, d.token, data, &g); err != nil {
 		return nil, err
 	}
-	return d.join(v, g, request, false)
+	return d.join(v, g, request, false, nil)
 }
 
 // DeviceCall allows a closed tab or cancelled request to terminate a long poll
 // without leaving a late approval connected in the background.
 type DeviceCall struct {
+	code      string
 	d         deviceAccess
 	v         deviceIdentity
 	ctx       context.Context
@@ -305,7 +337,13 @@ func (c *DeviceCall) AwaitConnection() (*Link, error) {
 		defer cancel()
 		_ = enroll(ctx, d.endpoint, "cancel", v.Token, d.token, data, nil)
 	}()
-	if err := enroll(c.ctx, d.endpoint, "request", v.Token, d.token, data, nil); err != nil {
+	if c.code != "" {
+		data["code"] = c.code
+		c.code = ""
+	}
+	err := enroll(c.ctx, d.endpoint, "request", v.Token, d.token, data, nil)
+	delete(data, "code")
+	if err != nil {
 		return nil, err
 	}
 	var g grant
@@ -321,7 +359,7 @@ func (c *DeviceCall) AwaitConnection() (*Link, error) {
 			if c.ctx.Err() != nil {
 				break
 			}
-			link, err := d.join(v, g, request, c.relayOnly)
+			link, err := d.join(v, g, request, c.relayOnly, nil)
 			if err == nil {
 				if c.ctx.Err() != nil {
 					link.Close()

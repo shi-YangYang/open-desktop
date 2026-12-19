@@ -72,7 +72,7 @@ function Settings({ account, action, busy, active, installed, ...updates }: Acce
     : authenticated ? '已通过钉钉验证' : '未要求企业登录'
   return (
     <>
-      <div className="card">
+      <div className="settings-group">
         <div className="head">
           <svg className="icon" aria-hidden="true"><use href="#badge" /></svg>
           <div><h2>登录与服务</h2><small id="sign-in-status">{status}</small></div>

@@ -23,6 +23,8 @@ type invitation struct {
 }
 
 type Link struct {
+	renewal         atomic.Pointer[approvalRenewal]
+	renewalReady    chan struct{}
 	reported        atomic.Uint32
 	client          *http.Client
 	dialer          *websocket.Dialer
@@ -55,12 +57,19 @@ type connection struct {
 }
 
 func start(endpoint string, g grant, key [32]byte, invite string, relayOnly bool) *Link {
-	return startRole(endpoint, g, key, invite, invite != "", relayOnly)
+	return startRole(endpoint, g, key, invite, invite != "", relayOnly, nil)
 }
 
-func startRole(endpoint string, g grant, key [32]byte, invite string, host, relayOnly bool) *Link {
+func startRole(endpoint string, g grant, key [32]byte, invite string, host, relayOnly bool, renewal *approvalRenewal) *Link {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &Link{client: sessionClient(), dialer: websocket.DefaultDialer, ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: host, relayOnly: relayOnly, events: make(chan *Event, 8)}
+	if host {
+		l.renewalReady = make(chan struct{})
+		if renewal != nil {
+			l.renewal.Store(renewal)
+			close(l.renewalReady)
+		}
+	}
 	if invite != "" {
 		l.invite.Store(&invitation{value: invite, deadline: time.Now().Add(connectWindow)})
 	}
@@ -225,6 +234,18 @@ func (c *connection) serve() error {
 	var wg sync.WaitGroup
 	defer func() { c.stop(); wg.Wait() }()
 	wg.Go(c.watch)
+	// dial has verified the remote device. Each real reconnect starts a
+	// fresh heartbeat; a failed handshake never reaches this point.
+	if c.owner.host {
+		wg.Go(func() {
+			// First-time pairing can finish after the devices are connected.
+			select {
+			case <-c.ctx.Done():
+			case <-c.owner.renewalReady:
+				c.owner.renewal.Load().watch(c)
+			}
+		})
+	}
 	if !c.owner.relayOnly {
 		wg.Go(c.negotiate)
 	}

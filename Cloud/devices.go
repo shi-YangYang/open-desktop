@@ -49,17 +49,22 @@ type registration struct {
 type deviceRequest struct {
 	id           string
 	token, login [32]byte
+	verifiedBy   [32]byte
 	expires      time.Time
 	room         *pairing
 	changed      chan struct{}
 }
 type deviceEntry struct {
 	deviceRecord
-	seen    [2]time.Time
-	pending *deviceRequest
-	arm     unattended
+	seen         [2]time.Time
+	pending      *deviceRequest
+	arm          unattended
+	codeRequired bool
+	code         deviceCode
 }
 type unattended struct {
+	renewable    bool
+	present      bool
 	login, proof [32]byte
 	until        time.Time
 }
@@ -70,6 +75,7 @@ type directory struct {
 	entries map[string]*deviceEntry
 }
 type deviceView struct {
+	Connected    bool                `json:"connected,omitempty"`
 	Rights       devicepolicy.Rights `json:"rights"`
 	Revision     uint64              `json:"revision"`
 	ID           string              `json:"id"`
@@ -80,6 +86,9 @@ type deviceView struct {
 	ViewerOnline bool                `json:"viewerOnline"`
 	Role         string              `json:"role,omitempty"`
 	Request      string              `json:"request,omitempty"`
+	NeedsCode    bool                `json:"needsCode,omitempty"`
+	CanReturn    bool                `json:"canReturn,omitempty"`
+	Verified     bool                `json:"verified,omitempty"`
 	TrustedUntil int64               `json:"trustedUntil,omitempty"`
 }
 
@@ -114,7 +123,7 @@ func (g *gateway) loadDevices(dir string) error {
 			record.Peers[0].Proof == record.Peers[1].Proof {
 			return errors.New("invalid device record")
 		}
-		d.entries[record.ID] = &deviceEntry{deviceRecord: record}
+		d.entries[record.ID] = &deviceEntry{deviceRecord: record, codeRequired: true}
 	}
 	return nil
 }
@@ -239,6 +248,7 @@ func (g *gateway) unbind(e *deviceEntry) error {
 // all grant transports. A reconnect must negotiate the new policy from scratch.
 func (g *gateway) resetDevice(e *deviceEntry) {
 	e.arm = unattended{}
+	e.code = deviceCode{}
 	if q := e.pending; q != nil && q.room == nil {
 		close(q.changed)
 	}

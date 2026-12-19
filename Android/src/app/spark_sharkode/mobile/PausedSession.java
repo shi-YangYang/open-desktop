@@ -39,7 +39,7 @@ public final class PausedSession extends Service {
             .setWhen(System.currentTimeMillis()+left).setUsesChronometer(true).setChronometerCountDown(true)
             .setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(PendingIntent.getActivity(this,0,resume,flags))
-            .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"断开全部",
+            .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"结束全部远控",
                 PendingIntent.getService(this,(int)deadline,end,flags)).build());
         if(android.os.Build.VERSION.SDK_INT>=31)
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);

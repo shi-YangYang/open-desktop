@@ -1,6 +1,6 @@
 #control{width:100%;max-width:1500px}
 #desktop[data-focus]{grid-template-columns:minmax(0,1fr)}
-#desktop[data-focus] aside,#desktop[data-focus] #page-title,.screen:fullscreen .focus-view{display:none}
+#desktop[data-focus] aside,.screen:fullscreen .focus-view{display:none}
 #desktop[data-focus] main{display:flex;flex-direction:column;height:100dvh;padding:10px 12px}
 #chrome:not([hidden])~#desktop[data-focus] main{padding-top:48px}
 #desktop[data-focus] :is(#control,#viewers,.viewer){display:flex;flex:1;flex-direction:column;max-width:none;min-width:0}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -27,12 +26,7 @@ func main() {
 	ctx, end := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer end()
 	route := "/" + uuid.NewString() + "/"
-	local := &panel{interactive: captureDesktopAccess, virtual: displayService{}, audio: audioHub{capture: loopback}, clip: clipHub{system: windowsClipboard{}}, confirmDevice: func(id string, hours int) bool {
-		if _, err := uuid.Parse(id); err != nil || len(id) != 36 {
-			return false
-		}
-		return showMessage(fmt.Sprintf("确认授权已绑定设备 %s 在未来 %d 小时内无需逐次确认，即可查看桌面和操作键鼠？\n\n请核对设备列表中的编号。仅本次运行有效，锁屏、关闭程序、退出登录或手动停止共享会取消授权。", id[:8], hours), 0x134) == 6
-	}, openBrowser: openBrowser, desktop: platformDesktop(), last: time.Now(), status: "尚未共享"}
+	local := &panel{interactive: captureDesktopAccess, virtual: displayService{}, audio: audioHub{capture: loopback}, clip: clipHub{system: windowsClipboard{}}, openBrowser: openBrowser, desktop: platformDesktop(), last: time.Now(), status: "尚未共享"}
 	server := &http.Server{Handler: local.handler(ln.Addr().String(), route), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
 	defer server.Close()
 	local.account.SetLoginStore(loginVault{})

@@ -52,12 +52,12 @@ final class Viewer: ObservableObject {
         tabLabel.begin(device?.name ?? "")
         #endif
         active = true
-        status = device == nil ? "正在配对…" : "等待对方同意，45 秒内有效…"
+        status = device == nil ? "正在配对…" : "正在等待电脑响应，最多 45 秒…"
         error = ""
         task = Task {
             do {
                 let link:Transport
-                if let device { link = try await Transport.request(device.id,onlyRelay:onlyRelay) }
+                if let device { link = try await Transport.request(device.id,onlyRelay:onlyRelay,code:text) }
                 else { link = try await Transport.viewer(text,onlyRelay:onlyRelay) }
                 var pendingName = name
                 guard !Task.isCancelled else {link.close();return}
@@ -416,7 +416,7 @@ struct Controller: View {
                         #endif
                     }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).minimumScaleFactor(0.7)
                     Spacer()
-                    Button("断开", role:.destructive) {text="";model.disconnect()}
+                    Button("结束本次", role:.destructive) {text="";model.disconnect()}
                 }
                 FileTools(bridge:model.files)
                 ZStack {
@@ -485,10 +485,10 @@ struct Controller: View {
                         Toggle("仅使用中转",isOn:$relayOnly).toggleStyle(.switch)
                         Text(relayOnly ? "画面和操作通过中转服务传输。" : "优先尝试 P2P 直连，无法直连时自动使用中转。")
                             .foregroundStyle(SparkStyle.muted).font(.callout).fixedSize(horizontal:false,vertical:true)
-                        Button("开始远控") { connect() }.disabled(link.isEmpty || !binding.valid).buttonStyle(SparkButtonStyle())
-                        QuickDevices { row in
+                        Button(binding.enabled ? "连接并绑定" : "仅连接本次") { connect() }.disabled(link.isEmpty || !binding.valid).buttonStyle(SparkButtonStyle())
+                        QuickDevices { row,code in
                             binding = BindChoice()
-                            model.connect("",onlyRelay:relayOnly,device:row)
+                            model.connect(code,onlyRelay:relayOnly,device:row)
                         }
                         #if os(iOS)
                         if Scanner.supported {
@@ -539,7 +539,7 @@ struct Controller: View {
         #endif
         #if os(iOS)
         .onChange(of:scene) { _,phase in
-            if phase == .background,model.active {text="";model.disconnect("已在后台断开，请重新配对。")}
+            if phase == .background,model.active {text="";model.disconnect("已在后台结束本次远控。")}
         }
         #endif
     }

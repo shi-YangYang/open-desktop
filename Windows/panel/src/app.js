@@ -21,7 +21,7 @@ const ready = () => account?.phase === 'ready'
 const canOpen = () => ready() && !snapshot?.active && !snapshot?.installed && !downloading
 const sharing = setupSharing(statusNow, shareError)
 const viewers = setupViewers({ canOpen, selectPage, statusNow })
-const devices = setupDevices({ openRemote: viewers.openRemote, selectPage, statusNow, changeShare: sharing.changeShare })
+const devices = setupDevices({ openRemote: viewers.openRemote, selectPage, statusNow })
 
 const pages = { share: 'sharing', control: 'control', device: 'device', settings: 'settings' }
 function selectPage(page) {
@@ -31,7 +31,6 @@ function selectPage(page) {
     if (key === page) tab.setAttribute('aria-current', 'page')
     else tab.removeAttribute('aria-current')
   }
-  $('page-title').textContent = $(page + '-tab').textContent
   viewers.show(page === 'control')
 }
 for (const page of ['share', 'control', 'settings']) $(page + '-tab').onclick = () => selectPage(page)
@@ -57,7 +56,10 @@ function render() {
   if (!ready()) return
 
   // A status refresh must not undo the current download or viewer restrictions.
-  $('control-tab').disabled = $('device-tab').disabled = !canOpen()
+  $('control-tab').disabled = !canOpen()
+  $('device-tab').disabled = !!installed || downloading
+  $('share-tab').toggleAttribute('data-live',active)
+  $('share-tab').querySelector('span').textContent = active ? '共享中' : '共享本机'
   $('share-tab').disabled = viewers > 0 || downloading
   $('settings-tab').disabled = active || !!installed
   devices.status({ active, installed, viewers, downloading })
@@ -133,7 +135,7 @@ async function statusNow() {
     if (ready()) {
       snapshot = data
       if (data.installed) downloading = false
-      if (data.active || data.installed) selectPage('share')
+      if (data.installed || (data.active && $('device').hidden)) selectPage('share')
       $('bind-state').textContent = data.binding
       sharing.status(data, started)
     }

@@ -101,12 +101,12 @@ export function AccessDialog({ action, directory, stale, busy, error, warning, c
                   disabled={busy || (key !== 'enabled' && !rights.enabled)}
                   onChange={checked => setRights({ ...rights, [key]: checked })} />
               ))}
-              <small>剪贴板、文件、声音和无人值守仍需本机授权。</small>
+              <small>剪贴板、文件和声音按本次连接设置。</small>
             </div>
           )}
           <Message type="warning">{action.kind === 'revoke'
             ? '连接将立即断开并撤销授权。再次连接需要双方重新配对。'
-            : '保存后会断开此绑定的连接，并清除待处理的请求和无人值守授权。'}</Message>
+            : '保存后会断开此绑定的连接，并清除待处理的请求和心跳续期。'}</Message>
         </>
       )}
     </Confirmation>

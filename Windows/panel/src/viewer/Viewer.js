@@ -128,7 +128,7 @@ export class Viewer {
         else this.frame(event.data);
       }catch{this.recover();}
     };
-    ws.onclose=()=>this.close('连接已关闭。请确认服务和登录状态，再重新配对。');
+    ws.onclose=()=>this.close('连接已结束，请检查服务和登录状态。');
   }
   send(kind,body=''){
     if(this.closed||this.ws.readyState!==WebSocket.OPEN)return false;

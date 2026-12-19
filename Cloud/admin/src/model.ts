@@ -60,7 +60,7 @@ export type LoginChange = { kind: 'dingtalk' } & Pick<DingTalk, 'enabled' | 'cor
 
 export const permissions = {
   enabled: '允许连接', control: '键鼠控制', clipboard: '文本剪贴板',
-  files: '文件传输', sound: '系统声音', unattended: '允许本机授权无人值守',
+  files: '文件传输', sound: '系统声音', unattended: '允许心跳续期',
 } as const
 
 export type Rights = Record<keyof typeof permissions, boolean>

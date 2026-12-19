@@ -62,10 +62,21 @@ final class Transport: @unchecked Sendable {
         }.value
     }
 
+    #if os(macOS)
+    func allowReconnect() async throws {
+        try await Task.detached(priority:.utility) { [self] in
+            if let raw = SparkAllowReconnect(handle) {
+                defer { free(raw) }
+                throw LinkError(String(cString:raw))
+            }
+        }.value
+    }
+    #endif
+
     static func answer(_ device: DeviceRow, automatic: Bool) async throws -> Transport {
         guard let request = device.request else { throw LinkError("请求已失效") }
         return try await open { device.id.withCString { id in request.withCString { req in
-            SparkAnswerDevice(UnsafeMutablePointer(mutating:id), UnsafeMutablePointer(mutating:req), automatic ? 1 : 0)
+            SparkAnswerDevice(UnsafeMutablePointer(mutating:id), UnsafeMutablePointer(mutating:req), automatic ? (device.verified == true ? 2 : 1) : 0)
         }} }
     }
 
@@ -73,8 +84,10 @@ final class Transport: @unchecked Sendable {
     // cancellation callback have both returned.
     private final class Call: @unchecked Sendable {
         let id: UInt
-        init(_ key: String, _ relay: Bool) throws {
-            let result = key.withCString { SparkDeviceRequest(UnsafeMutablePointer(mutating:$0),relay ? 1 : 0) }
+        init(_ key: String, _ relay: Bool, _ code: String) throws {
+            let result = key.withCString { id in code.withCString { pin in
+                SparkDeviceRequest(UnsafeMutablePointer(mutating:id), UnsafeMutablePointer(mutating:pin),relay ? 1 : 0)
+            }}
             if let message = result.error {
                 defer { free(message) }
                 throw LinkError(String(cString:message))
@@ -83,8 +96,8 @@ final class Transport: @unchecked Sendable {
         }
         deinit { SparkReleaseDevice(id) }
     }
-    static func request(_ key: String, onlyRelay: Bool) async throws -> Transport {
-        let call = try await Task.detached(priority:.userInitiated) { try Call(key,onlyRelay) }.value
+    static func request(_ key: String, onlyRelay: Bool, code: String) async throws -> Transport {
+        let call = try await Task.detached(priority:.userInitiated) { try Call(key,onlyRelay,code) }.value
         return try await withTaskCancellationHandler {
             try await open { SparkAwaitDevice(call.id) }
         } onCancel: {

@@ -28,6 +28,8 @@ var expired = errors.New("配对已过期或已停止，请在电脑端重新开
 var httpClient = &http.Client{Timeout: 14 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type grant struct {
+	display string               // host-only display restriction for a returning device
+	binding string               // local identity of a previously bound device, never supplied by the relay
 	Audit   bool                 `json:"audit"`
 	Rights  *devicepolicy.Rights `json:"rights"`
 	Device  string               `json:"device"`
@@ -64,6 +66,9 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Spark-Policy", "1")
+	if op == "arm" {
+		req.Header.Set(devicepolicy.RollingApprovalHeader, "1")
+	}
 	if login != "" {
 		req.Header.Set("X-Spark-Session", login)
 	}
@@ -94,6 +99,10 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 		return expired
 	case 409:
 		return errors.New("设备离线、正在使用或另一端未同意绑定")
+	case 422:
+		return errors.New("设备验证码错误或已过期，请重新获取")
+	case 428:
+		return errors.New("请刷新设备列表，输入被控电脑上的验证码")
 	case 423:
 		return errors.New("管理策略不允许此操作，请检查设备权限或更新客户端")
 	case 429:

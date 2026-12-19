@@ -25,40 +25,38 @@ var panelStyle []byte
 // Only the local, randomly addressed control panel may start a session. No key
 // is saved. Starting, closing the tab or pressing Stop invalidates old work.
 type panel struct {
-	account       *session.Account
-	openBrowser   func(string) error
-	update        updater
-	mu            sync.Mutex
-	desktop       desktop
-	last          time.Time
-	status        string
-	generation    int
-	opening       bool
-	viewers       int
-	codec         encoderBridge
-	binding       string
-	trusted       bool
-	clip          clipHub
-	side          sideChannel
-	audio         audioHub
-	virtual       virtualService
-	interactive   func() error
-	confirmDevice func(string, int) bool
-	confirming    bool
-	link          *session.Link
-	cancel        context.CancelFunc
-	done          chan struct{}
-	qr            string
+	account     *session.Account
+	openBrowser func(string) error
+	update      updater
+	mu          sync.Mutex
+	desktop     desktop
+	last        time.Time
+	status      string
+	generation  int
+	opening     bool
+	viewers     int
+	codec       encoderBridge
+	binding     string
+	trusted     bool
+	clip        clipHub
+	side        sideChannel
+	audio       audioHub
+	virtual     virtualService
+	interactive func() error
+	link        *session.Link
+	cancel      context.CancelFunc
+	done        chan struct{}
+	qr          string
 }
 
-// Check before native confirmation and again before opening a share.
+// Check before opening a share and after the network request.
 // Continue checking while a tab is paused: there may be no capture calls.
 func (p *panel) desktopReady() bool {
 	if p.interactive == nil || p.interactive() == nil {
 		return true
 	}
 	p.mu.Lock()
-	active := p.link != nil || p.opening || p.confirming
+	active := p.link != nil || p.opening
 	p.account.ClearApprovals()
 	p.mu.Unlock()
 	if active {
@@ -88,6 +86,7 @@ func (p *panel) stop() {
 	if p.account != nil {
 		p.account.ClearApprovals()
 	}
+	p.binding = ""
 	if p.cancel != nil {
 		p.cancel()
 	}
@@ -119,7 +118,7 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 
 // Call with mu held. Several viewers may coexist; hosting or installing is exclusive.
 func (p *panel) exclusive() bool {
-	return p.link != nil || p.opening || p.confirming || p.update.busy || p.update.installed != ""
+	return p.link != nil || p.opening || p.update.busy || p.update.installed != ""
 }
 
 func (p *panel) busy() bool {
@@ -172,6 +171,10 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 	done := make(chan struct{})
 	p.link, p.cancel, p.done = link, cancel, done
 	p.trusted = trusted
+	p.binding = ""
+	if trusted {
+		options.Virtual = link.ReconnectDisplay()
+	}
 	p.status = "等待设备连接"
 	if invite := link.Invite(); invite != "" {
 		p.status = "等待配对"
@@ -183,7 +186,7 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 		defer close(done)
 		defer cancel()
 		defer link.Close()
-		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name), options: options, clip: &p.clip, side: &p.side, audio: &p.audio, virtual: p.virtual}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name, options), options: options, clip: &p.clip, side: &p.side, audio: &p.audio, virtual: p.virtual}
 		host.run(ctx, link, func(message string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()

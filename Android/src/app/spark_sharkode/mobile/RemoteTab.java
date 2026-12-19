@@ -104,7 +104,7 @@ final class RemoteTab {
         focus=button("专注",v->setFocus(!focused));
         focus.setContentDescription("专注画面，收起设备标签和键盘");
         fixed.addView(focus);
-        Button end=button("断开",v->disconnect("已断开"));
+        Button end=button("结束本次",v->disconnect("已结束本次远控"));
         fixed.addView(end);
         remote.addView(fixed);
         metrics=new LinearLayout(host);
@@ -289,7 +289,7 @@ final class RemoteTab {
 
     void open(String text,String name,boolean only){
         int epoch=++generation;
-        status.setText(device.isEmpty()?"正在配对…":"等待对方同意，45 秒内有效…");
+        status.setText(device.isEmpty()?"正在配对…":"正在等待电脑响应，最多 45 秒…");
         reader.execute(()->read(epoch,text,only,device,name));
     }
     void foreground(boolean show){
@@ -333,7 +333,7 @@ final class RemoteTab {
         try{
             if(device.isEmpty())channel=access.account.openViewer(code,only);
             else{
-                DeviceCall pendingCall=access.account.requestDevice(device,only);
+                DeviceCall pendingCall=access.account.requestDeviceWithCode(device,only,code);
                 synchronized(this){
                     if(generation!=epoch){pendingCall.cancel();return;}
                     request=pendingCall;

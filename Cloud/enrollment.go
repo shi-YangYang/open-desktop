@@ -28,6 +28,7 @@ type pairing struct {
 	id, session            string
 	binding, request       string
 	automatic              bool
+	approvalProof          [32]byte // only the exact grant confirmed when this room opened
 	registration           *registration
 	claim, host, viewer    [32]byte
 	hostLogin, viewerLogin [32]byte

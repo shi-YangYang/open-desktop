@@ -9,11 +9,30 @@ import (
 	"spark-sharkode/Session/devicepolicy"
 )
 
+const boundSessionLimit = 8 * time.Hour
+
 type deviceCaller struct {
 	side        int
 	login       [32]byte
 	scope       string
 	policyAware bool
+	rolling     bool
+}
+
+// A pending request blocks a second one until it is answered. Once approved,
+// the room owns liveness even if the viewer has not collected its grant yet.
+func (g *gateway) deviceBusy(e *deviceEntry, now time.Time) bool {
+	if q := e.pending; q != nil && q.room == nil && now.Before(q.expires) {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, p := range g.devices {
+		if p.binding == e.ID || e.codeRequired && p.id == e.ID && g.connectedPair(p, now) {
+			return true
+		}
+	}
+	return false
 }
 
 // The directory lock serializes operations on a binding. Only long polls release
@@ -24,8 +43,21 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 	event := func(action string) { g.history.add(auditEvent{Actor: actor, Action: action, Binding: e.ID}) }
 	rights := e.rights()
 	switch op {
-	case "request", "accept", "collect", "automatic":
-		if !rights.Enabled || !caller.policyAware || op == "automatic" && !rights.Unattended {
+	case "disconnect":
+		g.resetDevice(e)
+		e.codeRequired = true
+		event("disconnect")
+		return 204, nil
+	case "device-code":
+		if side != hostSide || !rights.Enabled || !e.codeRequired || e.canReturn(now) {
+			return 403, nil
+		}
+		if g.deviceBusy(e, now) {
+			return 409, nil
+		}
+		return e.issueCode(login, now)
+	case "request", "accept", "collect", "automatic", "verified":
+		if !rights.Enabled || !caller.policyAware || (op == "automatic" || op == "verified") && !rights.Unattended {
 			return 423, nil
 		}
 	case "arm":
@@ -42,25 +74,22 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 		if side != viewerSide || !validProof(in.Token) {
 			return 403, nil
 		}
-		// A request only blocks another one while waiting for an answer. After
-		// approval the room registry owns liveness, even before the first collect.
-		if now.Sub(e.seen[hostSide]) >= onlineWindow || q != nil && q.room == nil && now.Before(q.expires) {
+		if now.Sub(e.seen[hostSide]) >= onlineWindow || ctx.Err() != nil || g.deviceBusy(e, now) {
 			return 409, nil
 		}
-		g.mu.Lock()
-		active := false
-		for _, room := range g.devices {
-			if room.binding == e.ID {
-				active = true
-				break
+		var verifiedBy [32]byte
+		if e.codeRequired && !e.canReturn(now) {
+			if in.Code == "" {
+				return 428, nil
+			}
+			var ok bool
+			if verifiedBy, ok = e.code.consume(in.Code, now); !ok {
+				return 422, nil
 			}
 		}
-		g.mu.Unlock()
-		if active || ctx.Err() != nil {
-			return 409, nil
-		}
 		e.pending = &deviceRequest{
-			id: in.Request, token: digest(in.Token), login: login,
+			verifiedBy: verifiedBy,
+			id:         in.Request, token: digest(in.Token), login: login,
 			expires: now.Add(requestWindow), changed: make(chan struct{}),
 		}
 		event("request")
@@ -90,7 +119,7 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 		}
 		event("cancel")
 		return 204, nil
-	case "accept", "automatic", "decline":
+	case "accept", "automatic", "verified", "decline":
 		if side != hostSide || q.room != nil {
 			return 403, nil
 		}
@@ -100,8 +129,13 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 			event("decline")
 			return 204, nil
 		}
+		if op == "verified" || op == "accept" && e.codeRequired {
+			if q.verifiedBy == [32]byte{} || q.verifiedBy != login {
+				return 403, nil
+			}
+		}
 		if op == "automatic" {
-			if e.arm.login != login || !now.Before(e.arm.until) || !matches(e.arm.proof, in.Token) {
+			if e.arm.login != login || !e.canReturn(now) || !matches(e.arm.proof, in.Token) {
 				return 403, nil
 			}
 		}
@@ -131,8 +165,34 @@ func (g *gateway) armDevice(e *deviceEntry, caller deviceCaller, in deviceInput,
 	if !validProof(in.Token) {
 		return 400, nil
 	}
-	e.arm = unattended{login: login, proof: digest(in.Token), until: now.Add(time.Duration(in.Hours) * time.Hour)}
+	if e.codeRequired && (in.Request == "" || !caller.rolling || in.Hours != 24) {
+		return 403, nil
+	}
+	arm := unattended{
+		present: true,
+		login:   login, proof: digest(in.Token), until: now.Add(time.Duration(in.Hours) * time.Hour),
+		renewable: caller.rolling && in.Hours == 24,
+	}
+	if arm.renewable && in.Request != "" {
+		// An attended connection may seed its own rolling window once.
+		// A reconnect cannot recreate a revoked or expired grant.
+		g.mu.Lock()
+		p := g.devices[in.Request]
+		if !g.connectedPair(p, now) || p.automatic || p.approvalDevice() != e.ID ||
+			p.hostLogin != login || p.approvalProof != [32]byte{} {
+			g.mu.Unlock()
+			return 403, nil
+		}
+		p.approvalProof = arm.proof
+		e.codeRequired = true
+		e.code = deviceCode{}
+		g.mu.Unlock()
+	}
+	e.arm = arm
 	g.history.add(auditEvent{Actor: actor, Action: "arm", Binding: e.ID, Hours: in.Hours})
+	if e.arm.renewable {
+		return 200, map[string]bool{"renewable": true}
+	}
 	return 204, nil
 }
 
@@ -192,12 +252,13 @@ func (g *gateway) approveDevice(e *deviceEntry, caller deviceCaller, op string, 
 	token := secret()
 	p := &pairing{
 		id: uuid.NewString(), session: uuid.NewString(), binding: e.ID, request: q.id,
-		audit: g.admin != nil, rights: rights, created: now.UTC(), expiry: now.Add(8 * time.Hour), connectBy: q.expires,
+		audit: g.admin != nil, rights: rights, created: now.UTC(), expiry: now.Add(boundSessionLimit), connectBy: q.expires,
 		host: digest(token), viewer: q.token, hostLogin: login, viewerLogin: q.login,
 		claimed: make(chan struct{}), done: make(chan struct{}),
 	}
 	if op == "automatic" {
 		p.automatic = true
+		p.approvalProof = e.arm.proof
 		if p.expiry.After(e.arm.until) {
 			p.expiry = e.arm.until
 		}

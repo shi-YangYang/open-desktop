@@ -29,8 +29,8 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 		ws.SetReadLimit(4096)
 		_ = ws.SetReadDeadline(time.Now().Add(6 * time.Second))
 		var request struct {
-			Link, Device, BindName string
-			RelayOnly              bool
+			Link, Device, BindName, Code string
+			RelayOnly                    bool
 		}
 		if ws.ReadJSON(&request) != nil {
 			return
@@ -48,7 +48,8 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 		// binds them to the selected HTTPS origin and cancels on logout.
 		var call *session.DeviceCall
 		if request.Device != "" {
-			call, err = p.account.RequestDevice(request.Device, request.RelayOnly)
+			call, err = p.account.RequestDeviceWithCode(request.Device, request.RelayOnly, request.Code)
+			request.Code = ""
 			if err != nil {
 				_ = ws.WriteJSON(object{"kind": "ended", "body": err.Error()})
 				return
@@ -104,7 +105,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 		}()
 		var l *session.Link
 		if call != nil {
-			_ = ws.WriteJSON(object{"kind": "pending", "body": "正在等待对方同意，45 秒内有效…"})
+			_ = ws.WriteJSON(object{"kind": "pending", "body": "正在等待电脑响应，最多 45 秒…"})
 			l, err = call.AwaitConnection()
 		} else {
 			l, err = p.account.OpenViewer(request.Link, request.RelayOnly)
@@ -121,7 +122,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 			return
 		default:
 		}
-		bind := p.bindOnce(request.BindName)
+		bind := p.bindOnce(request.BindName, shareOptions{})
 		for {
 			event := l.Next()
 			if event != nil && event.Kind == "connected" && bind != nil {

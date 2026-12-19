@@ -6,15 +6,12 @@ export function setupViewers({canOpen,selectPage,statusNow}){
   const bind=$('viewer-bind'),name=$('viewer-name');
   bind.onchange=()=>{
     name.hidden=!bind.checked;
-    name.required=bind.checked;
+    $('connect-label').textContent=bind.checked?'连接并绑定':'仅连接本次';
     if(bind.checked)name.focus();
   };
   function takeViewerName(){
-    const value=bind.checked?name.value.trim():'';
-    bind.checked=false;
+    const value=bind.checked?(name.value.trim()||'Windows 电脑'):'';
     name.value='';
-    name.hidden=true;
-    name.required=false;
     return value;
   }
   let activeViewer,sequence=0;
@@ -58,7 +55,7 @@ export function setupViewers({canOpen,selectPage,statusNow}){
     function update(){
       label.textContent=alias||original;
       label.title=alias?alias+' · '+original:original;
-      close.setAttribute('aria-label','断开 '+label.title);
+      close.setAttribute('aria-label','结束本次远控 '+label.title);
       rename.setAttribute('aria-label','备注 '+label.title);
     }
     editor.querySelector('bdi').textContent=original;

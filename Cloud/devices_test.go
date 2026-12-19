@@ -27,6 +27,11 @@ type deviceFixture struct {
 
 func pairDevices(t *testing.T) *deviceFixture {
 	t.Helper()
+	return pairWithReconnect(t, false)
+}
+
+func pairWithReconnect(t *testing.T, reconnect bool) *deviceFixture {
+	t.Helper()
 	f := &deviceFixture{t: t, dir: t.TempDir(), owner: secret(), host: session.NewAccount(), viewer: session.NewAccount(), hv: testLoginStore{}, vv: testLoginStore{}}
 	f.g = newGateway(f.owner)
 	admin := secret()
@@ -50,6 +55,8 @@ func pairDevices(t *testing.T) *deviceFixture {
 		}
 		f.g.mu.Unlock()
 		f.srv.Close()
+		// Upgraded connections can still be flushing the room close event.
+		f.g.inFlight.Wait()
 		http.DefaultTransport, websocket.DefaultDialer = transport, dialer
 	})
 	f.host.SetLoginStore(f.hv)
@@ -79,6 +86,17 @@ func pairDevices(t *testing.T) *deviceFixture {
 	if e = <-done; e != nil {
 		t.Fatal(e)
 	}
+	if reconnect {
+		if f.viewer.AllowReconnect(viewer, "") == nil {
+			t.Fatal("viewer granted itself access")
+		}
+		if e = f.host.AllowReconnect(host, "virtual-office"); e != nil {
+			t.Fatal(e)
+		}
+		viewer.Close()
+		next(t, host, "offline")
+		next(t, host, "ended")
+	}
 	raw, e := f.host.Devices()
 	var rows []deviceView
 	if e != nil || json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 1 || rows[0].Role != "host" || !rows[0].ViewerOnline || rows[0].Viewer != "笔记本" {
@@ -95,7 +113,12 @@ type answerResult struct {
 
 func (f *deviceFixture) request() (string, chan answerResult, *session.DeviceCall) {
 	f.t.Helper()
-	call, e := f.viewer.RequestDevice(f.device, true)
+	return f.requestWithCode("")
+}
+
+func (f *deviceFixture) requestWithCode(code string) (string, chan answerResult, *session.DeviceCall) {
+	f.t.Helper()
+	call, e := f.viewer.RequestDeviceWithCode(f.device, true, code)
 	if e != nil {
 		f.t.Fatal(e)
 	}

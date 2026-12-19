@@ -5,28 +5,46 @@ import (
 	"net/http"
 	"spark-sharkode/Session"
 	"strings"
-	"time"
 )
 
-func (p *panel) bindOnce(name string) func(*session.Link) {
+// Invoked once, after the authenticated connection. The share form and the
+// local accept action include permission to reconnect; viewers can only bind.
+func (p *panel) bindOnce(name string, options shareOptions) func(*session.Link) {
 	name = strings.TrimSpace(name)
-	if name == "" {
+	if name == "" && !options.Reconnect {
 		return nil
 	}
 	return func(l *session.Link) {
 		p.mu.Lock()
-		p.binding = "正在等待另一端确认绑定…"
+		generation := p.generation
+		if name != "" {
+			p.binding = "正在等待另一端确认绑定…"
+		}
 		p.mu.Unlock()
 		go func() {
-			message := "已绑定设备，可在设备列表中查看或解除。"
-			if err := p.account.BindDevice(l, name); err != nil {
-				message = "本次未绑定：" + err.Error()
-			}
+			message := p.finishBinding(l, name, options)
 			p.mu.Lock()
-			p.binding = message
+			if p.generation == generation {
+				p.binding = message
+			}
 			p.mu.Unlock()
 		}()
 	}
+}
+
+func (p *panel) finishBinding(l *session.Link, name string, options shareOptions) string {
+	if name != "" {
+		if err := p.account.BindDisplay(l, name, options.Virtual); err != nil {
+			return "本次未绑定：" + err.Error()
+		}
+	}
+	if !options.Reconnect || !l.Allows("unattended") {
+		return "已绑定，可在设备列表中连接。"
+	}
+	if !p.desktopReady() || p.account.AllowReconnect(l, options.Virtual) != nil {
+		return "已绑定，未开启心跳续期。"
+	}
+	return ""
 }
 
 func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
@@ -41,7 +59,6 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 	mux.HandleFunc("POST "+route+"devices", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Op, ID, Request string
-			Hours           int
 			Options         shareOptions
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&input) != nil {
@@ -50,44 +67,27 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 		}
 		var err error
 		switch input.Op {
-		case "arm":
-			if !p.desktopReady() {
-				w.WriteHeader(http.StatusConflict)
-				return
-			}
+		case "disconnect":
+			err = p.account.DisconnectDevice(input.ID)
+		case "code":
 			p.mu.Lock()
-			if p.busy() || p.confirmDevice == nil || input.Hours != 1 && input.Hours != 8 && input.Hours != 24 {
-				p.mu.Unlock()
+			busy := p.busy()
+			p.mu.Unlock()
+			if busy || !p.desktopReady() {
 				w.WriteHeader(409)
 				return
 			}
-			p.confirming = true
-			generation := p.generation
-			p.mu.Unlock()
-			// Block new shares until the native owner confirmation returns.
-			// A web message, remote click during a session, or server response
-			// must never silently arm a device.
-			deadline := time.Now().Add(15 * time.Second)
-			confirmed := p.confirmDevice(input.ID, input.Hours) && time.Now().Before(deadline) && p.desktopReady()
-			p.mu.Lock()
-			confirmed = confirmed && p.generation == generation && r.Context().Err() == nil
-			p.mu.Unlock()
-			if confirmed {
-				err = p.account.AuthorizeDevice(input.ID, input.Hours)
-			}
-			p.mu.Lock()
-			p.confirming = false
-			if generation != p.generation || r.Context().Err() != nil {
-				p.account.ClearApprovals()
-				confirmed = false
-			}
-			p.mu.Unlock()
-			if !confirmed {
-				w.WriteHeader(409)
+			var code string
+			code, err = p.account.DeviceCode(input.ID)
+			if err == nil && p.desktopReady() {
+				writeUpdate(w, 200, object{"code": code})
 				return
 			}
-		case "disarm":
-			err = p.account.AuthorizeDevice(input.ID, 0)
+			w.WriteHeader(409)
+			return
+		case "verified":
+			p.openHost(w, r, "", true, shareOptions{Reconnect: true}, func() (*session.Link, error) { return p.account.OpenVerified(input.ID, input.Request) })
+			return
 		case "automatic":
 			p.openHost(w, r, "", true, shareOptions{}, func() (*session.Link, error) { return p.account.OpenAuthorized(input.ID, input.Request) })
 			return

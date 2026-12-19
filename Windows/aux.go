@@ -7,6 +7,7 @@ import (
 )
 
 type shareOptions struct {
+	Reconnect bool   `json:"reconnect"`
 	Clipboard bool   `json:"clipboard"`
 	Files     bool   `json:"files"`
 	Sound     bool   `json:"sound"`
