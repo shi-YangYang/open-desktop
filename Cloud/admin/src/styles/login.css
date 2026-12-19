@@ -32,6 +32,7 @@
     linear-gradient(142deg, #102140, #0c2043 57%, #0e3850);
 }
 .login-art .brand {
+  --brand-size: 39px;
   position: absolute;
   top: clamp(26px, 3.5vw, 44px);
   left: clamp(26px, 3.5vw, 44px);
@@ -39,7 +40,6 @@
   font-size: 23px;
   gap: var(--space);
 }
-.login-art .brand svg { width: 39px; }
 .relay-art { width: 100%; }
 .login-form {
   display: flex;
@@ -87,8 +87,7 @@
 @media (max-width: 800px) {
   .login-panel { grid-template-columns: 1fr; width: min(100%, 448px); border-radius: 20px; }
   .login-art { display: flex; flex-direction: column; padding: var(--pad) 0 0; }
-  .login-art .brand { position: static; align-self: flex-start; margin-left: 24px; font-size: 18px; }
-  .login-art .brand svg { width: 29px; }
+  .login-art .brand { --brand-size: 29px; position: static; align-self: flex-start; margin-left: 24px; font-size: 18px; }
   .relay-art { width: min(90%, 286px); margin-block: -10px -12px; }
   .login-form { padding: 32px clamp(20px, 6.5vw, 36px); }
   .login-form p { margin-bottom: var(--gap); font-size: var(--sm); }

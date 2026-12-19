@@ -27,6 +27,7 @@ export async function bundleAdmin(run, env, out, watch) {
     entryPoints: ['src/app.tsx', 'src/style.css'],
     outdir: resolve(out),
     bundle: true,
+    loader: { '.svg': 'dataurl' },
     target: 'es2022',
     logLevel: 'info',
     define: { 'process.env.NODE_ENV': '"development"' },

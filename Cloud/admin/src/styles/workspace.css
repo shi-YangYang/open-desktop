@@ -81,8 +81,7 @@
   .sidebar { grid-template-columns: 1fr auto; }
   .sidebar nav { grid-row: 2; grid-column: 1/-1; }
   .sidebar a { flex: 1; justify-content: center; padding: 6px 0; min-height: 40px; gap: 6px; font-size: var(--sm); }
-  .sidebar .brand { font-size: 17px; gap: var(--tight); }
-  .sidebar .brand svg { width: 30px; }
+  .sidebar .brand { --brand-size: 30px; font-size: 17px; gap: var(--tight); }
   #logout { min-height: 38px; padding: 6px 0; font-size: var(--sm); gap: 6px; }
   .workspace { padding: 21px var(--gap) var(--pad); }
   .workspace header { margin: 0; gap: var(--tight); }

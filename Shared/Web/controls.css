@@ -1,3 +1,11 @@
+.brand::before {
+  content: "";
+  flex: none;
+  width: var(--brand-size, 34px);
+  aspect-ratio: 1;
+  background: center / contain no-repeat url("./spark-sharkode.svg");
+}
+
 .spinner { animation: spin .85s infinite linear; }
 @keyframes spin { to { transform: rotate(1turn); } }
 

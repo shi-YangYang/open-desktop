@@ -1,3 +1,5 @@
+<img src="Shared/Web/spark-sharkode.svg" width="88" alt="">
+
 # spark-sharkode
 
 在获得授权的设备间共享桌面。Windows 和 Mac 都能作为主控或被控端，Android、iPhone 和 iPad 用作主控。初次连接用一次性配对码，常用电脑可由双方确认绑定。
