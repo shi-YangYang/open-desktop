@@ -14,7 +14,7 @@ final class VideoDecoder {
     private static final String AVC="video/avc";
 
     // Some chipsets expose a separate low-latency component, not the default AVC decoder.
-    private static String preferred(int w,int h,int hz){
+    private static String preferred(int w,int h){
         if(Build.VERSION.SDK_INT<29)return null;
         String hardware=null;int best=-1;
         for(MediaCodecInfo info:new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()){
@@ -25,7 +25,6 @@ final class VideoDecoder {
                 MediaCodecInfo.VideoCapabilities video=caps.getVideoCapabilities();
                 int score=video.areSizeAndRateSupported(w,h,60)?4:0;
                 if(Build.VERSION.SDK_INT>=30&&caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency))score+=2;
-                if(hz>60&&video.areSizeAndRateSupported(w,h,hz))score++;
                 if(score>best){hardware=info.getName();best=score;}
             }catch(IllegalArgumentException ignored){}
         }
@@ -43,11 +42,13 @@ final class VideoDecoder {
         return null;
     }
 
-    static MediaCodec open(int w,int h,byte[] sps,byte[] pps,Surface surface,StreamMeter meter,String alternative)throws IOException{
+    static MediaCodec open(int w,int h,byte[] sps,byte[] pps,Surface surface,String alternative)throws IOException{
+        String hardware=preferred(w,h);
+        // Try the vendor's low-latency mode first, then platform settings.
         for(int attempt=alternative==null?0:-1;attempt<4;attempt++){
             MediaCodec codec=null;
             try{
-                String pick=attempt<0?alternative:attempt<=1?preferred(w,h,meter.requestedHz):null;
+                String pick=attempt<0?alternative:attempt<=1?hardware:null;
                 codec=pick==null?MediaCodec.createDecoderByType(AVC):MediaCodec.createByCodecName(pick);
                 MediaFormat f=MediaFormat.createVideoFormat(AVC,w,h);
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,AvcHeader.MAX_FRAME);
@@ -57,7 +58,7 @@ final class VideoDecoder {
                 if(attempt>=0&&attempt<3){
                     f.setInteger(MediaFormat.KEY_PRIORITY,0);
                     f.setInteger(MediaFormat.KEY_FRAME_RATE,60);
-                    f.setInteger(MediaFormat.KEY_OPERATING_RATE,attempt==0?meter.requestedHz:60);
+                    f.setInteger(MediaFormat.KEY_OPERATING_RATE,60);
                     if(Build.VERSION.SDK_INT>=30)f.setInteger(MediaFormat.KEY_LOW_LATENCY,1);
                     if(attempt<=1){
                         if(name.contains("mtk")||name.contains("mediatek"))f.setInteger("vdec-lowlatency",1);
@@ -71,7 +72,6 @@ final class VideoDecoder {
                 }
                 codec.configure(f,surface,null,0);
                 codec.start();
-                meter.decoder(codec.getName()+(attempt<0?"（软件解码）":""),attempt<3);
                 return codec;
             }catch(IOException|RuntimeException failure){
                 if(codec!=null)codec.release();

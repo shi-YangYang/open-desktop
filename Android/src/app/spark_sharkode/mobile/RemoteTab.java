@@ -45,6 +45,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private FrameLayout stage;
     private TextureView video;
     private ImageView still;
+    private boolean newStill;
+    private long lastTextureTime;
     private TextView status;
     private final TrendPanel trend;
     private EditText keyboard;
@@ -122,7 +124,13 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         stage.setBackgroundColor(Color.BLACK);
         stage.setContentDescription("远程画面，双指捏合缩放、滑动平移");
         video=new TextureView(host);video.setOpaque(false);video.setSurfaceTextureListener(this);
-        still=new ImageView(host);still.setScaleType(ImageView.ScaleType.MATRIX);
+        still=new ImageView(host){
+            @Override protected void onDraw(Canvas canvas){
+                super.onDraw(canvas);
+                if(newStill){newStill=false;trend.drawn();}
+            }
+        };
+        still.setScaleType(ImageView.ScaleType.MATRIX);
         stage.addView(video);stage.addView(still);
         problem=column();
         problem.setPadding(dp(14),dp(8),dp(14),dp(8));
@@ -329,9 +337,12 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         host.runOnUiThread(()->{if(generation==epoch)r.run();});
     }
     private void read(int epoch,String code,boolean only,String device,String name){
-        StreamMeter meter=new StreamMeter();
-        AvcViewer decoder=new AvcViewer(meter);
         ConcurrentSkipListMap<Long,Picture> pending=new ConcurrentSkipListMap<>();
+        AvcViewer decoder=new AvcViewer((stamp,w,h)->{
+            Picture shown=pending.get(stamp);
+            pending.headMap(stamp,true).clear();
+            if(shown!=null)ui(epoch,()->present(shown,w,h,null));
+        });
         Link channel=null;
         String ending="连接已结束";
         try{
@@ -351,21 +362,12 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
             boolean filesAllowed=channel.allows("files");
             boolean binding=!name.isEmpty()&&device.isEmpty();
             synchronized(this){if(epoch!=generation)return;link=channel;}
-            meter.reset();
-            meter.presentation=(stamp,rendered)->{
-                if(rendered)return;
-                Picture shown=pending.get(stamp);
-                pending.headMap(stamp,true).clear();
-                if(shown==null)return;
-                int w=decoder.width(),h=decoder.height();
-                ui(epoch,()->present(shown,w,h,null));
-            };
             while(epoch==generation){
                 Event e=channel.next();
                 if(e==null||epoch!=generation)break;
                 String body=e.getBody(),kind=e.getKind();
                 if(kind.equals("ended")){ending=body;break;}
-                if(!acceptingFrames&&decoder.width()>0){decoder.close();pending.clear();}
+                if(!acceptingFrames&&decoder.active()){decoder.close();pending.clear();}
                 if(kind.equals("connected")){
                     final Link currentLink=channel;
                     boolean remember=binding;
@@ -440,12 +442,10 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
                         Surface active=surface;
                         if(active==null||!active.isValid())continue;
                         long stamp=System.nanoTime()/1000;
-                        meter.received(stamp,frame.has("avcParameterSets"));
                         pending.put(stamp,next);
                         while(pending.size()>32)pending.pollFirstEntry();
-                        JSONObject sample = new JSONObject(body).put("_arrivalUs",stamp).put("avcPayload",payload);
                         try{
-                            if(!decoder.render(sample,active))channel.send("refresh","",null);
+                            if(!decoder.render(frame,payload,stamp,active))channel.send("refresh","",null);
                         }catch(Exception failure){
                             decoder.close();pending.clear();
                             ui(epoch,()->{
@@ -463,7 +463,6 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
             ending=failure.getMessage()==null?"连接失败":failure.getMessage();
         }finally{
             if(channel!=null)channel.close();
-            meter.presentation=null;
             decoder.close();
             String reason=ending;
             ui(epoch,()->disconnect(reason));
@@ -476,7 +475,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     }
     private void present(Picture next,int w,int h,Bitmap image){
         if(!acceptingFrames||next.revision!=revision||!target.id.equals(next.frame.optString("source"))||w<=0||h<=0)return;
-        if(image!=null){
+        newStill=image!=null;
+        if(newStill){
             still.setImageBitmap(image);still.setVisibility(View.VISIBLE);video.setAlpha(0f);
         }else{
             still.setVisibility(View.GONE);video.setAlpha(1f);
@@ -665,6 +665,8 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
     private void clearFrame(){
         releaseKeyboard();
         trend.reset();
+        newStill=false;
+        lastTextureTime=0;
         acceptingFrames=false;
         revision++;current=null;picture.setEmpty();touchInstance=null;
         viewport.cancel();zoom.setEnabled(false);
@@ -686,5 +688,11 @@ final class RemoteTab implements TextureView.SurfaceTextureListener {
         Surface old=surface;surface=null;if(old!=null)old.release();return true;
     }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
-    @Override public void onSurfaceTextureUpdated(SurfaceTexture t){}
+    @Override public void onSurfaceTextureUpdated(SurfaceTexture t){
+        long timestamp=t.getTimestamp();
+        if(visible&&acceptingFrames&&video.getAlpha()>0&&timestamp!=lastTextureTime){
+            lastTextureTime=timestamp;
+            trend.drawn();
+        }
+    }
 }

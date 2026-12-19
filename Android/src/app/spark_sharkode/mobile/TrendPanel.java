@@ -21,6 +21,8 @@ final class TrendPanel {
     private TextView headline,counts,averages,usage;
     private long elapsedSec=-1,receivedBytes=-1;
     private Chart chart;
+    private long sampleStart;
+    private int drawings;
 
     TrendPanel(Main host){
         this.host=host;
@@ -29,12 +31,20 @@ final class TrendPanel {
         button.setFocusable(true);
         button.setOnClickListener(v->show());
     }
+    // Several codec releases can coalesce into a single TextureView update.
+    void drawn(){
+        if(sampleStart==0)sampleStart=SystemClock.elapsedRealtime();
+        drawings++;
+    }
     void record(JSONObject sample){
-        int rtt=sample.optInt("rtt",-1),fps=sample.optInt("fps",-1),kbps=sample.optInt("kbps",-1);
-        if(rtt< -1||fps<0||kbps<0)return;
+        long now=SystemClock.elapsedRealtime();
+        if(sampleStart==0||now-sampleStart<500)return;
+        int fps=Math.round(drawings*1000f/(now-sampleStart));
+        sampleStart=now;
+        drawings=0;
         elapsedSec=sample.optLong("elapsedSec",-1);
         receivedBytes=sample.optLong("receivedBytes",-1);
-        trend.add(SystemClock.elapsedRealtime(),rtt,fps,kbps);
+        trend.add(now,sample.optInt("rtt",-1),fps,sample.optInt("kbps"));
         button.removeCallbacks(expiry);
         button.postDelayed(expiry,4001);
         button.setVisibility(View.VISIBLE);
@@ -42,6 +52,7 @@ final class TrendPanel {
     }
     void reset(){
         elapsedSec=receivedBytes=-1;
+        sampleStart=0;drawings=0;
         trend=new SessionTrend();
         button.removeCallbacks(expiry);
         button.setVisibility(View.GONE);
@@ -83,7 +94,7 @@ final class TrendPanel {
         counts.setText(s==null?"等待下一次回报":"最近 60 秒 · 有效 "+s.valid+" / "+s.series.length+
             " 次\n≥150 ms："+s.highDelay+" 次");
         averages.setText(s==null?"":"延迟 P95     "+(s.p95<0?"—":s.p95+" ms")+
-            "\n平均上报帧率     "+s.fps+" FPS\n平均接收     "+speed(s.kbps));
+            "\n平均绘制帧率     "+s.fps+" FPS\n平均接收     "+speed(s.kbps));
     }
     private void show(){
         if(dialog!=null)return;

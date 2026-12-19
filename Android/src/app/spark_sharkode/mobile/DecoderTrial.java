@@ -12,7 +12,7 @@ final class DecoderTrial {
     private int baselineMs,baselinePercent;
     private long started;
     void reset(){testing=finished=false;}
-    boolean testing(){return testing;}
+    boolean finished(){return finished;}
     void abort(){testing=false;finished=true;}
     Action observe(long now,boolean eligible,int input,int shown,int matches,int queueMs,int decodeMs,int displayMs){
         if(finished)return Action.KEEP;
