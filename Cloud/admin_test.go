@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,22 @@ func TestAbortedRelease(t *testing.T) {
 	upload(t.Context(), 204)
 	if len(repo.list()) != 1 {
 		t.Fatal("aborted upload retained the publishing slot")
+	}
+
+	// Block the final metadata rename while re-listing a withdrawn version.
+	if err := repo.withdraw(m.Target, m.Version); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(dir, m.Target+".json")
+	if err := os.Remove(index); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(index, 0700); err != nil {
+		t.Fatal(err)
+	}
+	upload(t.Context(), 500)
+	if _, err := os.Stat(repo.object(m)); !os.IsNotExist(err) || repo.list()[0].Live {
+		t.Fatal("failed re-list left a package or changed the withdrawn release")
 	}
 }
 
