@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"spark-sharkode/Session/devicepolicy"
+	"spark-sharkode/internal/accesscode"
 )
 
 const scheme = "spark-sharkode"
@@ -96,6 +97,9 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 	case 423:
 		return errors.New("管理策略不允许此操作，请检查设备权限或更新客户端")
 	case 429:
+		if op == "start" && resp.Header.Get("Retry-After") == "60" {
+			return errors.New("中转密钥尝试次数过多，请稍后再试")
+		}
 		return errors.New("中转连接已满，请稍后再试")
 	default:
 		return errors.New("中转服务响应异常：" + strconv.Itoa(resp.StatusCode))
@@ -135,8 +139,8 @@ func openHost(a *Account, server, ownerKey string) (*Link, error) {
 	if err != nil || !address(u) || u.Scheme != "https" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("请填写 HTTPS 中转地址，例如 https://desk.example.org")
 	}
-	if len(ownerKey) < 32 {
-		return nil, errors.New("中转密钥不能少于 32 个字符")
+	if !accesscode.Valid(ownerKey) {
+		return nil, errors.New("中转密钥：" + accesscode.Requirement)
 	}
 	var g grant
 	endpoint := "https://" + u.Host

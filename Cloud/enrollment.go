@@ -81,7 +81,15 @@ func respond(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func (g *gateway) begin(w http.ResponseWriter, r *http.Request) {
-	if !authorized(r, g.owner) {
+	ok := authorized(r, g.owner)
+	g.mu.Lock()
+	allowed := g.starts.admit(time.Now(), ok)
+	g.mu.Unlock()
+	if !allowed {
+		retryLater(w)
+		return
+	}
+	if !ok {
 		w.WriteHeader(401)
 		return
 	}

@@ -8,11 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
 	"spark-sharkode/Update"
+	"spark-sharkode/internal/accesscode"
 )
 
 type adminAsset string
@@ -21,14 +21,13 @@ const sessionCookie = "spark_admin"
 const sessionLifetime = 30 * time.Minute
 
 type console struct {
-	owner         *gateway
-	releases      *repository
-	key           [32]byte
-	started       time.Time
-	mu            sync.Mutex
-	sessions      map[[32]byte]time.Time
-	failureWindow time.Time
-	failures      int
+	owner    *gateway
+	releases *repository
+	key      [32]byte
+	started  time.Time
+	mu       sync.Mutex
+	sessions map[[32]byte]time.Time
+	logins   loginAttempts
 }
 
 func (g *gateway) configureAdmin(key, dir string) error {
@@ -44,8 +43,11 @@ func (g *gateway) configureAdmin(key, dir string) error {
 	if key == "" {
 		return nil
 	}
-	if len(key) < 32 || len(key) > 512 || strings.TrimSpace(key) != key || matches(g.owner, key) {
-		return errors.New("SPARK_SHARKODE_ADMIN_KEY must be independent of the relay key and at least 32 characters")
+	if !accesscode.Valid(key) || len(key) > 512 {
+		return errors.New("SPARK_SHARKODE_ADMIN_KEY：" + accesscode.Requirement + "，最多 512 字节")
+	}
+	if matches(g.owner, key) {
+		return errors.New("管理密钥不能与中转密钥相同")
 	}
 	store, e := newRepository(dir, update.PublicKey())
 	if e != nil {
@@ -54,7 +56,7 @@ func (g *gateway) configureAdmin(key, dir string) error {
 	if err := g.history.open(dir); err != nil {
 		return err
 	}
-	g.admin = &console{owner: g, releases: store, key: digest(key), started: time.Now(), sessions: map[[32]byte]time.Time{}}
+	g.admin = &console{owner: g, releases: store, key: digest(key), logins: attemptsFor(key), started: time.Now(), sessions: map[[32]byte]time.Time{}}
 	return nil
 }
 
@@ -147,19 +149,13 @@ func (a *console) login(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	ok := authorized(r, a.key)
 	a.mu.Lock()
-	if now.Sub(a.failureWindow) >= time.Minute {
-		a.failureWindow = now
-		a.failures = 0
-	}
-	if a.failures >= 20 {
+	if !a.logins.admit(now, ok) {
 		a.mu.Unlock()
-		w.Header().Set("Retry-After", "60")
-		fail(w, 429, "尝试次数过多，请稍后重试")
+		retryLater(w)
 		return
 	}
 	if !ok {
-		a.failures++
-		first := a.failures == 1
+		first := a.logins.failures == 1
 		a.mu.Unlock()
 		if first {
 			a.owner.history.add(auditEvent{Actor: "service", Action: "login-denied"})

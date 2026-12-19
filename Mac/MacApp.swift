@@ -43,7 +43,7 @@ struct SharePanel: View {
                 if !host.active {
                     VStack(alignment:.leading,spacing:10) {
                         Text("中转密钥").font(.headline)
-                        SecureField("输入中转密钥，仅本次使用",text:$key)
+                        SecureField("4～8 位或原有长密钥",text:$key)
                             .sparkInput().onSubmit(start)
                     }
                     Label("配对成功后，对方可查看画面并操作键鼠。",systemImage:"lock.shield")

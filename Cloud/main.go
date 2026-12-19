@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"spark-sharkode/internal/accesscode"
 )
 
 type gateway struct {
@@ -27,12 +29,13 @@ type gateway struct {
 	draining         bool
 	inFlight         sync.WaitGroup
 	owner            [32]byte
+	starts           loginAttempts
 	devices          map[string]*pairing
 	requests         chan struct{}
 }
 
 func newGateway(key string) *gateway {
-	return &gateway{login: logins{pending: map[[32]byte]*signIn{}, leases: map[[32]byte]*lease{}}, owner: sha256.Sum256([]byte(key)), devices: map[string]*pairing{}, requests: make(chan struct{}, 128)}
+	return &gateway{login: logins{pending: map[[32]byte]*signIn{}, leases: map[[32]byte]*lease{}}, owner: sha256.Sum256([]byte(key)), starts: attemptsFor(key), devices: map[string]*pairing{}, requests: make(chan struct{}, 128)}
 }
 
 func (g *gateway) handler() http.Handler {
@@ -96,8 +99,8 @@ func (g *gateway) shutdown(ctx context.Context, server *http.Server) error {
 
 func main() {
 	key := os.Getenv("SPARK_SHARKODE_KEY")
-	if len(key) < 32 {
-		log.Fatal("set SPARK_SHARKODE_KEY to a random secret of at least 32 characters")
+	if !accesscode.Valid(key) {
+		log.Fatal("SPARK_SHARKODE_KEY：" + accesscode.Requirement)
 	}
 	addr := os.Getenv("SPARK_SHARKODE_ADDR")
 	if addr == "" {

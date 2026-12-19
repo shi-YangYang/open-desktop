@@ -34,7 +34,8 @@ export function Login({ busy, error, clearError, login }: LoginProps) {
             <input
               id="key"
               type={visible ? 'text' : 'password'}
-              placeholder="输入管理密钥"
+              placeholder="4～8 位或原有长密钥"
+              minLength={4}
               autoComplete="current-password"
               autoCapitalize="none"
               spellCheck={false}
