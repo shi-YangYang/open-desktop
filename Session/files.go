@@ -23,7 +23,6 @@ import (
 // Keep the wire format in sync with Windows/panel/src/transfer.js. Neither peer names
 // a directory: the local UI owns both the file picker and the save dialog.
 const (
-	fileLimit  = 64 << 20
 	fileBlock  = 24 << 10
 	fileBuffer = 128 << 10
 	fileWait   = time.Minute
@@ -48,7 +47,7 @@ type fileStatus struct {
 	Message string `json:"message"`
 }
 
-// FileTransfer is a single, bounded, bidirectional exchange for native UIs.
+// FileTransfer streams one file at a time with a bounded in-flight window.
 // Staging uses a private, anonymous file instead of several full-size copies
 // in the Go, Swift or Java heaps. Close on revoke, disconnect or offline.
 type FileTransfer struct {
@@ -227,8 +226,8 @@ func (f *FileTransfer) AppendBytes(id string, data []byte) error {
 	if f.state.State != "reading" || id != f.state.ID {
 		return noTransfer
 	}
-	if len(data) > fileBuffer || f.state.Size+int64(len(data)) > fileLimit {
-		f.clear("文件超过 64 MiB 或数据块过大")
+	if len(data) > fileBuffer {
+		f.clear("文件数据块过大")
 		return errors.New(f.state.Message)
 	}
 	if err := f.appendBlock(data); err != nil {
@@ -336,7 +335,7 @@ func (f *FileTransfer) Receive(body string) {
 	}
 	if p.Op == "offer" {
 		digest, err := hex.DecodeString(p.SHA)
-		if f.state.ID != "" || !validFilename(p.Name) || p.Size == nil || *p.Size < 0 || *p.Size > fileLimit || err != nil ||
+		if f.state.ID != "" || !validFilename(p.Name) || p.Size == nil || *p.Size < 0 || err != nil ||
 			len(digest) != sha256.Size || strings.ToLower(p.SHA) != p.SHA {
 			_ = f.emit(filePacket{ID: p.ID, Op: "cancel"})
 			return
@@ -365,7 +364,8 @@ func (f *FileTransfer) Receive(body string) {
 			return
 		}
 	case "sending":
-		if p.Op == "ack" && p.Offset != nil && *p.Offset == min(f.state.Done+fileBlock, f.state.Size) && *p.Offset <= f.sent {
+		if p.Op == "ack" && p.Offset != nil && *p.Offset <= f.sent &&
+			*p.Offset == f.state.Done+min(fileBlock, f.state.Size-f.state.Done) {
 			f.state.Done = *p.Offset
 			f.pump()
 			return

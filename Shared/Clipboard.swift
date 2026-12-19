@@ -19,7 +19,7 @@ struct ShareFields: View {
             Toggle("允许收听系统声音（所有应用，不含麦克风）",isOn:$options.sound)
         }
         if rights?.files != false {
-            Toggle("允许传输文件（逐件确认，最大 64 MiB）",isOn:$options.files)
+            Toggle("允许传输文件（逐件确认）",isOn:$options.files)
         }
         if rights?.clipboard != false {
             Toggle("允许同步双方新复制的文本",isOn:$options.clipboard)

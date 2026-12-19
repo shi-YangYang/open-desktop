@@ -26,7 +26,7 @@ final class FileSharing {
     private final ProgressBar progress;
     private final ThreadPoolExecutor work=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(32));
-    private FileTransfer exchange;
+    private volatile FileTransfer exchange;
     private String selected="",last="";
     private int picker;
     private long length;
@@ -98,6 +98,7 @@ final class FileSharing {
             byte[] b=new byte[65536];
             int n;
             while((n=source.read(b))!=-1){
+                if(f!=exchange){f.cancel(id);return;}
                 if(n>0)f.appendBytes(id,n==b.length?b:Arrays.copyOf(b,n));
             }
             f.offer(id);
@@ -127,7 +128,7 @@ final class FileSharing {
             work.execute(()->{
                 try{operation.apply(f);}
                 catch(Exception e){host.runOnUiThread(()->{
-                    if(f==exchange)note("文件操作未完成，请检查文件名、64 MiB 大小限制及可用空间。");
+                    if(f==exchange)note("文件操作未完成，请检查文件名、读写权限和可用空间。");
                 });}
                 String status=f.status();
                 host.runOnUiThread(()->{if(f==exchange)show(status);});
@@ -157,7 +158,7 @@ final class FileSharing {
             }
             String phase=invited?"请求发送":ready?"校验通过":state.equals("receiving")?"接收中":
                 state.equals("offered")?"等待对方同意":state.equals("sent")?"等待校验":"发送中";
-            caption.setText(phase+" · "+name+" · "+size+" B");
+            caption.setText(phase+" · "+name+" · "+android.text.format.Formatter.formatFileSize(host,size));
             accept.setVisibility(invited?View.VISIBLE:View.GONE);
             accept.setOnClickListener(v->{v.setEnabled(false);run(f->f.accept(id));});
             accept.setEnabled(invited);
@@ -166,7 +167,7 @@ final class FileSharing {
             cancel.setText(invited?"拒绝":ready?"丢弃":"取消");
             cancel.setOnClickListener(v->run(f->f.cancel(id)));
             progress.setVisibility(state.equals("receiving")||state.equals("sending")?View.VISIBLE:View.GONE);
-            progress.setProgress((int)(status.getLong("done")*100/Math.max(1,size)));
+            progress.setProgress((int)(status.getLong("done")*100.0/Math.max(1,size)));
         }catch(JSONException invalid){reset();}
     }
     void reset(){

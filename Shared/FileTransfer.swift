@@ -1,3 +1,4 @@
+import Darwin
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -43,7 +44,7 @@ final class FilePipe: @unchecked Sendable {
         defer { if scoped {url.stopAccessingSecurityScopedResource()} }
         let details = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard url.isFileURL, details.isRegularFile == true, details.isSymbolicLink != true,
-              let length = details.fileSize, length <= 64*1024*1024 else {throw LinkError("请选择不超过 64 MiB 的普通文件。")}
+              let length = details.fileSize else {throw LinkError("请选择普通文件。")}
         let source = try FileHandle(forReadingFrom:url)
         defer {try? source.close()}
         let start = url.lastPathComponent.withCString { SparkStartFile(handle,UnsafeMutablePointer(mutating:$0)) }
@@ -69,16 +70,19 @@ final class FilePipe: @unchecked Sendable {
         }
     }
     func verified(_ file:FileState) throws -> Data {
-        guard file.state == "verified", status().id == file.id else {throw LinkError("文件已过期。")}
-        var bytes = Data(capacity:Int(file.size))
-        while bytes.count < file.size {
-            try Task.checkCancellation()
-            let item = file.id.withCString { SparkFileBlock(handle,UnsafeMutablePointer(mutating:$0),Int64(bytes.count)) }
-            guard let data = item.data, item.count > 0 else {throw LinkError("文件保存中断。")}
-            defer { free(data) }
-            bytes.append(data.assumingMemoryBound(to:UInt8.self),count:Int(item.count))
+        try Task.checkCancellation()
+        let fd = file.id.withCString { SparkVerifiedFile(handle, UnsafeMutablePointer(mutating: $0), file.size) }
+        guard fd >= 0 else { throw LinkError("文件已过期。") }
+        defer { Darwin.close(fd) }
+        if file.size == 0 { return Data() }
+
+        // FileDocument needs Data. Map the verified spool instead of buffering
+        // another copy on the heap; the mapping outlives the descriptor.
+        let count = Int(file.size)
+        guard let bytes = mmap(nil, count, PROT_READ, MAP_PRIVATE, fd, 0), bytes != MAP_FAILED else {
+            throw LinkError("无法打开已校验的文件。")
         }
-        return bytes
+        return Data(bytesNoCopy: bytes, count: count, deallocator: .unmap)
     }
 }
 

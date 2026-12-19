@@ -9,7 +9,7 @@ function npm(run, env, ...args) {
 }
 
 function install(run, env) {
-  if (!existsSync('node_modules/esbuild/package.json')) {
+  if (!existsSync('node_modules/esbuild/package.json') || !existsSync('node_modules/@noble/hashes/package.json')) {
     npm(run, env, 'ci', '--prefer-offline', '--no-audit', '--no-fund')
   }
 }

@@ -1,15 +1,14 @@
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { $ } from './dom'
+import { FileSpool } from './fileSpool'
 
-const fileLimit=64*1024*1024,blockSize=24*1024;
+const blockSize=24*1024, windowSize=4;
 function fileName(name){
   if(typeof name!=='string'||!name.trim()||name.length>180||
     /[\\/:*?"<>|\x00-\x1f\u202a-\u202e\u2066-\u2069]/u.test(name)||
     /[. ]$/.test(name)||/^(con|prn|aux|nul|lpt[1-9]|com[1-9])(\.|$)/i.test(name))return '';
   return name;
-}
-async function fileDigest(bytes){
-  const sum=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
-  return Array.from(sum,b=>b.toString(16).padStart(2,'0')).join('');
 }
 
 // The same bounded protocol is used in either direction. At most four
@@ -39,6 +38,7 @@ export class Transfer {
   }
   reset(message=''){
     clearTimeout(this.timer);
+    this.job?.spool?.discard();
     this.job=null;
     this.info.textContent=message;
     this.pick.disabled=false;
@@ -47,7 +47,7 @@ export class Transfer {
   }
   dispose(){this.reset();this.root.remove();this.disposed=true;}
   abort(text){
-    if(this.job)this.send({type:'file',id:this.job.id,op:'cancel'});
+    if(this.job&&!['reading','verified','saving'].includes(this.job.state))this.packet('cancel');
     this.reset(text);
   }
   packet(op,extra={}){
@@ -67,88 +67,139 @@ export class Transfer {
   }
   async offer(file){
     if(this.job||this.disposed)return;
-    if(!fileName(file.name)||file.size>fileLimit){this.reset('文件名无效或大小超过 64 MiB');return;}
-    const job={id:crypto.randomUUID(),name:file.name,size:file.size,state:'reading',pos:0,acked:0};
+    if(!fileName(file.name)||!Number.isSafeInteger(file.size)){this.reset('文件名或大小无效');return;}
+    const job={id:crypto.randomUUID(),name:file.name,file,size:file.size,state:'reading',pos:0,acked:0};
     this.show(job,'正在读取');
+    this.progress.hidden=false;
     try{
-      job.bytes=new Uint8Array(await file.arrayBuffer());
-      if(this.job!==job)return;
-      const sha=await fileDigest(job.bytes);
-      if(this.job!==job)return;
+      const hash=sha256.create();
+      const step=1024*1024;
+      for(let pos=0;pos<file.size;pos+=step){
+        const chunk=await file.slice(pos,pos+step).arrayBuffer();
+        if(this.job!==job)return;
+        hash.update(new Uint8Array(chunk));
+        this.progress.value=(pos+chunk.byteLength)/file.size;
+        this.touch();
+      }
       job.state='offered';
+      this.progress.hidden=true;
+      this.progress.value=0;
       this.show(job,'等待对方接收');
-      this.packet('offer',{name:job.name,size:job.size,sha});
+      this.packet('offer',{name:job.name,size:job.size,sha:bytesToHex(hash.digest())});
     }catch{if(this.job===job)this.reset('无法读取此文件');}
   }
-  accept(){
+  async accept(){
     const j=this.job;
     if(j?.state!=='invited')return;
-    try{j.bytes=new Uint8Array(j.size);}catch{this.abort('内存不足');return;}
-    j.state='receiving';this.ok.hidden=true;this.progress.hidden=false;
-    this.show(j,'正在接收');
-    this.packet('accept');
+    j.state='opening';
+    this.ok.hidden=true;
+    this.show(j,'正在准备接收');
+    try{
+      const spool=await FileSpool.open();
+      if(this.job!==j){spool.discard();return;}
+      j.spool=spool;
+      j.hash=sha256.create();
+      j.pending=0;
+      j.state='receiving';
+      this.progress.hidden=false;
+      this.show(j,'正在接收');
+      this.packet('accept');
+    }catch{if(this.job===j)this.abort('无法创建临时文件，请检查可用空间');}
   }
-  pump(j){
-    while(j.pos<j.size&&j.pos-j.acked<4*blockSize){
-      const start=j.pos;
-      j.pos=Math.min(j.pos+blockSize,j.size);
-      this.packet('chunk',{offset:start,data:btoa(String.fromCharCode(...j.bytes.subarray(start,j.pos)))});
-    }
-    if(j.acked===j.size){j.state='sent';this.packet('end');}
+  async pump(j){
+    if(j.pumping)return;
+    j.pumping=true;
+    try{
+      while(j.pos<j.size&&j.pos-j.acked<windowSize*blockSize){
+        const start=j.pos;
+        const bytes=new Uint8Array(await j.file.slice(start,start+blockSize).arrayBuffer());
+        if(this.job!==j)return;
+        if(bytes.length!==Math.min(blockSize,j.size-start))throw Error();
+        j.pos+=bytes.length;
+        this.packet('chunk',{offset:start,data:btoa(String.fromCharCode(...bytes))});
+      }
+      if(j.acked===j.size){j.state='sent';this.packet('end');}
+    }catch{if(this.job===j)this.abort('文件读取中断，请重新选择');}
+    finally{j.pumping=false;}
   }
   receive(m){
     if(this.disposed||m.type!=='file'||typeof m.id!=='string'||!/^[a-f0-9-]{36}$/i.test(m.id))return;
     const j=this.job;
     if(m.op==='offer'){
-      if(j||!fileName(m.name)||!Number.isSafeInteger(m.size)||m.size<0||m.size>fileLimit||typeof m.sha!=='string'||!/^[0-9a-f]{64}$/.test(m.sha)){
+      if(j||!fileName(m.name)||!Number.isSafeInteger(m.size)||m.size<0||typeof m.sha!=='string'||!/^[0-9a-f]{64}$/.test(m.sha)){
         this.send({type:'file',id:m.id,op:'cancel'});return;
       }
       this.show({id:m.id,state:'invited',name:m.name,size:m.size,sha:m.sha,pos:0},'收到文件请求');
       this.ok.hidden=false;this.cancel.textContent='拒绝';
       return;
     }
-    if(!j||j.id!==m.id||j.state==='verified')return;
+    if(!j||j.id!==m.id||['reading','verified','saving'].includes(j.state))return;
     if(m.op==='cancel'){this.reset('对方取消或拒绝了传输');return;}
     this.touch();
     if(m.op==='accept'&&j.state==='offered'){
       j.state='sending';this.show(j,'正在发送');this.progress.hidden=false;
       this.pump(j);
-    }else if(m.op==='ack'&&j.state==='sending'&&Number.isInteger(m.offset)&&m.offset<=j.pos&&m.offset===Math.min(j.acked+blockSize,j.size)){
+    }else if(m.op==='ack'&&j.state==='sending'&&Number.isSafeInteger(m.offset)&&m.offset<=j.pos&&m.offset===Math.min(j.acked+blockSize,j.size)){
       j.acked=m.offset;this.progress.value=j.acked/(j.size||1);
       this.pump(j);
-    }else if(m.op==='chunk'&&j.state==='receiving'&&m.offset===j.pos&&typeof m.data==='string'&&m.data.length<=32768){
+    }else if(m.op==='chunk'&&j.state==='receiving'&&j.pending<windowSize&&m.offset===j.pos&&typeof m.data==='string'&&m.data.length<=32768){
       try{
         const block=Uint8Array.from(atob(m.data),c=>c.charCodeAt(0));
         if(!block.length||block.length!==Math.min(blockSize,j.size-j.pos))throw Error();
-        j.bytes.set(block,j.pos);j.pos+=block.length;
-        this.progress.value=j.pos/j.size;
-        this.packet('ack',{offset:j.pos});
+        this.writeBlock(j,block);
       }catch{this.abort('文件块无效');}
-    }else if(m.op==='end'&&j.state==='receiving'&&j.pos===j.size){
+    }else if(m.op==='end'&&j.state==='receiving'&&!j.pending&&j.pos===j.size){
       j.state='checking';this.verify(j);
     }else if(m.op==='verified'&&j.state==='sent')this.reset('对方已接收并通过校验 · '+j.name);
     else this.abort('文件传输次序异常');
   }
-  async verify(j){
+  // The file stream serializes writes. Only ACK a successful write, so a
+  // slow disk cannot build up a queue larger than the protocol window.
+  async writeBlock(j,block){
+    const end=j.pos+block.length;
+    j.pos=end;
+    j.pending++;
+    j.hash.update(block);
     try{
-      const digest=await fileDigest(j.bytes);
+      await j.spool.writer.write(block);
       if(this.job!==j)return;
-      if(digest!==j.sha)throw Error();
-      j.state='verified';this.packet('verified');
+      j.pending--;
+      this.progress.value=end/j.size;
+      this.packet('ack',{offset:end});
+    }catch{if(this.job===j)this.abort('写入临时文件失败，请检查可用空间');}
+  }
+  async verify(j){
+    if(bytesToHex(j.hash.digest())!==j.sha){this.abort('文件校验失败，已丢弃');return;}
+    try{
+      await j.spool.finish();
+      if(this.job!==j)return;
+      j.state='verified';
       clearTimeout(this.timer);
       this.progress.hidden=true;this.save.hidden=false;
       this.cancel.textContent='丢弃';
       this.info.textContent='SHA-256 校验通过 · '+j.name+' · 仅保存可信文件';
-    }catch{if(this.job===j)this.abort('文件校验失败，已丢弃');}
+      this.packet('verified');
+    }catch{if(this.job===j)this.abort('临时文件保存失败，请检查可用空间');}
   }
-  download(){
+  async download(){
     const j=this.job;
     if(j?.state!=='verified')return;
-    const url=URL.createObjectURL(new Blob([j.bytes],{type:'application/octet-stream'}));
-    const link=document.createElement('a');
-    link.download=j.name;link.href=url;link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),30000);
-    this.reset('已请求保存 · '+j.name);
+    j.state='saving';
+    this.save.hidden=true;
+    try{
+      const saved=await j.spool.save(j.name);
+      if(this.job!==j)return;
+      if(saved){this.reset('已保存 · '+j.name);return;}
+      j.state='verified';
+      this.save.hidden=false;
+      this.cancel.textContent='清理临时文件';
+      this.info.textContent='已请求保存，下载完成后请清理临时文件 · '+j.name;
+    }catch(error){
+      if(this.job!==j)return;
+      j.state='verified';
+      this.save.hidden=false;
+      this.info.textContent=(error.name==='AbortError'?'取消保存':'保存失败，请重试')+' · '+j.name;
+    }
   }
 }
 

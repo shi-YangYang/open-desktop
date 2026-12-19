@@ -29,6 +29,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@noble/hashes": "1.8.0",
     "lucide-react": "1.93.0",
     "motion": "12.43.0",
     "react": "19.3.1",

@@ -106,11 +106,17 @@ func TestFileConsentIntegrityAndBounds(t *testing.T) {
 		raw, _ := json.Marshal(m)
 		dst.Receive(string(raw))
 	}
-	n = fileLimit + 1
+	n = -1
 	feed(offer)
 	if dst.state.ID != "" {
-		t.Fatal("too large")
+		t.Fatal("accepted negative size")
 	}
+	n = 5<<30 + 1
+	feed(offer)
+	if dst.state.State != "invited" || dst.state.Size != n || dst.stage != nil {
+		t.Fatal("large offer must wait for consent without allocating storage")
+	}
+	dst.Cancel(dst.state.ID)
 	n = 5
 	feed(offer)
 	old := dst.state.ID

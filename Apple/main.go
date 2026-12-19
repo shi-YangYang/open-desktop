@@ -173,16 +173,13 @@ func SparkStageFile(n C.uintptr_t, id *C.char, raw unsafe.Pointer, count C.int) 
 	return message(transfer(n).AppendBytes(C.GoString(id), C.GoBytes(raw, count)))
 }
 
-//export SparkFileBlock
-func SparkFileBlock(n C.uintptr_t, id *C.char, offset C.int64_t) C.SparkEvent {
-	buf, e := transfer(n).ReadBytes(C.GoString(id), int64(offset))
-	if e != nil {
-		return C.SparkEvent{count: -1}
+//export SparkVerifiedFile
+func SparkVerifiedFile(n C.uintptr_t, id *C.char, size C.int64_t) C.int {
+	fd, err := transfer(n).VerifiedFile(C.GoString(id), int64(size))
+	if err != nil {
+		return -1
 	}
-	if len(buf) == 0 {
-		return C.SparkEvent{}
-	}
-	return C.SparkEvent{data: C.CBytes(buf), count: C.int(len(buf))}
+	return C.int(fd)
 }
 
 //export SparkInvite
