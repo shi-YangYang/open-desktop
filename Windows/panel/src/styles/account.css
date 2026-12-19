@@ -1,0 +1,24 @@
+#access .button.outline, #settings .button.outline { color: var(--blue); background: var(--tint); }
+#access .button.ghost, #settings .button.ghost { color: var(--blue); background: transparent; }
+#settings .dialog-header .button { padding: var(--tight); color: var(--muted); }
+#updates .actions, #settings .dialog-actions, #settings .dialog-header {
+  display: flex;
+  gap: var(--tight);
+  flex-wrap: wrap;
+  align-items: center;
+}
+#updates .config-error { display: grid; gap: 12px; }
+#updates .config-error button { justify-self: start; }
+#settings dialog {
+  width: min(440px, 100% - 32px);
+  margin: auto;
+  padding: 22px;
+  border: 0;
+  border-radius: 18px;
+  color: var(--ink);
+  box-shadow: 0 24px 84px #001a3d38;
+}
+#settings dialog::backdrop { background: #081b386b; }
+#settings .dialog-header { justify-content: space-between; margin-bottom: var(--tight); }
+#settings .dialog-actions { justify-content: flex-end; margin-top: var(--gap); }
+#settings dialog .message { margin-top: var(--gap); }

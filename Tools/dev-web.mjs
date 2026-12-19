@@ -1,0 +1,42 @@
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+
+function npm(run, env, ...args) {
+  if (process.env.npm_execpath) run(process.execPath, [process.env.npm_execpath, ...args], { env })
+  else if (process.platform === 'win32') run('cmd.exe', ['/d', '/c', 'npm', ...args], { env })
+  else run('npm', args, { env })
+}
+
+function install(run, env) {
+  if (!existsSync('node_modules/esbuild/package.json')) {
+    npm(run, env, 'ci', '--prefer-offline', '--no-audit', '--no-fund')
+  }
+}
+
+export function buildPanel(run) {
+  install(run, process.env)
+  npm(run, process.env, 'run', 'build:panel')
+}
+
+export async function bundleAdmin(run, env, out, watch) {
+  install(run, env)
+  const { context } = createRequire(import.meta.url)('esbuild')
+  const build = await context({
+    absWorkingDir: resolve('Cloud/admin'),
+    entryPoints: ['src/app.tsx', 'src/style.css'],
+    outdir: resolve(out),
+    bundle: true,
+    target: 'es2022',
+    logLevel: 'info',
+    define: { 'process.env.NODE_ENV': '"development"' },
+  })
+  try {
+    await build.rebuild()
+    if (watch) await build.watch()
+    return build
+  } catch (error) {
+    await build.dispose()
+    throw error
+  }
+}

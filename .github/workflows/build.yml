@@ -52,11 +52,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Build and check embedded admin UI
+      - name: Build and check both embedded web interfaces
         run: |
-          npm --prefix Cloud/admin ci --no-audit --no-fund
-          npm --prefix Cloud/admin run build
-          git diff --exit-code --stat -- Cloud/admin/dist
+          npm ci --no-audit --no-fund
+          npm run build:web
+          git diff --exit-code --stat -- Cloud/admin/dist Windows/panel/dist
       - name: Test shared code and build relay
         run: |
           go mod verify

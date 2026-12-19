@@ -1,7 +1,6 @@
 package main
 
 import (
-	_ "embed"
 	"encoding/binary"
 	"net/http"
 	"sync/atomic"
@@ -10,9 +9,6 @@ import (
 	"github.com/gorilla/websocket"
 	"spark-sharkode/Session"
 )
-
-//go:embed viewer.js
-var viewerScript []byte
 
 func localSocket(addr string, w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
 	up := websocket.Upgrader{
@@ -24,11 +20,6 @@ func localSocket(addr string, w http.ResponseWriter, r *http.Request) (*websocke
 }
 
 func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
-	mux.HandleFunc("GET "+route+"viewer.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		_, _ = w.Write(viewerScript)
-	})
 	mux.HandleFunc("GET "+route+"viewer", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := localSocket(addr, w, r)
 		if err != nil {
@@ -45,7 +36,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, addr, route string) {
 			return
 		}
 		p.mu.Lock()
-		if p.link != nil || p.opening || p.confirming || p.viewers >= 6 || p.update.busy || p.update.installed != "" {
+		if p.exclusive() || p.viewers >= 6 {
 			p.mu.Unlock()
 			_ = ws.WriteJSON(object{"kind": "ended", "body": "请先结束本机共享或更新，最多同时连接 6 台设备。"})
 			return

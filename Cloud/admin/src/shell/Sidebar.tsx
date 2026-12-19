@@ -1,6 +1,6 @@
 import { LogOut, Server } from 'lucide-react'
 import { Brand } from '../ui/Brand'
-import { Button } from '../ui'
+import { Button } from '@ui'
 import { activePage, views, type View } from './navigation'
 
 export function Sidebar({ view, version, loginUntil, logout, busy }: {

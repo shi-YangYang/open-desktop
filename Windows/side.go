@@ -1,7 +1,6 @@
 package main
 
 import (
-	_ "embed"
 	"net/http"
 	"sync"
 	"time"
@@ -10,9 +9,6 @@ import (
 	"github.com/gorilla/websocket"
 	"spark-sharkode/Session"
 )
-
-//go:embed transfer.js
-var transferScript []byte
 
 // Bind every local host tool socket to one active pairing. The next connection
 // (even to the same device) cannot inherit an outstanding file or permission.
@@ -67,10 +63,6 @@ func (s *sideChannel) deliver(l *session.Link, body string) {
 	}
 }
 func (p *panel) sideRoutes(mux *http.ServeMux, addr, route string) {
-	mux.HandleFunc("GET "+route+"transfer.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write(transferScript)
-	})
 	mux.HandleFunc("GET "+route+"side/{id}", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := localSocket(addr, w, r)
 		if err != nil {

@@ -1,5 +1,5 @@
 import { sessionLabel, type AuditEvent, type HistoryPage } from '../model'
-import { Message, Status } from '../ui'
+import { Message, Status } from '@ui'
 import { describe, usePage } from './Records'
 
 const actors: Record<string, string> = {

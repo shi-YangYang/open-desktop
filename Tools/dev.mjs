@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { android } from './dev-android.mjs'
 import { service } from './dev-service.mjs'
+import { buildPanel } from './dev-web.mjs'
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
 const mac = process.platform === 'darwin'
@@ -104,6 +105,7 @@ async function main() {
       if (!buildOnly) await launch(`${out}/spark-sharkode.app/Contents/MacOS/spark-sharkode`)
       return
     case 'windows': {
+      buildPanel(run)
       const file = `${out}/spark-sharkode.exe`
       run('go', ['run', './Tools/release', 'windows', '--dev'])
       if (!windows || buildOnly) console.log(`仅构建：${file}（在 Windows x64 上运行）`)

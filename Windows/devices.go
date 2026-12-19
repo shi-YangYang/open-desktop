@@ -1,16 +1,12 @@
 package main
 
 import (
-	_ "embed"
 	"encoding/json"
 	"net/http"
 	"spark-sharkode/Session"
 	"strings"
 	"time"
 )
-
-//go:embed devices.js
-var devicesScript []byte
 
 func (p *panel) bindOnce(name string) func(*session.Link) {
 	name = strings.TrimSpace(name)
@@ -34,10 +30,6 @@ func (p *panel) bindOnce(name string) func(*session.Link) {
 }
 
 func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
-	mux.HandleFunc("GET "+route+"devices.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write(devicesScript)
-	})
 	mux.HandleFunc("GET "+route+"devices", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		data, err := p.account.Devices()
 		if err != nil {

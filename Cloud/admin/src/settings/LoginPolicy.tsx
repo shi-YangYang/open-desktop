@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { BadgeCheck, ShieldCheck } from 'lucide-react'
-import { Button, Confirmation, Message, PolicySwitch, Status, type DialogProps } from '../ui'
+import { Button, Confirmation, Message, PolicySwitch, Status, type DialogProps } from '@ui'
 import type { DingTalk, LoginChange } from '../model'
 
 export function LoginPolicy({ data, review }: { data: DingTalk; review: (action: LoginChange) => void }) {

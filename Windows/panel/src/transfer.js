@@ -1,4 +1,4 @@
-'use strict';
+import { $ } from './dom'
 
 const fileLimit=64*1024*1024,blockSize=24*1024;
 function fileName(name){
@@ -14,7 +14,7 @@ async function fileDigest(bytes){
 
 // The same bounded protocol is used in either direction. At most four
 // unacknowledged chunks; neither side ever receives a remote filesystem path.
-class Transfer {
+export class Transfer {
   constructor(parent,send){
     this.send=send;
     this.root=$('file-template').content.firstElementChild.cloneNode(true);
@@ -152,14 +152,14 @@ class Transfer {
   }
 }
 
-(()=>{
+export function setupHostTools(){
   let id='',ws,transfer;
   const root=$('host-tools');
   function clear(){
     transfer?.dispose();transfer=null;
     root.hidden=true;
   }
-  window.hostTools=next=>{
+  const hostTools=next=>{
     next=next||'';
     if(id===next)return;
     id=next;
@@ -180,4 +180,5 @@ class Transfer {
     socket.onclose=()=>{if(socket===ws){id='';clear();}};
   };
   window.addEventListener('pagehide',()=>hostTools(''));
-})();
+  return hostTools;
+}

@@ -1,13 +1,6 @@
-'use strict';
-function takeDeviceName(role){
-  const mark=$(role+'-bind'),field=$(role+'-name');
-  const value=mark.checked?field.value.trim():'';
-  mark.checked=false;
-  field.hidden=true;field.required=false;
-  return value;
-}
+import { $, takeDeviceName } from './dom'
 
-(()=>{
+export function setupDevices({openRemote,selectPage,statusNow,changeShare}){
   let enabled=false,version=0,busy=false,latest=[],timer,locked=false,canView=true;
   const list=$('device-list'),search=$('device-search'),onlineOnly=$('device-online'),role=$('device-role');
   const cards=[];
@@ -148,7 +141,7 @@ function takeDeviceName(role){
     try{
       const res=await fetch('devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,id:row.id,request:row.request,hours,options})});
       if(!res.ok)throw Error();
-      if(op==='accept'||op==='automatic')selectPage(false);
+      if(op==='accept'||op==='automatic')selectPage('share');
       await statusNow();
     }catch{message='操作未完成，请检查设备或重新请求。';}
     finally{
@@ -158,12 +151,12 @@ function takeDeviceName(role){
       if(message)$('device-error').textContent=message;
     }
   }
-  window.deviceStatus=data=>{
-    const next=!!(data.viewers||data.active||data.installed);
-    const ok=!data.active&&!data.installed&&!(data.viewers>=6);
+  function status(data){
+    const next=!!(data.viewers||data.active||data.installed||data.downloading);
+    const ok=!data.active&&!data.installed&&!data.downloading&&data.viewers<6;
     if(locked!==next||canView!==ok){locked=next;canView=ok;render();}
-  };
-  window.devicesAvailable=ready=>{
+  }
+  function available(ready){
     if(ready===enabled)return;
     enabled=ready;
     if(ready)refresh();
@@ -172,8 +165,9 @@ function takeDeviceName(role){
       latest=[];render();resetFilter();$('bind-state').textContent='';
       for(const role of ['viewer','host'])takeDeviceName(role);
     }
-  };
+  }
   $('disarm-all').onclick=async()=>{await changeShare('stop','');await refresh();};
   $('device-refresh').onclick=refresh;
-  $('show-request').onclick=$('device-tab').onclick=()=>{selectPage(false,false,true);refresh();};
-})();
+  $('show-request').onclick=$('device-tab').onclick=()=>{selectPage('device');refresh();};
+  return {status,available};
+}

@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-//go:embed encoder.js
+//go:embed panel/encoder.js
 var encoderScript []byte
 
 var errNoEncoder = errors.New("本机暂不支持 H.264")

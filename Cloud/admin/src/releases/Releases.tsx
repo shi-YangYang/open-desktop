@@ -1,6 +1,6 @@
 import { Fingerprint, Laptop, Monitor, Smartphone, TabletSmartphone } from 'lucide-react'
 import { bytes, platforms, when, type Overview, type Removal, type Target } from '../model'
-import { Button, Status } from '../ui'
+import { Button, Status } from '@ui'
 
 const icons = {
   'darwin-arm64': Laptop,

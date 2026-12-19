@@ -4,7 +4,7 @@ import { CloudOff } from 'lucide-react'
 import { activePage, views } from './shell/navigation'
 import { Workspace } from './shell/Workspace'
 import { Login } from './Login'
-import { Button, Message, Spinner } from './ui'
+import { Button, Message, Spinner } from '@ui'
 import { useAdmin } from './useAdmin'
 
 function App() {

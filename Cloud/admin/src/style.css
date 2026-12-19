@@ -1,5 +1,6 @@
 /* Production stylesheet entry. Reset and theme must precede component rules. */
 @import "./styles/global.css";
+@import "../../../Shared/Web/controls.css";
 @import "./styles/ui.css";
 @import "./styles/login.css";
 @import "./styles/workspace.css";

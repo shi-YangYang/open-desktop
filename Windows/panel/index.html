@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>spark-sharkode</title>
+<link rel="stylesheet" href="style.css">
+<svg width="0" height="0" class="symbols" aria-hidden="true">
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 4 14h7l-1 9 10-13h-7z"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><rect x="2.4" y="3.5" width="19.2" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><path d="m9 4 1-2h4l1 2 2 1 2-.3 2.3 3.6L20 10v4l1.3 1.7-2.3 3.6-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2.3-3.6L4 14v-4L2.7 8.3 5 4.7 7 5z"/><circle cx="12" cy="12" r="3.6"/></symbol>
+  <symbol id="badge" viewBox="0 0 24 24"><path d="m12 2 9 4v5q0 7-9 11-9-4-9-11V6zM8 12l3 3 5-6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v11m-5-5 5 5 5-5"/></symbol>
+</svg>
+<div id="chrome" hidden>
+  <div id="drag"></div>
+  <button id="minimize" aria-label="最小化" title="最小化"><svg class="icon" viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button>
+  <button id="zoom" aria-label="最大化或还原" title="最大化或还原">
+    <svg class="icon" id="maximize" viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="12" rx="1"/></svg>
+    <svg class="icon" id="restore" viewBox="0 0 20 20"><path d="M7 6V3h10v10h-3"/><rect x="3" y="7" width="10" height="10" rx="1"/></svg>
+  </button>
+  <button id="close" aria-label="关闭" title="关闭"><svg class="icon" viewBox="0 0 20 20"><path d="m4 4 12 12m-12 0L16 4"/></svg></button>
+</div>
+<div id="gate">
+  <div class="intro">
+    <div class="brand"><svg><use href="#bolt"/></svg>spark-sharkode</div>
+    <div class="intro-body">
+      <div class="orbit"><svg class="icon"><use href="#monitor"/></svg></div>
+      <h1>远程桌面</h1><p>连接到你的设备</p>
+    </div>
+  </div>
+  <div id="account"></div>
+</div>
+<div id="desktop" hidden>
+  <aside>
+    <div class="brand"><svg><use href="#bolt"/></svg>spark-sharkode</div>
+    <button id="control-tab"><svg class="icon"><use href="#bolt"/></svg>远程控制</button>
+    <button id="share-tab" aria-current="page"><svg class="icon"><use href="#monitor"/></svg>共享本机</button>
+    <button id="device-tab"><svg class="icon"><use href="#badge"/></svg>设备列表</button>
+    <button id="settings-tab"><svg class="icon"><use href="#gear"/></svg>设置</button>
+    <div class="account">
+      <svg class="icon"><use href="#badge"/></svg>
+      <div><strong id="identity"></strong><small id="server-host"></small></div>
+    </div>
+  </aside>
+  <main>
+    <h1 id="page-title">共享本机</h1>
+    <p id="local-service" role="status">本机服务暂时无响应，正在重试。若持续断开，请重新打开程序。</p>
+    <div id="armed-banner" hidden><strong>无人值守已授权</strong> · <span></span> <button class="text" id="disarm-all">全部撤销并停止共享</button></div>
+    <div id="requests" hidden><button id="show-request"></button></div>
+    <p id="bind-state" role="status"></p>
+    <section id="device" hidden>
+      <div class="card">
+        <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>已绑定设备</h2><small>在两端配对前勾选「绑定设备」。绑定后默认逐次确认。无人值守须在被控端单独授权，仅在本次运行且桌面已解锁时可用。</small></div></div>
+        <p id="device-error" role="alert"></p>
+        <div class="tools" id="device-filters" hidden>
+          <input type="search" id="device-search" aria-label="搜索设备名或编号" placeholder="搜索设备名或编号" maxlength="64" autocomplete="off">
+          <select id="device-role" aria-label="连接方向">
+            <option value="">全部方向</option><option value="viewer">我连接的电脑</option><option value="host">连接本机的设备</option>
+          </select>
+          <label class="checkline"><input type="checkbox" id="device-online">仅在线</label>
+          <button class="text" id="device-clear">重置</button>
+          <small id="device-count" role="status"></small>
+        </div>
+        <div id="device-list"></div>
+        <button id="device-refresh" class="light">刷新设备</button>
+      </div>
+    </section>
+    <section id="control" hidden>
+      <div id="view-tabs" aria-label="设备标签" hidden><button id="new-view">＋ 新连接</button></div>
+      <p id="tab-note" role="status"></p>
+      <form id="control-launch" class="card">
+        <div class="head"><svg class="icon"><use href="#monitor"/></svg><div><h2>连接另一台电脑</h2><small>请先获得对方授权，仅连接你信任的设备。</small></div></div>
+        <label>一次性配对链接<input type="password" id="control-link" placeholder="粘贴对方的 spark-sharkode:// 链接" maxlength="2048" autocomplete="off" required></label>
+        <label class="checkline"><input id="relay-only" type="checkbox">仅通过中转连接，不尝试直连</label>
+        <div class="remember">
+          <label class="checkline"><input id="viewer-bind" type="checkbox">绑定设备（需双方勾选）</label>
+          <input id="viewer-name" hidden maxlength="32" placeholder="本机名称，如：办公笔记本" aria-label="主控设备名称">
+        </div>
+        <button id="connect-peer">连接设备</button>
+        <p id="control-error" role="alert"></p>
+      </form>
+      <div id="viewers"></div>
+      <template id="file-template">
+        <div class="file-panel">
+          <div class="tools">
+            <input type="file" hidden>
+            <button class="light choose">发送文件</button>
+            <small>单个文件上限 64 MiB · 接收前需确认</small>
+            <button class="accept" hidden>接收</button>
+            <button class="save" hidden>保存到本机</button>
+            <button class="text reject" hidden>取消</button>
+          </div>
+          <progress max="1" value="0" hidden></progress>
+          <p role="status"></p>
+        </div>
+      </template>
+      <template id="viewer-template">
+        <article class="viewer">
+          <dialog class="tab-editor" aria-label="标签备注">
+            <form>
+              <label>标签备注<input placeholder="如：办公室主机" maxlength="32" autocomplete="off" autofocus></label>
+              <small>仅本次连接可见。留空恢复为「<bdi></bdi>」。</small>
+              <div class="tools">
+                <button class="light" type="button">取消</button>
+                <button>保存</button>
+              </div>
+            </form>
+          </dialog>
+          <dialog class="source-picker" aria-label="查找画面">
+            <div class="head"><h2>查找画面</h2><button class="light">关闭</button></div>
+            <div class="tools">
+              <input type="search" maxlength="128" placeholder="应用或窗口标题" aria-label="搜索画面" autocomplete="off" autofocus>
+              <select aria-label="画面类型">
+                <option value="">全部</option><option value="display">显示器</option><option value="window">窗口</option>
+              </select>
+            </div>
+            <small role="status"></small>
+            <div class="source-list"></div>
+          </dialog>
+          <div class="tools">
+            <select class="targets" aria-label="共享画面" disabled></select>
+            <button class="light find-source" aria-haspopup="dialog" title="按应用或窗口标题查找画面" hidden>查找</button>
+            <button class="light reload" disabled>刷新</button>
+            <button class="light sound" hidden>收听声音</button>
+            <button class="light clip" hidden>开启剪贴板</button>
+            <button class="light tune" hidden aria-expanded="false">画质</button>
+            <button class="light keys" aria-expanded="false">键盘</button>
+            <button class="end">断开</button>
+          </div>
+          <form class="tools quality" hidden>
+            <div class="presets" role="group" aria-label="快捷选择，保留当前编码">
+              <small>快捷选择</small>
+              <button type="button" data-quality="auto" data-edge="0" data-fps="0">自动</button>
+              <button type="button" data-quality="smooth" data-edge="1280" data-fps="30">省流 · 1280 / 30</button>
+              <button type="button" data-quality="auto" data-edge="1920" data-fps="60">平衡 · 1920 / 60</button>
+              <button type="button" data-quality="hd" data-edge="2560" data-fps="24">阅读 · 2560 / 24</button>
+            </div>
+            <select aria-label="画质" name="quality"><option value="auto">自动画质</option><option value="smooth">流畅</option><option value="hd">高清</option><option value="original">原画</option></select>
+            <select aria-label="帧率上限" name="fps"><option value="0">自动帧率</option><option>10</option><option>15</option><option>24</option><option>30</option><option>60</option></select>
+            <select aria-label="分辨率长边上限" name="edge"><option value="0">自动分辨率</option><option value="960">长边 960</option><option value="1280">长边 1280</option><option value="1600">长边 1600</option><option value="1920">长边 1920</option><option value="2560">长边 2560</option><option value="3840">长边 3840</option></select>
+            <select aria-label="编码" name="codec"><option value="auto">自动编码</option><option value="jpeg">兼容 JPEG</option></select>
+            <button>应用</button>
+            <small>快捷选择保留当前编码，点击应用生效。长边和帧率是上限，阅读档可能增加流量。</small>
+          </form>
+          <div class="keyboard" hidden>
+            <div class="tools shortcuts"></div>
+            <form class="tools type-text">
+              <input aria-label="发送文字" placeholder="中文或组合输入，回车发送" maxlength="1024" autocomplete="off">
+              <button class="light">输入</button>
+            </form>
+            <small>点击画面捕获按键，失焦即释放。系统保留组合键请使用上方按钮。</small>
+          </div>
+          <div class="screen">
+            <div class="stage">
+              <canvas tabindex="0" hidden aria-label="远程画面，点击后可操作键鼠"></canvas>
+              <p role="status">正在建立安全连接…</p>
+            </div>
+            <div class="view-controls" role="group" aria-label="本地画面">
+              <button class="zoom-out" aria-label="缩小画面" disabled>−</button>
+              <button class="zoom-reset" title="还原至适应窗口" disabled>适应</button>
+              <button class="zoom-in" aria-label="放大画面" disabled>＋</button>
+              <small class="view-hint"></small>
+              <small class="input-state" hidden role="status"></small>
+              <button class="pause-input" aria-pressed="false" title="只暂停本标签的键鼠和文字输入，不中断画面" hidden>暂停键鼠</button>
+              <button class="focus-view" aria-pressed="false" title="在当前窗口收起侧栏，保留工具和设备标签" hidden>专注</button>
+              <button class="full">全屏</button>
+            </div>
+          </div>
+          <div class="viewer-status">
+            <small class="transport"></small>
+            <button class="text stats" title="查看最近 60 秒网络详情" aria-haspopup="dialog" hidden></button>
+            <span role="status"></span>
+          </div>
+          <dialog class="trend" aria-label="网络详情">
+            <div class="head"><h2>网络详情</h2><button class="light">关闭</button></div>
+            <div class="range"><strong></strong><small class="scale"></small></div>
+            <svg viewBox="0 0 304 72" aria-hidden="true"><path></path></svg>
+            <small class="sample-count"></small>
+            <dl>
+              <div><dt>延迟 P95</dt><dd class="p95"></dd></div>
+              <div><dt>平均上报帧率</dt><dd class="avg-fps"></dd></div>
+              <div><dt>平均接收</dt><dd class="avg-speed"></dd></div>
+            </dl>
+            <p class="usage" hidden></p>
+            <p>延迟是操作通道的往返时间，不是画面延迟。静止时帧率可降低。接收量只计画面和附加通道，不等于计费流量。</p>
+          </dialog>
+        </article>
+      </template>
+    </section>
+    <section id="sharing">
+      <div class="card">
+        <div class="head">
+          <svg class="icon"><use href="#monitor"/></svg>
+          <div><h2>这台 Windows 电脑</h2><small id="state">尚未共享</small></div>
+        </div>
+        <form id="pair">
+          <input id="address" type="hidden">
+          <label>中转密钥<input id="secret" type="password" placeholder="输入中转密钥，仅本次使用" autocomplete="off" minlength="32" required></label>
+          <p>配对成功后，对方可查看画面并操作键鼠。</p>
+          <div class="remember">
+            <label class="checkline"><input id="host-bind" type="checkbox">绑定设备（需双方勾选，不授予无人值守）</label>
+            <input id="host-name" hidden maxlength="32" placeholder="本机名称，如：工作室电脑" aria-label="被控设备名称">
+          </div>
+          <label class="checkline"><input type="checkbox" id="allow-clipboard">允许本次双向同步新复制的文本（不含历史记录）</label>
+          <label class="checkline"><input type="checkbox" id="allow-files">允许本次双向传输文件（每个文件须确认）</label>
+          <label class="checkline"><input type="checkbox" id="allow-sound">允许对方收听系统声音（所有应用，不含麦克风）</label>
+          <div class="tools">
+            <button type="button" id="scan-display" class="light">检测虚拟屏</button>
+            <select id="virtual-display" aria-label="共享范围"><option value="">显示器与窗口</option></select>
+            <small id="virtual-hint">选择已安装驱动提供的虚拟屏时，只共享该屏，不回退到实体桌面。</small>
+          </div>
+          <label class="checkline"><input type="checkbox" id="allow-privacy">启用本机隐私屏（需 Windows 10 2004 或更高版本）</label>
+          <small>配对后本地屏幕仅显示共享提示。按 Ctrl + Shift + F11 立即断开并恢复；本地键鼠仍然有效。</small>
+          <button class="wide" id="start">开启共享</button>
+        </form>
+        <div id="active" hidden>
+          <div id="invite" hidden>
+            <img id="qr" alt="一次性配对码" width="182" height="182">
+            <div><h3>用控制端扫码配对</h3><span id="remaining" role="timer"></span><p>也可以粘贴一次性链接。链接包含密钥，请勿转发。</p><button id="copy" class="light">复制配对链接</button></div>
+          </div>
+          <div id="host-tools" hidden></div>
+          <button id="sound-stop" class="light" hidden>撤销系统声音授权</button>
+          <button id="clip-stop" class="light" hidden>关闭本次文本剪贴板同步</button>
+          <button id="stop" class="wide">停止共享</button>
+        </div>
+        <div id="error"></div>
+      </div>
+    </section>
+    <section id="settings" hidden></section>
+  </main>
+</div>
+<script src="encoder.js"></script>
+<script src="app.js"></script>

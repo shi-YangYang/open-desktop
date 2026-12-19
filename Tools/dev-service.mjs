@@ -1,35 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-
-async function bundleAdmin(run, env, out, watch) {
-  const root = resolve('Cloud/admin')
-  if (!existsSync(`${root}/node_modules/esbuild/package.json`)) {
-    const args = ['--prefix', 'Cloud/admin', 'ci', '--prefer-offline', '--no-audit', '--no-fund']
-    if (process.env.npm_execpath) run(process.execPath, [process.env.npm_execpath, ...args], { env })
-    else if (process.platform === 'win32') run('cmd.exe', ['/d', '/c', 'npm', ...args], { env })
-    else run('npm', args, { env })
-  }
-  const { context } = createRequire(`${root}/package.json`)('esbuild')
-  const build = await context({
-    absWorkingDir: root,
-    entryPoints: ['src/app.tsx', 'src/style.css'],
-    outdir: resolve(out),
-    bundle: true,
-    target: 'es2022',
-    logLevel: 'info',
-    define: { 'process.env.NODE_ENV': '"development"' },
-  })
-  try {
-    await build.rebuild()
-    if (watch) await build.watch()
-    return build
-  } catch (error) {
-    await build.dispose()
-    throw error
-  }
-}
+import { bundleAdmin } from './dev-web.mjs'
 
 export async function service({ run, launch, out, buildOnly, web, port }) {
   // Do not carry a deployed service's keys, listener or release store into local development.

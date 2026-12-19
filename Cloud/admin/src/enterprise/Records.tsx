@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
-import { Button } from '../ui'
+import { Button } from '@ui'
 import { permissions, type Rights } from '../model'
 
 export function describe(rights: Rights) {

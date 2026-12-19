@@ -1,0 +1,46 @@
+.spinner { animation: spin .85s infinite linear; }
+@keyframes spin { to { transform: rotate(1turn); } }
+
+.message {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--tight);
+  font-size: var(--sm);
+  padding: 11px 14px;
+  border-radius: var(--small-radius);
+  overflow-wrap: anywhere;
+}
+.message svg { flex: none; margin-top: 2px; }
+.message[data-variant="destructive"] { background: var(--rose); color: var(--danger); }
+.message[data-variant="warning"] { background: var(--sand); color: var(--amber); }
+.message[data-variant="success"] { background: var(--mint); color: var(--primary-strong); }
+
+.policy-row { display:flex; align-items:center; justify-content:space-between; gap:var(--gap); cursor:pointer; }
+.policy-switch {
+  appearance:none;
+  cursor:pointer;
+  margin:0;
+  padding:3px;
+  width:44px;
+  height:25px;
+  flex:none;
+  border:0;
+  border-radius:30px;
+  background:#a5b4c5;
+}
+.policy-switch::before {
+  content:"";
+  display:block;
+  width:19px;
+  height:19px;
+  background:white;
+  border-radius:50%;
+  box-shadow:0 1px 3px #17364a33;
+  transition:transform .16s ease;
+}
+.policy-switch:checked { background:var(--primary); }
+.policy-switch:checked::before { transform:translateX(19px); }
+.policy-switch:disabled { opacity:.55; cursor:default; }
+@media (prefers-reduced-motion: reduce) {
+  .policy-switch::before { transition:none; }
+}

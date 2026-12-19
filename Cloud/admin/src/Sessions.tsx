@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronRight, Monitor, MonitorOff } from 'lucide-react'
 import { bytes, sessionLabel, states, when, type Session, type SessionState } from './model'
-import { Button, Status } from './ui'
+import { Button, Status } from '@ui'
 
 const tones = { connected: 'success', waiting: 'warning', paired: 'info', reconnecting: 'warning' } as const
 const filters = { all: '全部', ...states }

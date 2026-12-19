@@ -13,8 +13,14 @@ import (
 	"spark-sharkode/Session"
 )
 
-//go:embed panel.html
+//go:embed panel/index.html
 var page []byte
+
+//go:embed panel/dist/app.js
+var panelScript []byte
+
+//go:embed panel/dist/style.css
+var panelStyle []byte
 
 // Only the local, randomly addressed control panel may start a session. No key
 // is saved. Starting, closing the tab or pressing Stop invalidates old work.
@@ -112,8 +118,13 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Call with mu held. Several viewers may coexist; hosting or installing is exclusive.
+func (p *panel) exclusive() bool {
+	return p.link != nil || p.opening || p.confirming || p.update.busy || p.update.installed != ""
+}
+
 func (p *panel) busy() bool {
-	return p.link != nil || p.opening || p.confirming || p.viewers != 0 || p.update.busy || p.update.installed != ""
+	return p.exclusive() || p.viewers != 0
 }
 
 func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, trusted bool, options shareOptions, open func() (*session.Link, error)) {
@@ -211,9 +222,17 @@ func (p *panel) handler(addr, route string) http.Handler {
 		}
 		writeUpdate(w, 200, rows)
 	}))
+	mux.HandleFunc("GET "+route+"app.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(panelScript)
+	})
+	mux.HandleFunc("GET "+route+"style.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Write(panelStyle)
+	})
 	mux.HandleFunc("GET "+route+"{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self' ws://"+addr+"; img-src data: blob:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self' ws://"+addr+"; img-src data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Write(page)
 	})
@@ -273,6 +292,7 @@ func (p *panel) handler(addr, route string) http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		mux.ServeHTTP(w, r)
 	})
 }

@@ -8,6 +8,7 @@ targets:
     platform: iOS
     sources:
       - path: Shared
+        excludes: [Web]
       - path: Phone
         excludes: [Info.plist]
     configFiles:

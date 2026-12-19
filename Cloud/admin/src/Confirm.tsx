@@ -1,5 +1,5 @@
 import { platforms, sessionLabel, type Removal } from './model'
-import { Confirmation, type DialogProps } from './ui'
+import { Confirmation, type DialogProps } from '@ui'
 
 interface ConfirmProps extends DialogProps {
   action: Removal

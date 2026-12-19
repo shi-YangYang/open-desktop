@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { bytes, platforms, type Manifest, type Release, type PublishJob, type UploadProgress } from '../model'
 import { versionIssue } from './preflight'
-import { Button, Dialog, Message, type DialogProps } from '../ui'
+import { Button, Dialog, Message, type DialogProps } from '@ui'
 
 // Validate only what is needed for the preview and file picker. The server
 // verifies the original signed bytes, platform rules and package integrity.

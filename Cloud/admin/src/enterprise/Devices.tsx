@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ShieldCheck, Unlink } from 'lucide-react'
 import { permissions, sessionLabel, when, type AccessChange, type Directory, type Rights } from '../model'
-import { Button, Confirmation, Message, PolicySwitch, Status, type DialogProps } from '../ui'
+import { Button, Confirmation, Message, PolicySwitch, Status, type DialogProps } from '@ui'
 import { describe, usePage } from './Records'
 
 interface DeviceProps {

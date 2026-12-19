@@ -102,6 +102,7 @@ export function Confirmation({
 }
 
 interface SwitchProps {
+  id?: string
   label: string
   description?: string
   checked: boolean
@@ -109,11 +110,11 @@ interface SwitchProps {
   onChange: (checked: boolean) => void
 }
 
-export function PolicySwitch({ label, description, checked, disabled, onChange }: SwitchProps) {
+export function PolicySwitch({ id, label, description, checked, disabled, onChange }: SwitchProps) {
   return (
     <label className="policy-row">
       {description ? <span><strong>{label}</strong><small>{description}</small></span> : label}
-      <input type="checkbox" role="switch" className="policy-switch" aria-label={label}
+      <input id={id} type="checkbox" role="switch" className="policy-switch" aria-label={label}
         checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
     </label>
   )

@@ -20,7 +20,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Keep the wire format in sync with Windows/transfer.js. Neither peer names
+// Keep the wire format in sync with Windows/panel/src/transfer.js. Neither peer names
 // a directory: the local UI owns both the file picker and the save dialog.
 const (
 	fileLimit  = 64 << 20

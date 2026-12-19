@@ -2,7 +2,7 @@
   "name": "spark-sharkode",
   "private": true,
   "scripts": {
-    "build:windows": "go run ./Tools/release windows",
+    "build:windows": "npm run build:panel && go run ./Tools/release windows",
     "dev": "node Tools/dev.mjs",
     "dev:macos": "node Tools/dev.mjs macos",
     "dev:mac": "node Tools/dev.mjs macos",
@@ -11,9 +11,27 @@
     "dev:android": "node Tools/dev.mjs android",
     "dev:ios": "node Tools/dev.mjs ios",
     "dev:web": "node Tools/dev.mjs web",
-    "dev:relay": "node Tools/dev.mjs relay"
+    "dev:relay": "node Tools/dev.mjs relay",
+    "build:web": "tsc --noEmit && npm run build:admin && npm run build:panel",
+    "build:admin": "esbuild Cloud/admin/src/style.css Cloud/admin/src/app.tsx --bundle --minify --target=es2022 --legal-comments=eof --outdir=Cloud/admin/dist",
+    "build:panel": "esbuild Windows/panel/src/style.css Windows/panel/src/app.js --bundle --minify --target=es2022 --legal-comments=eof --outdir=Windows/panel/dist"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "lucide-react": "1.93.0",
+    "motion": "12.43.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "csstype": "3.2.3"
   }
 }

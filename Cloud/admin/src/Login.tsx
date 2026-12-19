@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { Button, Message } from './ui'
+import { Button, Message } from '@ui'
 import { Brand } from './ui/Brand'
 import { RelayArt } from './ui/RelayArt'
 

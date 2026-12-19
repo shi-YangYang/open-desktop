@@ -42,9 +42,6 @@
 .button.remove { min-height: 32px; color: var(--danger); font-size: var(--sm); padding: 5px 11px; }
 .button.remove:hover { background: var(--rose); }
 .button.icon-button { padding: 0; width: 38px; height: 38px; }
-.spinner { animation: spin .85s infinite linear; }
-@keyframes spin { to { transform: rotate(1turn); } }
-
 .badge {
   display: inline-flex;
   align-items: center;
@@ -66,19 +63,6 @@
 .badge-label { display: grid; overflow: hidden; white-space: nowrap; }
 .badge-label span { grid-area: 1/1; }
 
-.message {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--tight);
-  font-size: var(--sm);
-  padding: 11px 14px;
-  border-radius: var(--small-radius);
-  overflow-wrap: anywhere;
-}
-.message svg { margin-top: 2px; }
-.message[data-variant="destructive"] { background: var(--rose); color: var(--danger); }
-.message[data-variant="warning"] { background: var(--sand); color: var(--amber); }
-.message[data-variant="success"] { background: var(--mint); color: var(--primary-strong); }
 .toast {
   position: fixed;
   z-index: 3;
