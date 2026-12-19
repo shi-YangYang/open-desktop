@@ -2,6 +2,8 @@ package session
 
 import (
 	"bytes"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -101,5 +103,44 @@ func TestEncryptedFrameOwnership(t *testing.T) {
 	}
 	if cap(tx.sendBuf) > maxSendCache || cap(tx.sendBuf) < 64<<10 {
 		t.Fatalf("unexpected buffer capacity: %d", cap(tx.sendBuf))
+	}
+}
+
+// The relay streams one WebSocket message in fragments. Only a completed
+// message can be called malformed; a broken transport must allow reconnection.
+func TestInterruptedVideoRead(t *testing.T) {
+	for _, complete := range []bool{false, true} {
+		t.Run(map[bool]string{false: "socket_closed", true: "short_message"}[complete], func(t *testing.T) {
+			tx, rx := localWire(t)
+			writer, err := tx.conn.NextWriter(websocket.BinaryMessage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Flush one full 32 KiB fragment, leaving the rest unsent.
+			part := make([]byte, (32<<10)+1)
+			binary.BigEndian.PutUint32(part, 172015)
+			if _, err := writer.Write(part); err != nil {
+				t.Fatal(err)
+			}
+			if complete {
+				err = writer.Close()
+			} else {
+				err = tx.conn.Close()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			event, err := rx.receive()
+			if event != nil || err == nil {
+				t.Fatal("incomplete frame delivered")
+			}
+			var closed *websocket.CloseError
+			if complete && !errors.Is(err, badPacket) {
+				t.Fatalf("short message: %v, want badPacket", err)
+			}
+			if !complete && !errors.As(err, &closed) {
+				t.Fatalf("socket interruption: %v, want WebSocket close", err)
+			}
+		})
 	}
 }

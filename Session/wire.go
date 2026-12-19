@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -226,6 +227,14 @@ func (w *wire) receive() (*Event, error) {
 	}
 	raw := make([]byte, n+1)
 	if got, readErr := io.ReadFull(r, raw); got != n || readErr != io.ErrUnexpectedEOF {
+		// A socket can close between relay fragments. Discard the partial
+		// picture, but let Link.run reconnect just as it does for a broken
+		// header. A completed message of the wrong length is still fatal.
+		var closed *websocket.CloseError
+		var network net.Error
+		if errors.As(readErr, &closed) || errors.As(readErr, &network) {
+			return nil, readErr
+		}
 		return nil, badPacket
 	}
 	plain, err := w.rx.box.Open(raw[:0], w.rx.nonce(), raw[:n], size[:])
