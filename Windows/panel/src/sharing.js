@@ -72,9 +72,7 @@ export function setupSharing(statusNow,message){
     event.preventDefault();
     if($('allow-privacy').checked&&!confirm('确认本次启用隐私屏？配对后按 Ctrl + Shift + F11 断开恢复。请先记住快捷键。'))return;
     const body=JSON.stringify({server:$('address').value,key:$('secret').value,bindName:takeDeviceName('host'),options:{clipboard:$('allow-clipboard').checked,files:$('allow-files').checked,sound:$('allow-sound').checked,privacy:$('allow-privacy').checked,virtual:$('virtual-display').value}});
-    $('secret').value='';
-    $('virtual-display').value='';
-    $('allow-clipboard').checked=$('allow-files').checked=$('allow-sound').checked=$('allow-privacy').checked=false;
+    event.currentTarget.reset();
     changeShare('start',body);
   };
   for(const op of ['sound-stop','clip-stop','stop'])$(op).onclick=()=>changeShare(op);
@@ -99,7 +97,9 @@ export function setupSharing(statusNow,message){
     showInvite(data,started);
   }
   function clear(){
-    $('secret').value='';
+    // Draft sharing permissions belong to the current account only.
+    $('pair').reset();
+    $('address').value='';
     hostTools('');
     clearInvite();
     message('');
