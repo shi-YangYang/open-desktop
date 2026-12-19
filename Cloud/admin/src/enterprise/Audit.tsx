@@ -1,6 +1,5 @@
-import { type AuditEvent, type HistoryPage } from '../model'
+import { sessionLabel, type AuditEvent, type HistoryPage } from '../model'
 import { Message, Status } from '../ui'
-import { sessionLabel } from '../Sessions'
 import { describe, usePage } from './Records'
 
 const actors: Record<string, string> = {
@@ -35,8 +34,8 @@ export function Audit({ log }: { log: HistoryPage }) {
       {log.writeError && <Message type="error">审计记录写入磁盘失败，请检查服务存储空间和权限。</Message>}
       <section className="card audit-records">
         <div className="section-head"><h2>最近操作 · {log.events.length}</h2>{page.search}</div>
-        <p className="audit-summary">保留最近 {log.limit} 条。客户端仅上报每次会话各类功能的首次使用，不包含按键、文本、文件名或画面内容。</p>
-        {!page.rows.length && <div className="empty"><strong>没有匹配的记录</strong></div>}
+        <p className="audit-summary">仅保留最近 {log.limit} 条，不记录按键、文本、文件名或画面。</p>
+        {!page.rows.length && <div className="empty"><strong>{page.input ? '没有匹配的记录' : '暂无操作记录'}</strong></div>}
         {page.rows.map(e => (
           <article className="audit-row" key={e.id}>
             <time dateTime={e.at}>{dateTime.format(new Date(e.at))}</time>

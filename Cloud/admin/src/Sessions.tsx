@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronRight, Monitor, MonitorOff } from 'lucide-react'
-import { bytes, states, when, type Session, type SessionState } from './model'
+import { bytes, sessionLabel, states, when, type Session, type SessionState } from './model'
 import { Button, Status } from './ui'
 
 const tones = { connected: 'success', waiting: 'warning', paired: 'info', reconnecting: 'warning' } as const
@@ -11,10 +11,6 @@ interface SessionsProps {
   sessions: Session[]
   recent: boolean
   onEnd: (id: string) => void
-}
-
-export function sessionLabel(id: string) {
-  return id.slice(0, 8).toUpperCase()
 }
 
 export function Sessions({ sessions, recent, onEnd }: SessionsProps) {

@@ -72,7 +72,7 @@ export function Publish({ busy, warning, error, close, publish, clearError, rele
     <Dialog warning={warning} title="发布客户端版本" busy={busy} close={close}>
       <form onSubmit={async event => {
         event.preventDefault()
-        if (busy || current.current || !file || !ready) return
+        if (current.current || !file || !ready) return
         const files = new FormData()
         files.append('manifest', file)
         if (installer && manifest.target !== 'ios') files.append('package', installer)

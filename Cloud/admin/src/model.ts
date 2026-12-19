@@ -109,7 +109,7 @@ export interface Overview extends Traffic {
   directory?: Directory
   audit?: HistoryPage
   dingtalk: DingTalk
-  adminExpiresAt?: string
+  adminExpiresAt: string
   started: string
   now: string
   version: string
@@ -140,6 +140,10 @@ export type Command =
   | { kind: 'login'; key: string }
   | { kind: 'logout' }
   | PublishJob
+
+export function sessionLabel(id: string) {
+  return id.slice(0, 8).toUpperCase()
+}
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,

@@ -73,3 +73,48 @@ export function Dialog({ title, busy, close, children, warning }: Omit<DialogPro
     </dialog>
   )
 }
+
+interface ConfirmationProps extends DialogProps {
+  title: string
+  confirm: string
+  cancel?: string
+  danger?: boolean
+  disabled?: boolean
+  proceed: () => void
+  children: ReactNode
+}
+
+export function Confirmation({
+  confirm, cancel = '取消', danger, disabled, proceed, error, children, ...dialog
+}: ConfirmationProps) {
+  return (
+    <Dialog {...dialog}>
+      {children}
+      <Message type="error">{error}</Message>
+      <div className="dialog-actions">
+        <Button disabled={dialog.busy} onClick={dialog.close}>{cancel}</Button>
+        <Button variant={danger ? 'danger' : 'primary'} busy={dialog.busy} disabled={disabled} onClick={proceed}>
+          {confirm}
+        </Button>
+      </div>
+    </Dialog>
+  )
+}
+
+interface SwitchProps {
+  label: string
+  description?: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (checked: boolean) => void
+}
+
+export function PolicySwitch({ label, description, checked, disabled, onChange }: SwitchProps) {
+  return (
+    <label className="policy-row">
+      {description ? <span><strong>{label}</strong><small>{description}</small></span> : label}
+      <input type="checkbox" role="switch" className="policy-switch" aria-label={label}
+        checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
+    </label>
+  )
+}

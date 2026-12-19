@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AdminError, overview, send } from './api'
+import { AdminError, overview, send, unauthorized } from './api'
+import { currentView } from './shell/navigation'
 import type { Command, Overview } from './model'
 import { record, type Sample } from './overview/samples'
 
-type Screen =
-  | { kind: 'loading' | 'offline' }
-  | { kind: 'login' }
-  | { kind: 'ready'; data: Overview; samples: Sample[]; stale: boolean; deadline?: number }
+export interface Dashboard {
+  kind: 'ready'
+  data: Overview
+  samples: Sample[]
+  deadline: number
+  syncError?: string
+}
 
-const unauthorized = (e: unknown) => e instanceof AdminError && e.status === 401
+type Screen = { kind: 'loading' | 'offline' | 'login' } | Dashboard
 
 export function useAdmin() {
+  const [view, setView] = useState(currentView)
   const [screen, setScreen] = useState<Screen>({ kind: 'loading' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -24,30 +29,31 @@ export function useAdmin() {
     setScreen({ kind: 'login' })
   }, [])
 
-  const refresh = useCallback(async (source: 'start' | 'manual' | 'poll' | 'change') => {
+  const refresh = useCallback(async (source: 'start' | 'manual' | 'poll' | 'change' | 'navigate') => {
     if (source === 'poll' && (reading.current || writing.current)) return
     reading.current?.abort()
     const read = new AbortController()
     reading.current = read
+    const page = currentView()
+    setView(page)
     if (source === 'start') setScreen({ kind: 'loading' })
     setRefreshing(source === 'manual')
     try {
       const requested = Date.now()
-      const data = await overview(read.signal, location.hash)
+      const { data, sectionError } = await overview(read.signal, page)
       if (read.signal.aborted) return
       // The server's remaining lifetime avoids relying on synchronized clocks.
-      // Older relays lack the field; for them a 401 still ends the session.
-      const remaining = Date.parse(data.adminExpiresAt ?? '') - Date.parse(data.now)
-      const deadline = Number.isFinite(remaining) ? requested + remaining : undefined
-      if (deadline !== undefined && deadline <= Date.now()) return signOut(true)
+      const deadline = requested + (Date.parse(data.adminExpiresAt) - Date.parse(data.now))
+      if (deadline <= Date.now()) return signOut(true)
       setScreen(old => ({
-        kind: 'ready', data, stale: false, deadline,
+        kind: 'ready', data, deadline, syncError: sectionError,
         samples: record(old.kind === 'ready' ? old.samples : [], data),
       }))
     } catch (e) {
       if (read.signal.aborted) return
       if (unauthorized(e)) signOut(source !== 'start')
-      else setScreen(old => old.kind === 'ready' ? { ...old, stale: true } : { kind: 'offline' })
+      else setScreen(old => old.kind === 'ready'
+        ? { ...old, syncError: '刷新失败，显示上次同步的数据。' } : { kind: 'offline' })
     } finally {
       if (reading.current === read) {
         reading.current = null
@@ -76,16 +82,25 @@ export function useAdmin() {
     return () => reading.current?.abort()
   }, [refresh])
 
+  // Navigation cancels reads, never an in-progress upload. If the hash
+  // changes during a write, apply it once the result has been delivered.
+  useEffect(() => {
+    if (screen.kind === 'login' || busy) return
+    const navigate = () => {
+      if (!writing.current && currentView() !== view) void refresh('navigate')
+    }
+    window.addEventListener('hashchange', navigate)
+    navigate()
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [busy, refresh, screen.kind, view])
+
   useEffect(() => {
     if (screen.kind !== 'ready') return
     const poll = () => { if (!document.hidden) void refresh('poll') }
-    const navigate = () => { if (!writing.current) void refresh('manual') }
-    window.addEventListener('hashchange', navigate)
     const timer = window.setInterval(poll, 5000)
     document.addEventListener('visibilitychange', poll)
     return () => {
       window.clearInterval(timer)
-      window.removeEventListener('hashchange', navigate)
       document.removeEventListener('visibilitychange', poll)
     }
   }, [refresh, screen.kind])
@@ -124,5 +139,6 @@ export function useAdmin() {
     }
   }
 
-  return { screen, refresh, refreshing, submit, busy, error, clearError: () => setError('') }
+  const reload = () => refresh(screen.kind === 'offline' ? 'start' : 'manual')
+  return { screen, view, reload, refreshing, submit, busy, error, clearError: () => setError('') }
 }

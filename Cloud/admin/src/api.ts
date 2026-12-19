@@ -1,4 +1,5 @@
 import type { Command, Overview, PublishJob } from './model'
+import type { View } from './shell/navigation'
 
 export class AdminError extends Error {
   constructor(message: string, readonly status: number) {
@@ -24,27 +25,36 @@ async function request(path: string, options: RequestInit) {
   return response
 }
 
-export async function overview(signal: AbortSignal, pane: string): Promise<Overview> {
+export const unauthorized = (e: unknown) => e instanceof AdminError && e.status === 401
+
+export async function overview(signal: AbortSignal, pane: View): Promise<{ data: Overview; sectionError?: string }> {
   const response = await request('overview', { signal })
   const data = await response.json()
   if (!Array.isArray(data?.sessions) || !Array.isArray(data.releases)
-      || !Number.isFinite(Date.parse(data.now)) || !Number.isFinite(Date.parse(data.started))) {
+      || ![data.now, data.started, data.adminExpiresAt].every(value => Number.isFinite(Date.parse(value)))) {
     throw new Error('服务器响应无效')
   }
-  // Device lists and audit metadata stay out of the normal overview poll.
-  if (pane === '#devices') {
-    const [devices, policy] = await Promise.all(
-      ['devices', 'device-policy'].map(async path => (await request(path, { signal })).json()),
-    )
-    if (!Array.isArray(devices) || typeof policy?.boundOnly !== 'boolean'
-        || !Number.isInteger(policy.revision)) throw new Error('设备策略无效')
-    data.directory = { ...policy, devices }
-  } else if (pane === '#audit') {
-    const audit = await (await request('audit', { signal })).json()
-    if (!Array.isArray(audit?.events)) throw new Error('审计记录无效')
-    data.audit = audit
+  if (pane !== 'devices' && pane !== 'audit') return { data }
+
+  // A failed detail request does not invalidate the session or the overview.
+  try {
+    if (pane === 'devices') {
+      const [devices, policy] = await Promise.all(
+        ['devices', 'device-policy'].map(async path => (await request(path, { signal })).json()),
+      )
+      if (!Array.isArray(devices) || typeof policy?.boundOnly !== 'boolean'
+          || !Number.isInteger(policy.revision)) throw new Error('设备策略无效')
+      data.directory = { ...policy, devices }
+    } else {
+      const audit = await (await request('audit', { signal })).json()
+      if (!Array.isArray(audit?.events)) throw new Error('审计记录无效')
+      data.audit = audit
+    }
+    return { data }
+  } catch (error) {
+    if (signal.aborted || unauthorized(error)) throw error
+    return { data, sectionError: pane === 'devices' ? '设备权限加载失败。' : '操作审计加载失败。' }
   }
-  return data
 }
 
 // Only the multipart transfer needs upload progress. All other requests

@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { ShieldCheck, Unlink } from 'lucide-react'
-import { permissions, when, type AccessChange, type Directory, type Rights } from '../model'
-import { Button, Dialog, Message, Status, type DialogProps } from '../ui'
-import { sessionLabel } from '../Sessions'
+import { permissions, sessionLabel, when, type AccessChange, type Directory, type Rights } from '../model'
+import { Button, Confirmation, Message, PolicySwitch, Status, type DialogProps } from '../ui'
 import { describe, usePage } from './Records'
 
 interface DeviceProps {
@@ -62,6 +61,8 @@ export function Devices({ directory, review, stale }: DeviceProps) {
   )
 }
 
+const rightsKeys = Object.keys(permissions) as (keyof Rights)[]
+
 interface ReviewProps extends DialogProps {
   directory?: Directory
   stale: boolean
@@ -76,12 +77,16 @@ export function AccessDialog({ action, directory, stale, busy, error, warning, c
     : directory?.devices.find(d => d.id === action.device.id)?.revision !== action.device.revision
   const title = action.kind === 'access' ? (action.boundOnly ? '仅允许已绑定设备？' : '恢复一次性邀请？')
     : action.kind === 'revoke' ? '解除设备绑定？' : '编辑设备权限'
-  const unchanged = action.kind === 'policy' && (Object.keys(permissions) as (keyof Rights)[])
+  const unchanged = action.kind === 'policy' && rightsKeys
     .every(key => rights?.[key] === action.device.rights[key])
   const save = () => proceed(action.kind === 'policy' && rights
     ? { kind: 'policy', device: { ...action.device, rights } } : action)
+  const revoke = action.kind === 'revoke'
+  const issue = stale ? '同步失败，请刷新后重试。' : changed ? '权限已变化，请重新打开。' : error
   return (
-    <Dialog title={title} busy={busy} close={close} warning={warning}>
+    <Confirmation title={title} busy={busy} close={close} warning={warning} error={issue}
+      disabled={stale || changed || unchanged} proceed={save} danger={revoke}
+      confirm={revoke ? '确认解除' : '确认保存'}>
       {action.kind === 'access' ? (
         <p className="dialog-text">{action.boundOnly
           ? '所有一次性邀请和通过邀请建立的连接将立即失效。新设备将无法配对。'
@@ -91,15 +96,12 @@ export function AccessDialog({ action, directory, stale, busy, error, warning, c
           <p className="dialog-text">{action.device.viewer} → {action.device.host} · {sessionLabel(action.device.id)}</p>
           {rights && (
             <div className="rights-grid">
-              {(Object.keys(permissions) as (keyof Rights)[]).map(key => (
-                <label className="policy-row" key={key}>
-                  {permissions[key]}
-                  <input type="checkbox" role="switch" className="policy-switch" checked={rights[key]}
-                    disabled={busy || (key !== 'enabled' && !rights.enabled)}
-                    onChange={e => setRights({ ...rights, [key]: e.target.checked })} />
-                </label>
+              {rightsKeys.map(key => (
+                <PolicySwitch key={key} label={permissions[key]} checked={rights[key]}
+                  disabled={busy || (key !== 'enabled' && !rights.enabled)}
+                  onChange={checked => setRights({ ...rights, [key]: checked })} />
               ))}
-              <small>允许不等于自动开启。剪贴板、文件、声音和无人值守仍需本机授权。</small>
+              <small>剪贴板、文件、声音和无人值守仍需本机授权。</small>
             </div>
           )}
           <Message type="warning">{action.kind === 'revoke'
@@ -107,14 +109,6 @@ export function AccessDialog({ action, directory, stale, busy, error, warning, c
             : '保存后会断开此绑定的连接，并清除待处理的请求和无人值守授权。'}</Message>
         </>
       )}
-      <Message type="error">{changed ? '权限已经变化，请关闭并重新打开。' : stale ? '同步失败，请先刷新。' : error}</Message>
-      <div className="dialog-actions">
-        <Button disabled={busy} onClick={close}>取消</Button>
-        <Button variant={action.kind === 'revoke' ? 'danger' : 'primary'} busy={busy}
-          disabled={stale || changed || unchanged} onClick={save}>
-          {action.kind === 'revoke' ? '确认解除' : '确认保存'}
-        </Button>
-      </div>
-    </Dialog>
+    </Confirmation>
   )
 }

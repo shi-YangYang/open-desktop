@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { BadgeCheck, ShieldCheck } from 'lucide-react'
-import { Button, Dialog, Message, Status, type DialogProps } from '../ui'
+import { Button, Confirmation, Message, PolicySwitch, Status, type DialogProps } from '../ui'
 import type { DingTalk, LoginChange } from '../model'
 
 export function LoginPolicy({ data, review }: { data: DingTalk; review: (action: LoginChange) => void }) {
@@ -23,13 +23,8 @@ export function LoginPolicy({ data, review }: { data: DingTalk; review: (action:
         event.preventDefault()
         if (valid && !unchanged) review({ kind: 'dingtalk', enabled, corpId, revision: data.revision })
       }}>
-        <label className="policy-row">
-          <span><strong>启动时验证企业身份</strong>
-            <small>共享端和控制端都需先登录，配对仍需一次性链接。</small>
-          </span>
-          <input type="checkbox" className="policy-switch" role="switch" aria-label="启用钉钉登录"
-            checked={enabled} onChange={event => setEnabled(event.target.checked)} />
-        </label>
+        <PolicySwitch label="启用钉钉登录" description="主控端和被控端启动时均需登录。"
+          checked={enabled} onChange={setEnabled} />
         {enabled && (
           <label className="policy-field">
             <strong>企业 ID（CorpId）</strong>
@@ -45,7 +40,7 @@ export function LoginPolicy({ data, review }: { data: DingTalk; review: (action:
             </div>
           : <Message type="warning">启用前，请在中转服务配置钉钉应用的 Client ID、Client Secret 和 HTTPS 访问地址。</Message>}
         <div className="policy-actions">
-          <small>每 5 分钟发送心跳。登录或续期成功后有效 24 小时，计为一次活跃。</small>
+          <small>每 5 分钟续期，成功后有效期延至 24 小时。</small>
           <Button type="submit" variant="primary" disabled={!valid || unchanged}>保存设置</Button>
         </div>
       </form>
@@ -59,16 +54,14 @@ export function ConfirmLogin({ action, busy, warning, close, error, proceed, cha
   proceed: () => void
 }) {
   return (
-    <Dialog warning={warning} title={action.enabled ? '启用此企业的钉钉登录？' : '关闭钉钉登录？'} busy={busy} close={close}>
+    <Confirmation warning={warning} title={action.enabled ? '启用此企业的钉钉登录？' : '关闭钉钉登录？'}
+      busy={busy} close={close} proceed={proceed} danger={!action.enabled} disabled={changed}
+      error={changed ? '登录设置已变化，请核对新设置。' : error}
+      confirm="确认保存" cancel={changed ? '查看最新设置' : '取消'}>
       <p className="dialog-text">
         {action.enabled ? `仅企业 ${action.corpId} 的成员可登录。` : '客户端将不再验证企业身份。'}
         保存后，现有连接和配对链接都会失效。
       </p>
-      <Message type="error">{changed ? '登录设置已被修改，请关闭并核对最新设置。' : error}</Message>
-      <div className="dialog-actions">
-        <Button disabled={busy} onClick={close}>{changed ? '查看最新设置' : '取消'}</Button>
-        <Button disabled={changed} variant={action.enabled ? 'primary' : 'danger'} busy={busy} onClick={proceed}>确认保存</Button>
-      </div>
-    </Dialog>
+    </Confirmation>
   )
 }
