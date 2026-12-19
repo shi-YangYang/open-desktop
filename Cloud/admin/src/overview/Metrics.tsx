@@ -1,28 +1,33 @@
-import { ArrowDownUp, Clock3, MonitorCheck, ScanLine } from 'lucide-react'
-import { bytes, uptime, type Overview } from '../model'
+import { ArrowDownUp, PackageCheck } from 'lucide-react'
+import { bytes, platforms, uptime, type Overview } from '../model'
+
+function Value({ text }: { text: string }) {
+  return (
+    <dd>
+      {text.split(' ').map((part, i) => /^\d/.test(part)
+        ? <strong key={i}>{part}</strong>
+        : <span key={i}>{part}</span>)}
+    </dd>
+  )
+}
 
 export function Metrics({ data }: { data: Overview }) {
-  const connected = data.sessions.filter(s => s.state === 'connected').length
-  const waiting = data.sessions.filter(s => s.state === 'waiting').length
-  const metrics = [
-    { name: '已连接会话', value: connected, icon: MonitorCheck, color: 'green' },
-    { name: '待配对会话', value: waiting, icon: ScanLine, color: 'blue' },
-    { name: '累计中转流量', value: bytes(data.toViewer + data.toHost), icon: ArrowDownUp, color: 'violet' },
-    { name: '服务运行时间', value: uptime(data), icon: Clock3, color: 'orange' },
-  ]
-
+  const targets = Object.keys(platforms)
+  const live = targets.filter(target => data.releases.some(r => r.live && r.manifest.target === target))
   return (
     <dl className="metrics">
-      {metrics.map(({ name, value, icon: Icon, color }) => (
-        <div className={`card metric ${color}`} key={name}>
-          <dt>{name}<span><Icon size={18} aria-hidden /></span></dt>
-          <dd>
-            {String(value).split(' ').map((part, i) => !isNaN(Number(part.replaceAll(',', '')))
-              ? <strong key={i}>{part}</strong>
-              : <span key={i}>{part}</span>)}
-          </dd>
-        </div>
-      ))}
+      <div className="card metric uptime">
+        <dt>服务运行时间</dt>
+        <Value text={uptime(data)} />
+      </div>
+      <div className="card metric">
+        <dt title="仅统计本次服务启动后的中转流量，不含直连数据">本次中转流量 <span><ArrowDownUp size={19} aria-hidden /></span></dt>
+        <Value text={bytes(data.toViewer + data.toHost)} />
+      </div>
+      <div className="card metric">
+        <dt>已发布平台 <span><PackageCheck size={19} aria-hidden /></span></dt>
+        <dd><strong>{live.length}</strong><span>/ {targets.length}</span></dd>
+      </div>
     </dl>
   )
 }

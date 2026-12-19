@@ -3,10 +3,11 @@
 .all-sessions:hover { color: var(--primary-strong); }
 .filters { display: flex; gap: 4px; flex-wrap: wrap; }
 .filters .button { padding-inline: var(--space); font-size: var(--sm); min-height: 36px; }
-.filters .button[aria-pressed="true"] { color: var(--primary-strong); background: var(--mint); }
+.filters .button[aria-pressed="true"] { color: var(--primary-strong); background: var(--ice); }
 .recoveries { display: block; margin-top: 3px; font-size: var(--xs); color: var(--muted); }
 .filters span { font-size: var(--xs); opacity: .87; }
 .empty { display: grid; justify-items: center; padding: 20px var(--space) 36px; text-align: center; }
+.platform > span, .empty > span { display: grid; place-items: center; border-radius: 11px; }
 .empty > span { width: 48px; height: 48px; border-radius: 16px; background: var(--hover); color: #7389a1; }
 .empty strong { margin: var(--space) 0 4px; }
 .empty small { font-size: var(--sm); }
@@ -18,15 +19,15 @@
   font-size: var(--sm);
   white-space: nowrap;
 }
-.records th, .records td { padding: var(--space); font-weight: 400; border-top: 1px solid var(--divider); }
+.records th, .records td { padding: 9px var(--space); font-weight: 400; border-top: 1px solid var(--divider); }
 .records thead th { background: #f7f9fc; font-size: var(--xs); font-weight: 500; color: var(--muted); }
 .records tr > :first-child { padding-left: var(--pad); }
 .records tr > :last-child { text-align: right; padding-right: var(--pad); }
 .records td:last-child .button { margin-right: -10px; }
-.records tbody tr:hover { background: #fcfdfe; }
+.records tbody tr:hover { background: var(--hover); }
 .session-id, .platform { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--ink); }
 .session-id { font-family: var(--mono); font-size: var(--md); }
-.session-id svg { color: var(--muted); }
+.session-id svg { color: #6e86a9; }
 .release-table { table-layout: fixed; }
 .release-table th:nth-child(1) { width: 26%; }
 .release-table th:nth-child(2) { width: 28%; }
@@ -36,7 +37,7 @@
 .release-table small { display: block; font-weight: 400; margin-top: 2px; }
 .release-table .platform { font-size: var(--md); }
 .platform > span { color: var(--blue); background: var(--ice); width: 37px; height: 37px; flex-shrink: 0; }
-.platform:has(.lucide-smartphone, .lucide-tablet-smartphone) > span { color: var(--primary); background: var(--mint); }
+.platform:has(.lucide-smartphone, .lucide-tablet-smartphone) > span { color: var(--green); background: var(--mint); }
 .release-notes { margin-top: 6px; white-space: pre-wrap; }
 
 @media (max-width: 790px) {

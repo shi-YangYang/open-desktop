@@ -38,7 +38,7 @@ export function Devices({ directory, review, stale }: DeviceProps) {
         {!page.rows.length && (
           <div className="empty"><span><Unlink size={22} aria-hidden /></span>
             <strong>{page.input ? '没有匹配的设备' : '暂无设备绑定'}</strong>
-            {!page.input && <small>共享时双方都选择绑定，才会在这里显示。</small>}
+            {!page.input && <small>配对后双方确认绑定的设备会显示在这里。</small>}
           </div>
         )}
         {page.rows.map(d => (

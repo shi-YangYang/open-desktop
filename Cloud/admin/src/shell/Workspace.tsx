@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { Clock3, Plus, RefreshCw } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { activePage, views } from './navigation'
@@ -9,6 +9,7 @@ import type { AccessChange, Command, LoginChange, Removal } from '../model'
 import type { Dashboard, useAdmin } from '../useAdmin'
 import { Button, Message, Spinner, Status } from '@ui'
 import { Metrics } from '../overview/Metrics'
+import { SessionMix } from '../overview/SessionMix'
 import { TrafficChart } from '../overview/TrafficChart'
 import { Sessions } from '../Sessions'
 import { Confirm } from '../Confirm'
@@ -24,6 +25,10 @@ const time = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: fal
 export function Workspace({ screen, view, submit, reload, refreshing, busy, error, clearError }: WorkspaceProps) {
   const [dialog, setDialog] = useState<Panel>()
   const [notice, setNotice] = useState('')
+
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+  }, [view])
 
   useEffect(() => {
     if (!notice) return
@@ -54,7 +59,7 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
   const dialogProps = { busy, error, warning, close: () => show() }
   return (
     <div className="console">
-      <Sidebar view={view} version={data.version} loginUntil={loginUntil} busy={busy && !dialog} logout={() => submit({ kind: 'logout' })} />
+      <Sidebar view={view} total={data.sessions.length} version={data.version} loginUntil={loginUntil} busy={busy && !dialog} logout={() => submit({ kind: 'logout' })} />
       <main className="workspace" inert={busy && !dialog}>
         <header>
           <div className="page-title">
@@ -62,7 +67,7 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
             <Status tone={syncError ? 'warning' : 'success'}>{syncError ? '同步失败' : '服务在线'}</Status>
           </div>
           <div className="toolbar">
-            <small><Clock3 aria-hidden size={14} />{time.format(new Date(data.now))} 更新</small>
+            <small><Clock3 aria-hidden size={14} />更新于 {time.format(new Date(data.now))}</small>
             <Button
               id="reload" className="icon-button" aria-label="刷新" title="刷新"
               onClick={reload} busy={refreshing}
@@ -84,7 +89,13 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
         )}
         {!dialog && warning && <Message type="warning">{warning}</Message>}
         {!dialog && <Message type="error">{error}</Message>}
-        {overview && <><Metrics data={data} /><TrafficChart samples={samples} /></>}
+        {overview && <>
+          <Metrics data={data} />
+          <div className="overview-charts">
+            <TrafficChart samples={samples} />
+            <SessionMix sessions={data.sessions} />
+          </div>
+        </>}
         {activePage(view) === 'settings' && (
           <nav className="settings-tabs" aria-label="设置分类">
             <a href="#settings" aria-current={view === 'settings' ? 'page' : undefined}>登录管理</a>
@@ -101,7 +112,6 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
         )}
         {view === 'releases' && <Releases data={data} withdraw={show} />}
         {(overview || view === 'sessions') && <Sessions sessions={data.sessions} recent={overview} onEnd={id => show({ kind: 'end', id })} />}
-        {overview && <small className="caption">仅统计本次服务启动后的中转流量，不含直连数据。</small>}
       </main>
       {notice && <div className="toast"><Message type="success">{notice}</Message></div>}
       {dialog && (dialog.kind === 'publish'

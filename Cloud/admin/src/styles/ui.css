@@ -1,14 +1,3 @@
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--ink);
-  font-size: 19px;
-  font-weight: 730;
-  letter-spacing: -.045em;
-  white-space: nowrap;
-}
-
 .card {
   min-width: 0;
   background: var(--surface);
@@ -31,7 +20,7 @@
   transition: background-color .16s, color .16s, border-color .16s;
 }
 .button:disabled { opacity: .57; }
-.button.primary { color: white; background: var(--primary); box-shadow: 0 2px 4px #00645f16; }
+.button.primary { color: white; background: var(--primary); box-shadow: 0 2px 4px #2858d921; }
 .button.primary:enabled:hover { background: var(--primary-strong); }
 .button.outline { background: var(--surface); border: var(--border); box-shadow: var(--shadow); }
 .button.outline:enabled:hover, .button.ghost:enabled:hover { color: var(--ink); background: var(--hover); }
@@ -55,7 +44,7 @@
   transition: background-color .2s, color .2s;
 }
 .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.badge[data-status="success"] { background: var(--mint); color: var(--primary-strong); }
+.badge[data-status="success"] { background: var(--mint); color: var(--green); }
 .badge[data-status="success"]::before { background: #08a38d; }
 .badge[data-status="warning"] { background: var(--sand); color: var(--amber); }
 .badge[data-status="info"] { background: var(--ice); color: var(--blue); }
@@ -113,7 +102,7 @@ dialog input::file-selector-button {
   margin-right: var(--space);
   padding: 6px 12px;
   color: var(--primary-strong);
-  background: var(--mint);
+  background: var(--ice);
   border-radius: 7px;
   border: 0;
   font: inherit;

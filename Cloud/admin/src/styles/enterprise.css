@@ -3,8 +3,13 @@
   align-items: center;
   gap: var(--tight);
 }
+.access-summary {
+  background: linear-gradient(102deg, #edf4ff, #f7fbff 70%, #e7f9fc);
+  border-color: #d6e5fe;
+}
+.access-summary > div { flex: 1 1 330px; }
 .access-summary h2 svg { color: var(--primary); }
-.access-summary small { margin-top: 6px; }
+.access-summary small { display: block; margin-top: 6px; }
 .finder {
   border: var(--border);
   border-radius: var(--small-radius);
@@ -38,11 +43,6 @@
 .audit-summary { padding: 0 var(--pad) var(--gap); }
 @media (max-width: 960px) {
   .device-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space); }
-  .sidebar a { white-space: nowrap; }
-}
-@media (min-width: 801px) and (max-width: 1030px) {
-  .sidebar { grid-template-columns: 1fr auto auto; }
-  .sidebar a { font-size: var(--sm); padding-inline: 6px; }
 }
 @media (max-width: 720px) {
   .audit-row { grid-template-columns: minmax(0,1fr) auto; gap: var(--tight); }
@@ -51,8 +51,4 @@
   .device-row > div:nth-child(3), .device-actions { grid-column: 1/-1; }
   .finder { width: 100%; }
   .finder input { flex: 1; }
-}
-@media (max-width: 540px) {
-  .sidebar a { flex-direction: column; font-size: var(--xs); gap: 4px; }
-  .sidebar nav { gap: 2px; }
 }
