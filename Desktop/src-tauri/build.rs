@@ -134,6 +134,10 @@ fn main() {
             println!("cargo:rustc-link-lib=resolv");
         }
         "windows" => {
+            // MinGW's cgo thread startup references the out-of-line fprintf symbol.
+            if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+                println!("cargo:rustc-link-lib=legacy_stdio_definitions");
+            }
             for lib in [
                 "winmm", "bcrypt", "ws2_32", "userenv", "ntdll", "iphlpapi", "advapi32", "crypt32",
             ] {
