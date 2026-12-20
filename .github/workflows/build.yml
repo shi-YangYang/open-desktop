@@ -192,7 +192,7 @@ jobs:
         env:
           VERSION_CODE: ${{ needs.check.outputs.android_code }}
         run: |
-          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'cmake;3.22.1' 'ndk;29.0.14206865'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0' 'cmake;3.22.1' 'ndk;29.0.14206865'
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           bash Mobile/prepare.sh
           npm --prefix Mobile run typecheck

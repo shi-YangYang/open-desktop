@@ -65,7 +65,7 @@ jobs:
           digest-mismatch: error
       - name: Prepare signing tools without secrets
         run: |
-          sdkmanager 'build-tools;35.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
           printf '%s\n' "$VERSION" > Update/version.txt
           go build -o "$RUNNER_TEMP/sign-desktop" ./Tools/release
           printf '%s\n' "$ANDROID_VERSION" > Update/version.txt
