@@ -127,6 +127,9 @@ jobs:
           "SPARK_GO_CC=$compiler" >> $env:GITHUB_ENV
       - name: Test and build Windows x64
         if: matrix.target == 'windows-amd64'
+        env:
+          # link.exe rejects the .pdata in Go's Windows C archive (LNK1223).
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
         run: |
           CC="$SPARK_GO_CC" go test ./Desktop/core
           go run ./Tools/release windows
