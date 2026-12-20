@@ -17,6 +17,9 @@ final class Viewer: ObservableObject {
     @Published private(set) var listening = false
     @Published private(set) var readOnly = false
     @Published private(set) var inputPaused = false
+    #if os(iOS)
+    lazy var touch = ScreenTouch { [weak self] in self?.send($0) }
+    #endif
     @Published private(set) var binding = ""
     let clipboard = ClipboardBridge()
     let files = FileBridge()
@@ -46,6 +49,17 @@ final class Viewer: ObservableObject {
     private var selection = UUID()
     private var inputEpoch = UUID()
 
+    private func bind(_ link:Transport, name:String) {
+        Task {
+            do {
+                try await link.bind(name)
+                if socket === link { binding = "已绑定" }
+            } catch {
+                if socket === link { self.error = "本次未绑定：" + error.localizedDescription }
+            }
+        }
+    }
+
     func connect(_ text:String, onlyRelay:Bool, name:String = "", device:DeviceRow? = nil) {
         guard !active else { return }
         #if os(macOS)
@@ -67,19 +81,6 @@ final class Viewer: ObservableObject {
                     try Task.checkCancellation()
                     switch event.kind {
                     case "connected":
-                        if !pendingName.isEmpty {
-                            let request = pendingName
-                            pendingName = ""
-                            binding = "等待对方确认绑定…"
-                            Task {
-                                do {
-                                    try await link.bind(request)
-                                    if socket === link { binding = "已绑定" }
-                                } catch {
-                                    if socket === link { binding = ""; self.error = "本次未绑定：" + error.localizedDescription }
-                                }
-                            }
-                        }
                         canSuspend=false;suspended=false
                         online = true
                         error = ""
@@ -106,6 +107,11 @@ final class Viewer: ObservableObject {
                             case "clipState","clipText":
                                 if let clip = try? event.decode(ClipMessage.self) { _ = clipboard.handle(clip) }
                             case "hello":
+                                // Hosts predating this hint still use the mutual binding handshake.
+                                if !pendingName.isEmpty {
+                                    if msg["bindDevice"] as? Bool != false {bind(link,name:pendingName)}
+                                    pendingName = ""
+                                }
                                 clipboard.configure(link,host:false,allowed:msg["clipboard"] as? Bool == true)
                                 canSuspend = msg["suspend"] as? Bool == true
                                 if !visibleTab {activateTab(false)}
@@ -192,6 +198,11 @@ final class Viewer: ObservableObject {
             }
             guard let picture else {throw LinkError("无法解码当前画面。")}
             if epoch == selection, socket === link, !Task.isCancelled {
+                #if os(iOS)
+                if current?.instance != info.instance || image?.width != picture.width || image?.height != picture.height {
+                    touch.reset()
+                }
+                #endif
                 image = picture
                 current = info
                 let route = event.kind == "directFrame" ? "直连" : "中转"
@@ -270,6 +281,9 @@ final class Viewer: ObservableObject {
     }
 
     private func cancelInput() {
+        #if os(iOS)
+        touch.reset()
+        #endif
         inputEpoch = UUID()
         sender?.cancel()
         sender = nil
@@ -354,23 +368,18 @@ enum DesktopPreset: String, CaseIterable {
         return next
     }
 }
-#endif
 
 struct Controller: View {
     @ObservedObject var model: Viewer
     let compact: Bool
     @EnvironmentObject private var account: AccessModel
     @State private var link = ""
-    @State private var relayOnly = false
-    @State private var binding = BindChoice()
+    @EnvironmentObject private var connection: ConnectionOptions
     @State private var text = ""
-    @State private var scanning = false
     @State private var mode = Mode.click
-    #if os(macOS)
     @State private var viewport = LocalViewport()
     @State private var focusPicture = false
     @State private var findingSource = false
-    #endif
     @Environment(\.scenePhase) private var scene
 
     private enum Mode: String, CaseIterable {
@@ -380,62 +389,14 @@ struct Controller: View {
         VStack(spacing:10) {
             if model.active {
                 HStack {
-                    Menu {
-                        #if os(macOS)
-                        if model.targets.count>1 {
-                            Button("查找画面…",systemImage:"magnifyingglass"){findingSource=true}
-                            Divider()
-                        }
-                        #endif
-                        ForEach(model.targets) { target in
-                            Button { model.select(target) } label: {
-                                Label(target.title.isEmpty ? target.app : "\(target.app) · \(target.title)",
-                                      systemImage:target.isDisplay ? "display" : "macwindow")
-                            }
-                        }
-                        Divider()
-                        Button("刷新列表") {model.refresh()}
-                    } label: {Label("画面",systemImage:"display")}
-                    .disabled(!model.online)
-                    if model.canTune {pictureMenu}
-                    ClipboardTools(bridge:model.clipboard)
-                    if model.supportsSound {
-                        Button {model.toggleSound()} label:{Image(systemName:model.listening ? "speaker.wave.2" : "speaker.slash")}
-                            .accessibilityLabel(model.listening ? "停止收听" : "收听系统声音")
-                    }
+                    sessionTools
                     Spacer()
-                    VStack(spacing:2) {
-                        Text(model.status)
-                        if !model.binding.isEmpty { Text(model.binding) }
-                        #if os(macOS)
-                        if !model.trend.samples.isEmpty {
-                            DesktopTrendButton(trend:model.trend).equatable()
-                        }
-                        #else
-                        if !model.statistics.isEmpty { Text(model.statistics) }
-                        #endif
-                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).minimumScaleFactor(0.7)
+                    sessionStatus(.center)
                     Spacer()
-                    Button("结束本次", role:.destructive) {text="";model.disconnect()}
+                    endSession
                 }
                 FileTools(bridge:model.files)
-                ZStack {
-                    Color.black
-                    if !model.pictureIssue.isEmpty {
-                        VStack(spacing:12) {
-                            Image(systemName:"display.trianglebadge.exclamationmark").font(.title2)
-                            Text(model.pictureIssue).font(.callout).multilineTextAlignment(.center).lineLimit(4)
-                            HStack {
-                                if model.canRetry {
-                                    Button("重试画面") { model.select(model.selected) }.buttonStyle(.borderedProminent)
-                                }
-                                Button("刷新列表") { model.refresh() }.buttonStyle(.bordered)
-                            }
-                        }.foregroundStyle(.white).tint(.blue).padding()
-                    } else if let image = model.image { canvas(image) }
-                    else { ProgressView().tint(.white) }
-                }.frame(maxWidth:.infinity,maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:10))
-                #if os(macOS)
+                remotePicture.frame(maxWidth:.infinity,maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:10))
                 HStack {
                     DesktopZoomTools(viewport:$viewport,browsing:model.readOnly || model.inputPaused)
                         .disabled(model.image == nil)
@@ -467,43 +428,9 @@ struct Controller: View {
                     }
                 }
                 if !model.readOnly && !model.inputPaused && !focusPicture {inputBar.disabled(model.image == nil)}
-                #else
-                if model.readOnly { Label("仅查看 · 已禁用键鼠",systemImage:"eye") }
-                else { inputBar.disabled(model.image == nil) }
-                #endif
             } else {
-                ScrollView {
-                    FeatureCard(compact:compact) {
-                        PanelTitle(icon:"rectangle.connected.to.line.below",title:"连接电脑",detail:"使用被控电脑生成的一次性配对链接。")
-                        Divider()
-                        VStack(alignment:.leading,spacing:10) {
-                            Text("配对链接").font(.headline)
-                            SecureField("spark-sharkode://…",text:$link).sparkInput()
-                                .onSubmit { if !link.isEmpty {connect()} }
-                        }
-                        BindingFields(choice:$binding)
-                        Toggle("仅使用中转",isOn:$relayOnly).toggleStyle(.switch)
-                        Text(relayOnly ? "画面和操作通过中转服务传输。" : "优先尝试 P2P 直连，无法直连时自动使用中转。")
-                            .foregroundStyle(SparkStyle.muted).font(.callout).fixedSize(horizontal:false,vertical:true)
-                        Button(binding.enabled ? "连接并绑定" : "仅连接本次") { connect() }.disabled(link.isEmpty || !binding.valid).buttonStyle(SparkButtonStyle())
-                        QuickDevices { row,code in
-                            binding = BindChoice()
-                            model.connect(code,onlyRelay:relayOnly,device:row)
-                        }
-                        #if os(iOS)
-                        if Scanner.supported {
-                            Button("扫描二维码",systemImage:"qrcode.viewfinder"){scanning=true}
-                                .frame(maxWidth:.infinity)
-                                .sheet(isPresented:$scanning) {
-                                    Scanner { value in
-                                        scanning = false
-                                        if let value {link = value}
-                                        else {model.error = "未能打开相机，请粘贴配对链接。"}
-                                    }
-                                }
-                        }
-                        #endif
-                    }.padding(compact ? 14 : 30).frame(maxWidth:730).frame(maxWidth:.infinity)
+                DesktopHome(link:$link,connect:connect) { row,code in
+                    model.connect(code,onlyRelay:connection.relayOnly,device:row)
                 }
             }
             if !model.error.isEmpty {
@@ -521,7 +448,6 @@ struct Controller: View {
             }
         }
         .onDisappear { if model.active {model.disconnect()} }
-        #if os(macOS)
         .sheet(isPresented:$findingSource) {
             DesktopSourcePicker(targets:model.targets,selected:model.selected) { target in
                 guard model.active,model.online,model.visibleTab else{return}
@@ -536,24 +462,74 @@ struct Controller: View {
             if !active {viewport=LocalViewport();focusPicture=false;findingSource=false;text=""}
         }
         .onChange(of:model.visibleTab) {_,visible in if !visible {focusPicture=false;findingSource=false;text=""} }
-        #endif
-        #if os(iOS)
-        .onChange(of:scene) { _,phase in
-            if phase == .background,model.active {text="";model.disconnect("已在后台结束本次远控。")}
-        }
-        #endif
     }
 
     private func connect() {
-        guard binding.valid else {return}
-        model.connect(link,onlyRelay:relayOnly,name:binding.value)
-        binding = BindChoice()
+        guard connection.validName else {return}
+        model.connect(link,onlyRelay:connection.relayOnly,name:connection.displayName)
         link = ""
     }
 
+    @ViewBuilder private var sessionTools: some View {
+        Menu {
+            if model.targets.count>1 {
+                Button("查找画面…",systemImage:"magnifyingglass"){findingSource=true}
+                Divider()
+            }
+            ForEach(model.targets) { target in
+                Button { model.select(target) } label: {
+                    Label(target.title.isEmpty ? target.app : "\(target.app) · \(target.title)",
+                          systemImage:target.isDisplay ? "display" : "macwindow")
+                }
+            }
+            Divider()
+            Button("刷新列表") {model.refresh()}
+        } label: {Label("画面",systemImage:"display")}
+        .disabled(!model.online)
+        if model.canTune {pictureMenu}
+        ClipboardTools(bridge:model.clipboard)
+        if model.supportsSound {
+            Button {model.toggleSound()} label:{Image(systemName:model.listening ? "speaker.wave.2" : "speaker.slash")}
+                .accessibilityLabel(model.listening ? "停止收听" : "收听系统声音")
+        }
+    }
+
+    private func sessionStatus(_ alignment:HorizontalAlignment) -> some View {
+        VStack(alignment:alignment,spacing:2) {
+            Text(model.status)
+            if !model.binding.isEmpty { Text(model.binding) }
+            if !model.trend.samples.isEmpty {
+                DesktopTrendButton(trend:model.trend).equatable()
+            }
+        }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).minimumScaleFactor(0.7)
+    }
+
+    private var endSession: some View {
+        Button("结束本次", role:.destructive) {text="";model.disconnect()}
+    }
+
+    private var remotePicture: some View {
+        ZStack {
+            Color.black
+            if !model.pictureIssue.isEmpty {
+                VStack(spacing:12) {
+                    Image(systemName:"display.trianglebadge.exclamationmark").font(.title2)
+                    Text(model.pictureIssue).font(.callout).multilineTextAlignment(.center).lineLimit(4)
+                    HStack {
+                        if model.canRetry {
+                            Button("重试画面") { model.select(model.selected) }.buttonStyle(.borderedProminent)
+                        }
+                        Button("刷新列表") { model.refresh() }.buttonStyle(.bordered)
+                    }
+                }.foregroundStyle(.white).tint(.blue).padding()
+            } else if let image = model.image { canvas(image) }
+            else { ProgressView().tint(.white) }
+        }
+    }
+
+
     private var pictureMenu: some View {
         Menu {
-            #if os(macOS)
             Section("快捷应用 · 长边 / 帧率上限 · 保留编码") {
                 ForEach(DesktopPreset.allCases,id:\.self){preset in
                     let next=preset.applying(to:model.settings)
@@ -564,7 +540,6 @@ struct Controller: View {
                 }
             }
             Divider()
-            #endif
             Picker("画质",selection:$model.settings.quality){
                 ForEach(RemoteQuality.allCases,id:\.self) {q in Text(q.label).tag(q)}
             }
@@ -630,30 +605,11 @@ struct Controller: View {
     }
 
     private func canvas(_ picture:CGImage)->some View {
-        #if os(macOS)
         let browsing = model.inputPaused || model.readOnly
         return DesktopCanvas(picture:picture,viewport:$viewport,browsing:browsing,moving:mode == .move,
                       move:{model.send(.pointerMove($0.x,$0.y))},
                       finish:{finishDrag($0.x,$0.y,$1.x,$1.y)})
             .id(browsing).id(focusPicture)
-        #else
-        GeometryReader { proxy in
-            let size = proxy.size
-            let scale = min(size.width/CGFloat(picture.width),size.height/CGFloat(picture.height))
-            let w = CGFloat(picture.width)*scale, h = CGFloat(picture.height)*scale
-            Image(decorative:picture,scale:1).resizable()
-                .frame(width:w,height:h).contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance:0).onChanged { drag in
-                    if mode == .move, w>0,h>0 {
-                        model.send(.pointerMove(min(1,max(0,drag.location.x/w)),min(1,max(0,drag.location.y/h))))
-                    }
-                }.onEnded {drag in
-                    guard w>0,h>0 else {return}
-                    let x=min(1,max(0,drag.startLocation.x/w)), y=min(1,max(0,drag.startLocation.y/h))
-                    let endX=min(1,max(0,drag.location.x/w)),endY=min(1,max(0,drag.location.y/h))
-                    finishDrag(x,y,endX,endY)
-                }).position(x:size.width/2,y:size.height/2)
-        }
-        #endif
     }
 }
+#endif

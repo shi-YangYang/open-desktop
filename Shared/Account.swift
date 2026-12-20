@@ -170,11 +170,11 @@ private struct LoginPage: View {
         VStack(alignment:.leading,spacing:16) {
             Text(step == "server" ? "连接服务" : step == "login" ? "钉钉登录" : "确认登录")
                 .font(.system(size:26,weight:.bold)).foregroundStyle(SparkStyle.ink)
-            Text(step == "server" ? (account.fixed ? "连接内置中转服务" : "输入中转地址，或粘贴电脑端的配对链接。") :
+            Text(step == "server" ? (account.fixed ? "连接远程桌面服务" : "输入中转地址，或粘贴电脑端的配对链接。") :
                     step == "login" ? "请使用所属企业的钉钉账号登录。" : "在浏览器完成钉钉授权，输入页面显示的 8 位确认码。")
                 .font(.system(size:14)).foregroundStyle(SparkStyle.muted).fixedSize(horizontal:false,vertical:true)
             if step == "server" && !account.fixed {
-                TextField("https://desk.example.org",text:$account.address)
+                TextField("HTTPS 中转地址",text:$account.address)
                     .textContentType(.URL)
                     #if os(iOS)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -187,21 +187,18 @@ private struct LoginPage: View {
                 if !account.invitation.isEmpty {
                     Label("已读取配对链接",systemImage:"checkmark.circle.fill").foregroundStyle(SparkStyle.green)
                 }
-            } else {
-                Label(account.fixed ? account.bundled : account.server,systemImage:"network").font(.callout).foregroundStyle(SparkStyle.muted)
-                if step == "confirm" {
-                    if account.state.confirmExpiresAt > 0 {
-                        let deadline = Date(timeIntervalSince1970: Double(account.state.confirmExpiresAt))
-                        Label("请在 \(deadline.formatted(date: .omitted, time: .standard)) 前确认",systemImage:"clock")
-                            .font(.callout.monospacedDigit()).foregroundStyle(SparkStyle.muted)
-                    }
-                    TextField("8 位确认码",text:$code)
-                        .textContentType(.oneTimeCode)
-                        #if os(iOS)
-                        .keyboardType(.numberPad)
-                        #endif
-                        .sparkInput().onSubmit(submit)
+            } else if step == "confirm" {
+                if account.state.confirmExpiresAt > 0 {
+                    let deadline = Date(timeIntervalSince1970: Double(account.state.confirmExpiresAt))
+                    Label("请在 \(deadline.formatted(date: .omitted, time: .standard)) 前确认",systemImage:"clock")
+                        .font(.callout.monospacedDigit()).foregroundStyle(SparkStyle.muted)
                 }
+                TextField("8 位确认码",text:$code)
+                    .textContentType(.oneTimeCode)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                    .sparkInput().onSubmit(submit)
             }
             if !account.message.isEmpty {
                 Text(account.message).font(.callout).foregroundStyle(Color.red).fixedSize(horizontal:false,vertical:true)

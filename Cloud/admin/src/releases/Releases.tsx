@@ -4,8 +4,8 @@ import { Button, Status } from '@ui'
 
 const icons = {
   'darwin-arm64': Laptop,
-  'darwin-amd64': Laptop,
   'windows-amd64': Monitor,
+  'linux-amd64': Monitor,
   'android-arm64': Smartphone,
   ios: TabletSmartphone,
 }

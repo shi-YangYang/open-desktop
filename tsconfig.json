@@ -13,5 +13,5 @@
     "jsx": "react-jsx",
     "noEmit": true
   },
-  "include": ["Cloud/admin/src", "Windows/panel/src", "Shared/Web"]
+  "include": ["Cloud/admin/src", "Desktop/ui/src", "Shared/Web"]
 }

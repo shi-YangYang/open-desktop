@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ShieldCheck, Unlink } from 'lucide-react'
 import { permissions, sessionLabel, when, type AccessChange, type Directory, type Rights } from '../model'
-import { Button, Confirmation, Message, PolicySwitch, Status, type DialogProps } from '@ui'
+import { Button, Confirmation, PolicySwitch, Status, type DialogProps } from '@ui'
 import { describe, usePage } from './Records'
 
 interface DeviceProps {
@@ -104,9 +104,9 @@ export function AccessDialog({ action, directory, stale, busy, error, warning, c
               <small>剪贴板、文件和声音按本次连接设置。</small>
             </div>
           )}
-          <Message type="warning">{action.kind === 'revoke'
+          <p className="dialog-text">{action.kind === 'revoke'
             ? '连接将立即断开并撤销授权。再次连接需要双方重新配对。'
-            : '保存后会断开此绑定的连接，并清除待处理的请求和心跳续期。'}</Message>
+            : '保存后会断开此绑定的连接，并清除待处理的请求和心跳续期。'}</p>
         </>
       )}
     </Confirmation>

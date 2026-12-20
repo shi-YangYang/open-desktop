@@ -5,11 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 桌面版本和 Release 标签（如 1.2.3，不带 v）
+        description: 桌面版本和 Release 标签（不带 v）
         type: string
         required: true
+        default: '0.1.0'
       android_version:
-        description: Android 版本（如 2.8.14，留空跟随桌面版本）
+        description: Android 版本（留空跟随桌面版本）
         type: string
         required: false
       notes:
@@ -115,8 +116,9 @@ jobs:
           tag="v$VERSION"
           files=(SHA256SUMS)
           for file in "$VERSION-windows-amd64.exe" "$VERSION-darwin-arm64.dmg" \
-                      "$VERSION-darwin-amd64.dmg" "$ANDROID_VERSION-android-arm64.apk"; do
-            files+=("spark-sharkode-$file" "spark-sharkode-$file.json")
+                      "$VERSION-linux-amd64.deb" \
+                      "$ANDROID_VERSION-android-arm64.apk"; do
+            files+=("open-desktop-$file" "open-desktop-$file.json")
           done
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum --check SHA256SUMS
@@ -128,8 +130,8 @@ jobs:
             echo "::error::$tag 已有标签或 Release，请使用新版本号或先处理原草稿"
             exit 1
           fi
-          printf '%s\n\nWindows / macOS: %s · Android: %s\n' "$NOTES" "$VERSION" "$ANDROID_VERSION" > "$RUNNER_TEMP/notes.md"
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "spark-sharkode $tag" \
+          printf '%s\n\nWindows / macOS / Ubuntu: %s · Android: %s\n' "$NOTES" "$VERSION" "$ANDROID_VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Open Desktop $tag" \
             --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"
           gh release view "$tag" --json isDraft,targetCommitish,assets,url |
             jq -er --arg sha "$GITHUB_SHA" --args '

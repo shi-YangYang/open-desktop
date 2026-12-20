@@ -2,24 +2,10 @@ import Foundation
 import AVFoundation
 import ScreenCaptureKit
 
-struct DesktopHello: Encodable {
-    let type = "hello"
-    let tune = true
-    let suspend = true
-    let sound:Bool
-    let readOnly:Bool
-    let clipboard:Bool
-}
-
-private struct SoundPacket: Encodable {
-    let type = "audio"
-    let data:Data
-}
-
 // Audio-only output from the system mix. No AVCaptureDevice or input device.
 // Keep at most two unsent blocks; the display and input paths have priority.
 final class SystemSound: NSObject, SCStreamOutput, @unchecked Sendable {
-    private let socket: Transport
+    let id:UInt64
     private let queue = DispatchQueue(label:"spark.system-audio",qos:.userInitiated)
     private var stream:SCStream?
     private let pending = DispatchSemaphore(value:2)
@@ -29,7 +15,7 @@ final class SystemSound: NSObject, SCStreamOutput, @unchecked Sendable {
     private let lock=NSLock()
     private var stopped=false
 
-    init(_ socket:Transport){self.socket=socket}
+    init(_ id:UInt64){self.id=id}
     @MainActor func start() async throws {
         let list=try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true)
         try Task.checkCancellation()
@@ -77,12 +63,14 @@ final class SystemSound: NSObject, SCStreamOutput, @unchecked Sendable {
                 let sign=x<0 ? 128 : 0
                 block.append(~UInt8(sign | (exp<<4) | ((signal>>(exp+3)) & 15)))
                 if block.count==640 {
-                    let packet=SoundPacket(data:block);block=Data()
+                    let packet=block;block=Data()
                     if pending.wait(timeout:.now()) == .success {
                         Task { [self] in
                             defer {pending.signal()}
                             guard !lock.withLock({stopped}) else{return}
-                            try? await socket.send("aux",json:packet)
+                            packet.withUnsafeBytes { bytes in
+                                SparkMacAudio(id, UnsafeMutableRawPointer(mutating:bytes.baseAddress), Int32(bytes.count))
+                            }
                         }
                     }
                 }

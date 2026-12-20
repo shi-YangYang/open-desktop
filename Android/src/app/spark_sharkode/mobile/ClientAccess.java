@@ -3,217 +3,167 @@ package app.spark_sharkode.mobile;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputFilter;
-import android.text.InputType;
-import android.view.Gravity;
-import android.view.View;
-import android.widget.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONException;
 import org.json.JSONObject;
 import session.Account;
 import session.Session;
 
-/** The Go account validates the login; the UI only receives its display state. */
+/** Login tokens, server identity and DingTalk redirects never enter the React tree. */
 final class ClientAccess {
-    final Account account=new Account();
-    private final String bundled=Session.bundledRelay();
-    private final boolean fixed=!bundled.isEmpty();
-    final ScrollView page;
+    final Account account = new Account();
+    private final String bundled = Session.bundledRelay();
+    private final boolean fixed = !bundled.isEmpty();
     private final Main host;
     private final SharedPreferences settings;
-    private final ExecutorService work=Executors.newSingleThreadExecutor();
-    private final Handler ui=new Handler(Looper.getMainLooper());
-    private final TextView heading,detail,message;
-    private final EditText field;
-    private final Button submit,retry,switchServer,scan;
-    private String phase="server",invitation="",server="";
-    private boolean busy,closed,authenticated,paused,retrying;
-    private long expiresAt,confirmExpiresAt;
-    private final Runnable poll=()->run("status","");
+    private final ConnectivityManager network;
+    private ConnectivityManager.NetworkCallback reconnect;
+    private final ExecutorService work = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private String phase = "server", invitation = "", server, message = "";
+    private boolean busy, closed, authenticated, paused, retrying, checking;
+    private long confirmExpiresAt;
+    private final Runnable poll = () -> run("status", "");
 
-    ClientAccess(Main host,LinearLayout root){
-        this.host=host;
+    ClientAccess(Main host) {
+        this.host = host;
+        network = host.getSystemService(ConnectivityManager.class);
         account.setLoginStore(new LoginVault(host));
-        settings=host.getSharedPreferences("login",Main.MODE_PRIVATE);
-        page=new ScrollView(host);
-        page.setFillViewport(true);
-        LinearLayout form=host.column();
-        int pad=host.dp(18);
-        form.setPadding(pad,pad,pad,pad);
-        form.setGravity(Gravity.CENTER_VERTICAL);
-        ClientStyle style=new ClientStyle(host);
-        form.addView(style.brand());
-        LinearLayout card=style.card();
-        style.append(form,card,24);
-        heading=style.title("连接服务",25);
-        card.addView(heading);
-        detail=style.detail("");
-        card.addView(detail);
-        field=host.input("https://desk.example.org");
-        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        style.field(field);
-        style.append(card,field,12);
-        submit=host.button("继续",v->submit());
-        style.button(submit,true);
-        style.append(card,submit,18);
-        scan=host.button("扫描配对码",v->host.scan());
-        style.button(scan,false);
-        style.append(card,scan,10);
-        retry=host.button("重新授权",v->run("cancel",""));
-        style.button(retry,false);
-        style.append(card,retry,10);
-        switchServer=host.button("切换服务器",v->logout());
-        style.button(switchServer,false);
-        style.append(card,switchServer,10);
-        message=host.label("",14);
-        message.setTextColor(0xffb12c40);
-        message.setVisibility(View.GONE);
-        card.addView(message);
-        page.addView(form);
-        root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
-        server=fixed?bundled:settings.getString("server","");
-        show();
-        if(!server.isEmpty())run("connect",server);
+        settings = host.getSharedPreferences("login", Main.MODE_PRIVATE);
+        server = fixed ? bundled : settings.getString("server", "");
+        if (!server.isEmpty()) run("connect", server);
     }
 
-    boolean ready(){return "ready".equals(phase);}
-    String server(){return server;}
-    boolean authenticated(){return authenticated;}
-    void logout(){run("logout","");}
-    void scanned(String value){
-        if(fixed||!"server".equals(phase)||busy||value==null)return;
-        field.setText(value);
-        submit();
-    }
-    void error(String reason){
-        message.setText(reason);
-        message.setVisibility(reason.isEmpty()?View.GONE:View.VISIBLE);
+    boolean ready() { return "ready".equals(phase); }
+    String server() { return server; }
+    void logout() { run("logout", ""); }
+    void retryLogin() { if ("confirm".equals(phase)) run("cancel", ""); }
+    void error(String reason) { message = reason; host.changed(); }
+
+    void describe(JSONObject state) throws JSONException {
+        state.put("phase", phase).put("fixed", fixed).put("busy", busy && !checking)
+            .put("offline", reconnect != null).put("retrying", retrying).put("signedIn", authenticated)
+            .put("confirmExpiresAt", confirmExpiresAt).put("error", message);
     }
 
-    private void show(){
-        boolean first=phase.equals("server"),code=phase.equals("confirm");
-        heading.setText(first?"连接服务":code?"确认登录":"钉钉登录");
-        detail.setText(first?(fixed?bundled:"请输入中转地址，或扫描电脑端的配对码。"):
-            code?"完成钉钉授权后，输入浏览器显示的 8 位确认码。":"使用所属企业的钉钉账号登录。\n"+server);
-        if(code&&confirmExpiresAt>0){
-            detail.append("\n请在 "+android.text.format.DateFormat.format("HH:mm:ss",confirmExpiresAt*1000)+" 前确认。");
+    void submit(String value) {
+        if (closed || ready() || busy) return;
+        String text = value.trim();
+        if (phase.equals("server")) {
+            invitation = !fixed && text.startsWith("spark-sharkode://") ? text : "";
+            run("connect", fixed ? bundled : text);
+        } else if (phase.equals("confirm")) {
+            if (text.matches("[0-9]{8}")) run("confirm", text);
+        } else run("login", "");
+    }
+
+    void scanned(String link) {
+        if (!fixed && phase.equals("server") && Main.pairingLink(link)) submit(link);
+    }
+
+    // A restored network may retry bootstrap, never a login code or a remote session.
+    private boolean waitForNetwork() {
+        if (network.getActiveNetwork() != null) return false;
+        if (reconnect == null) {
+            reconnect = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network available) {
+                    if (reconnect == this && !paused) run("connect", bundled);
+                }
+            };
+            network.registerDefaultNetworkCallback(reconnect, ui);
         }
-        field.setVisibility((first&&!fixed)||code?View.VISIBLE:View.GONE);
-        field.setInputType(code?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(code?8:2048)});
-        field.setHint(code?"8 位确认码":"https://desk.example.org");
-        field.setText(first?server:"");
-        submit.setText(first?(fixed?"重新连接":"继续"):code?"确认登录":"使用钉钉登录");
-        scan.setVisibility(first&&!fixed?View.VISIBLE:View.GONE);
-        switchServer.setVisibility(first||fixed?View.GONE:View.VISIBLE);
-        retry.setVisibility(code?View.VISIBLE:View.GONE);
+        error("");
+        return true;
     }
-
-    private void submit(){
-        if(closed||busy)return;
-        String text=field.getText().toString().trim();
-        if(phase.equals("server")){
-            invitation=text.startsWith("spark-sharkode://")?text:"";
-            if(!invitation.isEmpty())field.setText("");
-            run("connect",fixed?bundled:text);
-        } else if(phase.equals("confirm")){
-            field.setText("");
-            run("confirm",text);
-        } else run("login","");
+    private void stopWaiting() {
+        if (reconnect == null) return;
+        network.unregisterNetworkCallback(reconnect);
+        reconnect = null;
     }
-
-    private void run(String action,String input){
-        if(closed||busy)return;
-        busy=true;
+    private void run(String action, String input) {
+        if (closed || busy) return;
+        if (fixed && action.equals("connect")) {
+            if (waitForNetwork()) return;
+            stopWaiting();
+        }
+        busy = true;
+        checking = action.equals("status");
         ui.removeCallbacks(poll);
-        if(!action.equals("status")){
-            error("正在处理…");
-            for(View v:new View[]{field,submit,retry,switchServer,scan})v.setEnabled(false);
-        }
-        work.execute(()->{
-            String raw=account.action(action,input);
-            ui.post(()->apply(action,raw));
+        if (!checking) error("");
+        work.execute(() -> {
+            String raw = account.action(action, input);
+            ui.post(() -> apply(action, raw));
         });
     }
 
-    private void apply(String action,String raw){
-        if(closed)return;
-        busy=false;
-        for(View v:new View[]{field,submit,retry,switchServer,scan})v.setEnabled(true);
-        boolean wasReady=ready();
-        try{
-            JSONObject state=new JSONObject(raw);
-            authenticated=state.optBoolean("authenticated");
-            long expiry=state.optLong("expiresAt");
-            boolean pending=state.optBoolean("retrying");
-            if(!wasReady||expiresAt!=expiry||retrying!=pending){
-                expiresAt=expiry;
-                retrying=pending;
-                host.loginHealth(expiresAt,retrying);
-            }
-            confirmExpiresAt=state.optLong("confirmExpiresAt");
-            phase=state.getString("phase");
-            server=state.getString("server");
-            error(state.optString("error"));
-            if(action.equals("logout")){
+    private void apply(String action, String raw) {
+        if (closed) return;
+        busy = false;
+        boolean wasReady = ready();
+        try {
+            JSONObject state = new JSONObject(raw);
+            authenticated = state.optBoolean("authenticated");
+            retrying = state.optBoolean("retrying");
+            confirmExpiresAt = state.optLong("confirmExpiresAt");
+            phase = state.getString("phase");
+            server = state.getString("server");
+            message = state.optString("error");
+            if (action.equals("logout")) {
                 settings.edit().remove("server").apply();
-                invitation="";
-            }else if(!fixed&&action.equals("connect")&&!phase.equals("server")){
-                settings.edit().putString("server",server).apply();
+                invitation = "";
+            } else if (!fixed && action.equals("connect") && !phase.equals("server")) {
+                settings.edit().putString("server", server).apply();
             }
-            if(!ready()){
-                if(wasReady)invitation="";
-                String previous=field.getText().toString();
-                // A status refresh while returning from the browser must
-                // not clear digits already typed into a still-valid form.
-                if(!action.equals("status")||!phase.equals("confirm"))show();
-                if(action.equals("connect") && phase.equals("server") && invitation.isEmpty())field.setText(previous);
-                String url=state.optString("url");
-                if(!url.isEmpty()){
-                    try{host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
-                    catch(ActivityNotFoundException missing){error("未找到浏览器，请安装浏览器后重新授权。");}
+            if (!ready()) {
+                if (wasReady) invitation = "";
+                if (fixed && action.equals("connect") && phase.equals("server")) waitForNetwork();
+                String url = state.optString("url");
+                if (!url.isEmpty()) {
+                    try { host.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                    catch (ActivityNotFoundException missing) { message = "未找到浏览器，请安装浏览器后重新授权。"; }
                 }
             }
-        }catch(Exception e){
-            phase="server";show();error("无法读取登录状态，请重新连接。");
+        } catch (JSONException invalid) {
+            phase = "server";
+            message = "无法读取登录状态，请重新连接。";
         }
-        page.setVisibility(ready()?View.GONE:View.VISIBLE);
-        if(wasReady!=ready()){
-            host.signedIn(ready(),invitation);
-            invitation="";
+        if (wasReady != ready()) {
+            host.signedIn(ready(), invitation);
+            invitation = "";
         }
+        host.changed();
         scheduleStatus();
     }
 
-    private void scheduleStatus(){
+    private void scheduleStatus() {
         ui.removeCallbacks(poll);
-        if(paused||closed||busy)return;
-        if(ready())ui.postDelayed(poll,2000);
-        else if(phase.equals("confirm")&&confirmExpiresAt>0){
-            // Seconds in the display snapshot are truncated. Refresh on
-            // the following second instead of polling an active text field.
-            long left=(confirmExpiresAt+1)*1000-System.currentTimeMillis();
-            ui.postDelayed(poll,Math.max(500,Math.min(300000,left)));
+        if (paused || closed || busy) return;
+        if (ready()) ui.postDelayed(poll, 2000);
+        else if (phase.equals("confirm") && confirmExpiresAt > 0) {
+            long left = (confirmExpiresAt + 1) * 1000 - System.currentTimeMillis();
+            ui.postDelayed(poll, Math.max(500, Math.min(300000, left)));
         }
     }
-
-    void pause(){
-        paused=true;
+    void pause() {
+        paused = true;
         ui.removeCallbacks(poll);
     }
-
-    void resume(){
-        paused=false;
-        if(ready()&&!busy)run("status","");
+    void resume() {
+        paused = false;
+        if (reconnect != null) run("connect", bundled);
+        else if (ready() && !busy) run("status", "");
         else scheduleStatus();
     }
-
-    void close(){
-        closed=true;
+    void close() {
+        closed = true;
+        invitation = "";
+        stopWaiting();
         ui.removeCallbacksAndMessages(null);
         work.execute(account::close);
         work.shutdown();

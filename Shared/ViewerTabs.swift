@@ -106,28 +106,9 @@ struct ViewerPager: View {
     let compact:Bool
     var body:some View {
         VStack(spacing:0){
-            if tabs.busy || tabs.items.count>1 {
-                ScrollView(.horizontal,showsIndicators:false){
-                    HStack(spacing:8) {
-                        ForEach(tabs.items){ item in
-                            HStack(spacing:6) {
-                                #if os(macOS)
-                                DesktopTabButtons(label:item.model.tabLabel,number:item.number,selected:tabs.selected==item.id,
-                                                  choose:{tabs.choose(item.id)},close:{tabs.close(item.id)})
-                                #else
-                                Button("设备 \(item.number)"){tabs.choose(item.id)}
-                                Button {tabs.close(item.id)} label:{Image(systemName:"xmark").font(.caption)}
-                                    .accessibilityLabel("关闭设备 \(item.number)")
-                                #endif
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.horizontal,12).padding(.vertical,7)
-                            .background(tabs.selected==item.id ? Color.accentColor.opacity(0.14):Color.secondary.opacity(0.07),in:Capsule())
-                        }
-                        Button("新连接",systemImage:"plus"){tabs.add()}.disabled(tabs.items.count>=6)
-                    }.padding(.horizontal,14).padding(.top,6)
-                }.fixedSize(horizontal:false,vertical:true)
-            }
+            #if os(macOS)
+            deviceTabs
+            #endif
             ZStack {
                 ForEach(tabs.items){item in
                     Controller(model:item.model,compact:compact)
@@ -137,6 +118,34 @@ struct ViewerPager: View {
                         .disabled(tabs.selected != item.id)
                 }
             }
+            #if os(iOS)
+            deviceTabs
+            #endif
+        }
+    }
+
+    @ViewBuilder private var deviceTabs: some View {
+        if tabs.busy || tabs.items.count>1 {
+            ScrollView(.horizontal,showsIndicators:false){
+                HStack(spacing:8) {
+                    ForEach(tabs.items){ item in
+                        HStack(spacing:6) {
+                            #if os(macOS)
+                            DesktopTabButtons(label:item.model.tabLabel,number:item.number,selected:tabs.selected==item.id,
+                                              choose:{tabs.choose(item.id)},close:{tabs.close(item.id)})
+                            #else
+                            Button("设备 \(item.number)"){tabs.choose(item.id)}
+                            Button {tabs.close(item.id)} label:{Image(systemName:"xmark").font(.caption)}
+                                .accessibilityLabel("关闭设备 \(item.number)")
+                            #endif
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal,12).padding(.vertical,7)
+                        .background(tabs.selected==item.id ? Color.accentColor.opacity(0.14):Color.secondary.opacity(0.07),in:Capsule())
+                    }
+                    Button("新连接",systemImage:"plus"){tabs.add()}.disabled(tabs.items.count>=6)
+                }.padding(.horizontal,14).padding(.top,6)
+            }.fixedSize(horizontal:false,vertical:true)
         }
     }
 }

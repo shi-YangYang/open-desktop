@@ -1,13 +1,16 @@
 {
-  "name": "spark-sharkode",
+  "name": "open-desktop",
+  "version": "0.1.0",
   "private": true,
   "scripts": {
     "build:windows": "npm run build:panel && go run ./Tools/release windows",
+    "build:ubuntu": "node Tools/prod.mjs ubuntu --build-only",
     "dev": "node Tools/dev.mjs",
     "dev:macos": "node Tools/dev.mjs macos",
     "dev:mac": "node Tools/dev.mjs macos",
     "dev:win": "node Tools/dev.mjs windows",
     "dev:windows": "node Tools/dev.mjs windows",
+    "dev:ubuntu": "node Tools/dev.mjs ubuntu",
     "dev:android": "node Tools/dev.mjs android",
     "dev:ios": "node Tools/dev.mjs ios",
     "dev:web": "node Tools/dev.mjs web",
@@ -17,13 +20,14 @@
     "prod:mac": "node Tools/prod.mjs macos",
     "prod:win": "node Tools/prod.mjs windows",
     "prod:windows": "node Tools/prod.mjs windows",
+    "prod:ubuntu": "node Tools/prod.mjs ubuntu",
     "prod:android": "node Tools/prod.mjs android",
     "prod:ios": "node Tools/prod.mjs ios",
     "prod:web": "node Tools/prod.mjs web",
     "prod:relay": "node Tools/prod.mjs relay",
     "build:web": "tsc --noEmit && npm run build:admin && npm run build:panel",
     "build:admin": "esbuild Cloud/admin/src/style.css Cloud/admin/src/app.tsx --bundle --loader:.svg=dataurl --minify --target=es2022 --legal-comments=eof --outdir=Cloud/admin/dist",
-    "build:panel": "esbuild Windows/panel/src/style.css Windows/panel/src/app.js --bundle --loader:.svg=dataurl --minify --target=es2022 --legal-comments=eof --outdir=Windows/panel/dist"
+    "build:panel": "node Tools/desktop-assets.mjs"
   },
   "engines": {
     "node": ">=20"

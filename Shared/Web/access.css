@@ -47,7 +47,6 @@
   font-size: var(--md);
   overflow-wrap: anywhere;
 }
-.access-form .message { margin-top: 14px; }
 .access-form input { font-size: 15px; }
 .access-form .button {
   width: 100%;

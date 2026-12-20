@@ -152,6 +152,27 @@ func TestAbortedRelease(t *testing.T) {
 	}
 }
 
+func TestPublicDownloadRoutes(t *testing.T) {
+	g := newGateway(secret())
+	h := g.handler()
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	if w := get("/"); w.Code != 302 || w.Header().Get("Location") != "/download" {
+		t.Fatal("root must redirect to the download page")
+	}
+	if w := get("/download"); w.Code != 200 || !strings.Contains(w.Body.String(), "暂无可下载的版本") {
+		t.Fatal("missing empty download page when administration is disabled")
+	}
+	for _, path := range []string{"/open-desktop.svg", "/download/style.css", "/download/coast.svg"} {
+		if w := get(path); w.Code != 200 || w.Body.Len() == 0 {
+			t.Errorf("missing asset %s", path)
+		}
+	}
+}
+
 func TestAdminAssets(t *testing.T) {
 	get := func(h http.Handler, path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -159,7 +180,7 @@ func TestAdminAssets(t *testing.T) {
 		return w
 	}
 	g := newGateway(secret())
-	if w := get(g.handler(), "/admin/"); w.Code != 404 {
+	if w := get(g.handler(), "/myadmin"); w.Code != 404 {
 		t.Fatalf("admin disabled: got %d", w.Code)
 	}
 	if err := g.configureAdmin(secret(), t.TempDir()); err != nil {
@@ -167,7 +188,7 @@ func TestAdminAssets(t *testing.T) {
 	}
 	h := g.handler()
 	for path, mime := range map[string]string{
-		"/admin/": "text/html", "/admin/app.js": "text/javascript", "/admin/style.css": "text/css",
+		"/myadmin": "text/html", "/myadmin/app.js": "text/javascript", "/myadmin/style.css": "text/css",
 	} {
 		w := get(h, path)
 		if w.Code != 200 || w.Body.Len() == 0 || w.Header().Get("Content-Type") != mime+"; charset=utf-8" {
@@ -178,7 +199,10 @@ func TestAdminAssets(t *testing.T) {
 			t.Fatalf("%s: unexpected CSP %q", path, csp)
 		}
 	}
-	for _, path := range []string{"/admin/src/app.tsx", "/admin/package.json", "/admin/dist/app.js"} {
+	if w := get(h, "/myadmin/"); w.Code != 308 || w.Header().Get("Location") != "/myadmin" {
+		t.Fatal("wrong canonical admin URL")
+	}
+	for _, path := range []string{"/admin", "/admin/", "/admin/app.js", "/myadmin/src/app.tsx", "/myadmin/package.json", "/myadmin/dist/app.js"} {
 		if w := get(h, path); w.Code != 404 {
 			t.Fatalf("%s should not be served: got %d", path, w.Code)
 		}
@@ -216,8 +240,11 @@ func TestReleaseLifecycle(t *testing.T) {
 	c.upload(bad, payload, 400)
 	c.upload(m, []byte("mismatch!"), 400)
 	c.upload(m, payload, 204)
-	// Neither a duplicate nor a downgrade needs to transfer its package.
-	// The same signed manifest is accepted again only after withdrawal.
+	page := func() string { return string(c.do("GET", "/download", "", nil, 200)) }
+	if html := page(); !strings.Contains(html, path+"/"+m.SHA256) || strings.Contains(html, "/myadmin") {
+		t.Fatal("the public download page should show the release, not the console")
+	}
+	// Reject duplicates before transferring the package.
 	c.upload(m, nil, 409)
 	if m2, e := update.Decode(bytes.NewReader(c.do("GET", path, "", nil, 200)), pub); e != nil || m2 != m {
 		t.Fatal("published metadata")
@@ -229,19 +256,33 @@ func TestReleaseLifecycle(t *testing.T) {
 	if e != nil || len(stored.list()) != 1 || !stored.list()[0].Live {
 		t.Fatal("restart", e)
 	}
-	previous := m
-	previous.Version = "1.1.9"
-	previous.Sign(priv)
-	c.upload(previous, nil, 409)
-	c.upload(previous, payload, 409)
-	c.do("POST", "/v1/admin/releases/android-arm64/1.1.9/withdraw", "", nil, 409)
+	lower := m
+	lower.Version = "0.1.0"
+	if err := lower.Sign(priv); err != nil {
+		t.Fatal(err)
+	}
+	c.upload(lower, nil, 400)
+	c.upload(lower, payload, 204)
+	if got, err := update.Decode(bytes.NewReader(c.do("GET", path, "", nil, 200)), pub); err != nil || got != lower {
+		t.Fatal("latest publication was not offered")
+	}
+	c.do("POST", "/v1/admin/releases/android-arm64/1.2.0/withdraw", "", nil, 409)
 	if b := c.do("GET", path+"/"+m.SHA256, "", nil, 200); !bytes.Equal(b, payload) {
 		t.Fatal("stale withdrawal changed the current package")
 	}
-	c.do("POST", "/v1/admin/releases/android-arm64/1.2.0/withdraw", "", nil, 204)
+	c.do("POST", "/v1/admin/releases/android-arm64/0.1.0/withdraw", "", nil, 204)
 	c.do("GET", path, "", nil, 204)
 	c.do("GET", path+"/"+m.SHA256, "", nil, 404)
-	c.upload(previous, payload, 409)
+	if strings.Contains(page(), m.SHA256) {
+		t.Fatal("withdrawn release is still listed")
+	}
+	changed := lower
+	changed.Notes = "different notes"
+	if err := changed.Sign(priv); err != nil {
+		t.Fatal(err)
+	}
+	c.upload(changed, payload, 409)
+	c.upload(lower, payload, 204)
 	c.upload(m, payload, 204)
 	ios := update.Manifest{Product: update.Product, Target: "ios", Version: "1.2.0", Store: "https://testflight.apple.com/join/Ab12Cd34"}
 	if ios.Sign(priv) != nil {
@@ -249,9 +290,12 @@ func TestReleaseLifecycle(t *testing.T) {
 	}
 	c.upload(ios, nil, 204)
 	c.do("GET", "/v1/releases/ios", "", nil, 200)
+	if !strings.Contains(page(), ios.Store) {
+		t.Fatal("missing iOS store link")
+	}
 	c.do("POST", "/v1/admin/logout", "", nil, 204)
 	c.do("GET", "/v1/admin/overview", "", nil, 401)
-	t.Log("signed publication, integrity rejection, restart, downgrade prevention, withdrawal, re-list, iOS link and logout passed")
+	t.Log("signed publication in both directions, integrity rejection, restart, withdrawal, re-list, iOS link and logout passed")
 }
 
 func TestAdminEndsActiveRoom(t *testing.T) {

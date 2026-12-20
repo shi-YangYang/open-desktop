@@ -4,7 +4,7 @@ import { CloudOff } from 'lucide-react'
 import { activePage, views } from './shell/navigation'
 import { Workspace } from './shell/Workspace'
 import { Login } from './Login'
-import { Button, Message, Spinner } from '@ui'
+import { Button, Message, Messages, Spinner } from '@ui'
 import { useAdmin } from './useAdmin'
 
 function App() {
@@ -13,7 +13,7 @@ function App() {
 
   useEffect(() => {
     const title = screen.kind === 'ready' ? views[activePage(view)].title : screen.kind === 'login' ? '管理员登录' : '管理后台'
-    document.title = title + ' · spark-sharkode'
+    document.title = title + ' · Open Desktop'
   }, [view, screen.kind])
 
   if (screen.kind === 'ready') return <Workspace key={view} screen={screen} {...admin} />
@@ -27,10 +27,10 @@ function App() {
         : <div className="offline card">
             <CloudOff size={28} aria-hidden />
             <Message type="error">无法连接管理服务，请检查网络后重试。</Message>
-            <Button onClick={reload}>重试</Button>
+            <Button onClick={reload}>重新连接管理服务</Button>
           </div>}
     </main>
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<><Messages /><App /></>)

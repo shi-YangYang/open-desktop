@@ -1,0 +1,27 @@
+import React
+import React_RCTAppDelegate
+import ReactAppDependencyProvider
+import SwiftUI
+
+/// One local React surface stays mounted as the native picture expands above it.
+struct MobileSurface: UIViewRepresentable {
+    final class Coordinator: RCTDefaultReactNativeFactoryDelegate {
+        lazy var factory = RCTReactNativeFactory(delegate: self)
+
+        override func bundleURL() -> URL? {
+            Bundle.main.url(forResource: "main", withExtension: "jsbundle")
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        let delegate = Coordinator()
+        delegate.dependencyProvider = RCTAppDependencyProvider()
+        return delegate
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        context.coordinator.factory.rootViewFactory.view(withModuleName: "SparkSharkode")
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}

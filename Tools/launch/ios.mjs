@@ -14,7 +14,7 @@ export function ios({ run, prod, buildOnly, device }) {
   if (!prod) {
     run('bash', ['Tools/build-ios.sh', '--dev'])
     if (!buildOnly) {
-      run('open', ['spark-sharkode.xcodeproj'])
+      run('open', ['Mobile/ios/spark-sharkode.xcworkspace'])
       console.log('在 Xcode 选择签名团队和 iPhone，按 ⌘R 运行。')
     }
     return
@@ -28,7 +28,7 @@ export function ios({ run, prod, buildOnly, device }) {
   run('bash', ['Tools/build-ios.sh'])
   const derived = resolve('build/ios/DerivedData')
   run('xcodebuild', [
-    '-project', 'spark-sharkode.xcodeproj', '-scheme', 'spark-sharkode',
+    '-workspace', 'Mobile/ios/spark-sharkode.xcworkspace', '-scheme', 'spark-sharkode',
     '-configuration', 'Release', '-derivedDataPath', derived,
     '-destination', buildOnly ? 'generic/platform=iOS' : `platform=iOS,id=${id}`,
     buildOnly ? 'CODE_SIGNING_ALLOWED=NO' : `DEVELOPMENT_TEAM=${team}`, 'build',

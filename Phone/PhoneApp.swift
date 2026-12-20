@@ -1,15 +1,139 @@
 import SwiftUI
 import VisionKit
 import AVFoundation
+import UniformTypeIdentifiers
 
 @main
 struct PhoneApp: App {
     var body: some Scene {
-        WindowGroup {
-            AccessGate { account in
-                ClientWorkspace(hasInvitation:!account.invitation.isEmpty)
+        WindowGroup { MobileWorkspace().preferredColorScheme(.light) }
+    }
+}
+
+private struct MobileWorkspace: View {
+    @StateObject private var client = PhoneClient()
+    @Environment(\.scenePhase) private var scene
+
+    var body: some View {
+        GeometryReader { area in
+            VStack(spacing: 0) {
+                if let tab = client.selected {
+                    PictureArea(tab: tab, size: area.size).id(tab.id)
+                }
+                MobileSurface().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(width: area.size.width, height: area.size.height)
+            .background(Color(red: 0.957, green: 0.969, blue: 0.988).ignoresSafeArea())
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .init("SparkMobileCommand"))) {
+            client.receive($0)
+        }
+        .task { await client.account.start() }
+        .task(id: client.ready && scene == .active) {
+            if client.ready && scene == .active { await client.directory.watch {} }
+        }
+        .onChange(of: scene) { _, phase in
+            if phase == .background { client.closeSessions() }
+            if phase == .active && client.account.needsRefresh {
+                Task { await client.account.run("status") }
             }
         }
+        .sheet(item: $client.panel) { panel in
+            if panel == .camera {
+                NavigationStack {
+                    Scanner { client.scanned($0) }
+                        .navigationTitle("扫码连接")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button("取消") { client.panel = nil } }
+                }
+            } else if let viewer = client.selected?.viewer {
+                SessionPanel(kind: panel, model: viewer)
+            }
+        }
+        .sheet(item: $client.verification) { row in
+            DeviceForm(title: row.name, verify: true) { code in client.verify(row, code: code) }
+        }
+        .sheet(item: $client.rename) { tab in
+            DeviceForm(title: "重命名标签", initial: tab.label) { value in
+                tab.alias = value
+                client.changed()
+            }
+        }
+        .alert("解除绑定？", isPresented: Binding(
+            get: { client.removal != nil },
+            set: { if !$0 { client.removal = nil } }
+        ), presenting: client.removal) { row in
+            Button("取消", role: .cancel) {}
+            Button("解除", role: .destructive) { client.directory.change("forget", row) }
+        } message: { row in
+            Text("将断开与「\(row.name)」的连接，再次连接需要重新绑定。")
+        }
+        .fileImporter(isPresented: $client.importing, allowedContentTypes: [.data]) { client.picked($0) }
+        .fileExporter(isPresented: $client.exporting, document: client.document, contentType: .data,
+                      defaultFilename: client.document?.file.name) { client.saved($0) }
+    }
+}
+
+private struct PictureArea: View {
+    @ObservedObject var tab: PhoneSession
+    let size: CGSize
+
+    var body: some View {
+        let dock: CGFloat = tab.focused ? 64 : (size.height < 440 ? 122 : 245)
+        let height = min(size.width / tab.aspect, size.height - min(dock, size.height * 0.6))
+        SessionPicture(tab: tab, model: tab.viewer)
+            .frame(width: height * tab.aspect, height: height)
+            .clipped()
+    }
+}
+
+private struct DeviceForm: View {
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var value: String
+    let title: String
+    let verify: Bool
+    let submit: (String) -> Void
+
+    init(title: String, verify: Bool = false, initial: String = "", submit: @escaping (String) -> Void) {
+        self.title = title
+        self.verify = verify
+        self.submit = submit
+        _value = State(initialValue: initial)
+    }
+
+    private var entry: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var valid: Bool {
+        verify ? entry.range(of: #"^[0-9]{8}$"#, options: .regularExpression) != nil : entry.count <= 32
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if verify {
+                    Section {
+                        SecureField("8 位设备验证码", text: $value).keyboardType(.numberPad)
+                            .textContentType(.oneTimeCode).focused($focused)
+                    } footer: { Text("在电脑的设备列表中查看验证码") }
+                } else {
+                    TextField("标签名称", text: $value).focused($focused)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(verify ? "连接" : "完成") {
+                        submit(entry)
+                        value = ""
+                        dismiss()
+                    }.disabled(!valid)
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

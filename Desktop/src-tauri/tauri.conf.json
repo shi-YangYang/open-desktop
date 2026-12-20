@@ -1,0 +1,26 @@
+{
+  "productName": "Open Desktop",
+  "version": "0.1.0",
+  "identifier": "app.spark-sharkode.desktop",
+  "build": { "frontendDist": "../ui/dist" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; connect-src ipc: http://ipc.localhost ws://127.0.0.1:*; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": [
+        {
+          "identifier": "mac-titlebar",
+          "platforms": ["macOS"],
+          "windows": ["main"],
+          "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../../Shared/Web/open-desktop.png"],
+    "macOS": { "minimumSystemVersion": "14.0" }
+  }
+}

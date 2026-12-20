@@ -1,0 +1,25 @@
+.button.outline { color: var(--blue); background: var(--tint); }
+.button.ghost { color: var(--blue); background: transparent; }
+.dialog-header .button.ghost { min-height: 32px; padding: 6px; color: var(--muted); }
+.dialog-header h2 { overflow-wrap: anywhere; flex: 1; }
+.dialog-actions .button.danger { background: var(--danger); }
+#updates .actions, .dialog-actions, .dialog-header {
+  display: flex;
+  gap: var(--tight);
+  flex-wrap: wrap;
+  align-items: center;
+}
+#updates .config-error { display: grid; gap: 12px; }
+#updates .config-error button { justify-self: start; }
+dialog:has(> .dialog-header) {
+  width: min(440px, 100% - 32px);
+  margin: auto;
+  padding: 22px;
+  border: 0;
+  border-radius: 18px;
+  color: var(--ink);
+  box-shadow: 0 24px 84px #001a3d38;
+}
+dialog:has(> .dialog-header)::backdrop { background: #081b386b; }
+.dialog-header { justify-content: space-between; margin-bottom: var(--tight); }
+.dialog-actions { justify-content: flex-end; margin-top: var(--gap); }

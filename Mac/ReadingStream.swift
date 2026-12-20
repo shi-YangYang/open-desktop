@@ -30,6 +30,7 @@ final class ReadingStream: NSObject, SCStreamOutput {
     let compactVideo = PeerCapture.compactVideo
     let mediaTrack = PeerCapture.mediaTrack
     let relayed = PeerCapture.relayBitrate != nil
+    private let economyRelay: Bool
     private var pictureGate = VideoPictureGate()
     private let idleDirect: Bool
     let detailed = PeerCapture.detailed
@@ -98,6 +99,10 @@ final class ReadingStream: NSObject, SCStreamOutput {
         targetFPS = Int32(fps)
         let config = SCStreamConfiguration()
         let mode = PeerCapture.quality
+        // A short keyframe interval can cost more than the entire low-data
+        // stream on quiet desktops. Keep the encoder and replay window in sync.
+        let economy = video && compactVideo && PeerCapture.relayBitrate != nil && (mode == .auto || mode == .smooth)
+        economyRelay = economy
         historyLimit = CaptureFrameBudget.history(video: video, mediaTrack: PeerCapture.mediaTrack)
         let size = CaptureFrameBudget.dimensions(bounds.size, density: CGFloat(filter.pointPixelScale),
             settings: settings, normal: PeerCapture.detailed ? 2560 : 1920)
@@ -143,7 +148,7 @@ final class ReadingStream: NSObject, SCStreamOutput {
                     VTCompressionSessionInvalidate(session)
                     return nil
                 }
-                if compactVideo && PeerCapture.relayBitrate != nil && mode == .auto {
+                if economy {
                     // We request IDRs on the capture clock. An encoder with a
                     // shorter default GOP can insert a redundant keyframe
                     // between requests. Leave one second of headroom. These
@@ -165,7 +170,10 @@ final class ReadingStream: NSObject, SCStreamOutput {
                 }
                 return session
             }
-            guard let session = makeEncoder(lowLatency: false) ?? makeEncoder(lowLatency: true) else { throw LinkError("视频编码器未就绪。") }
+            // WKWebView can hold every frame in the initial four-frame relay
+            // window with a regular VideoToolbox stream. Request the real-time
+            // encoder first so the first picture can be rendered and ACKed.
+            guard let session = makeEncoder(lowLatency: true) ?? makeEncoder(lowLatency: false) else { throw LinkError("视频编码器未就绪。") }
             codec = session
             appliedRate = initialRate
             idleDirect = capped
@@ -377,7 +385,7 @@ final class ReadingStream: NSObject, SCStreamOutput {
                 recoveryState.changed(at: now)
             }
             let needsKeyframe = (prioritizeFrames && compactVideo && now-lastKeyframe >= 0.20) || VideoPictureGate.needsKeyframe(
-                economy: heartbeat || (relayed && compactVideo && quality == .auto),
+                economy: heartbeat || economyRelay,
                 gap: now - lastSubmitted, age: now - lastKeyframe, refresh: refresh,
                 relay: relayed, repeated: pictureGate.repeated)
             if needsKeyframe { lastKeyframe = now }
@@ -429,7 +437,7 @@ final class ReadingStream: NSObject, SCStreamOutput {
             historyBytes += sample.bytes.count
             history.append(sample)
             // Retain a complete GOP for ordered relay batches, including a missed poll.
-            let capacity = relayed && compactVideo && quality == .auto
+            let capacity = economyRelay
                 ? Int(targetFPS) * CaptureFrameBudget.relayHistorySeconds : max(48, Int(targetFPS) * 3 / 4)
             while history.count > (video ? capacity : 6) || historyBytes > historyLimit { historyBytes -= history.removeFirst().bytes.count }
             // A real frame can precede the SCStream start callback. Only a

@@ -26,7 +26,7 @@ SOFTWARE.
 // components/motion/alert, components/motion/animated-badge and lib/ease.
 // Local CSS replaces Tailwind. Unused sound, ripple and i18n slots are omitted.
 // Use normal presence transitions: popLayout injects styles blocked by our CSP.
-import { AlertCircle, CheckCircle2, TriangleAlert } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Info, TriangleAlert } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from 'motion/react'
 import { forwardRef, type ReactNode } from 'react'
 
@@ -58,6 +58,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
 
 const VARIANT_ICON = {
   success: CheckCircle2,
+  info: Info,
   warning: TriangleAlert,
   destructive: AlertCircle,
 }
@@ -71,11 +72,12 @@ export function Alert({ variant, children }: {
   return (
     <motion.div
       className="message"
-      role={variant === 'success' ? 'status' : 'alert'}
+      role={variant === 'success' || variant === 'info' ? 'status' : 'alert'}
       data-variant={variant}
       initial={reduce ? false : { opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.18, ease: EASE_OUT }}
+      exit={{ opacity: 0, y: reduce ? 0 : -4 }}
+      transition={{ duration: reduce ? 0 : 0.18, ease: EASE_OUT }}
     >
       <Icon aria-hidden size={17} />
       <div>{children}</div>

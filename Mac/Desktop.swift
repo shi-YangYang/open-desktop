@@ -211,7 +211,7 @@ final class MacDesktop: DesktopIO {
     func reveal(window id: String) async throws {
         if listed[id] == nil { _ = try await windows() }
         guard let window = listed[id], let app = window.owningApplication else { throw LinkError("窗口已关闭，请重新选择。") }
-        guard inputEnabled else { throw LinkError("请在 Mac 的辅助功能中允许 spark-sharkode 控制电脑。") }
+        guard inputEnabled else { throw LinkError("请在 Mac 的辅助功能中允许 Open Desktop 控制电脑。") }
         // The exact visible front window is already raised. Avoid enumerating
         // every AX document (and reactivating the app) on a normal switch.
         if window.isOnScreen, NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processID,
@@ -462,7 +462,7 @@ final class MacDesktop: DesktopIO {
     }
 
     private func captureDisplay(_ id: CGDirectDisplayID) async throws -> (Data, FrameContext) {
-        guard CGPreflightScreenCaptureAccess() else { throw LinkError("请在 Mac 系统设置中允许 spark-sharkode 录制屏幕，然后重新开启共享。") }
+        guard CGPreflightScreenCaptureAccess() else { throw LinkError("请在 Mac 系统设置中允许 Open Desktop 录制屏幕，然后重新开启共享。") }
         let frame = context(display: id)
         if cachedDisplay?.displayID != frame.display || cachedDisplay?.frame != frame.bounds {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -753,7 +753,7 @@ final class MacDesktop: DesktopIO {
         event.post(tap:.cghidEventTap)
     }
     func perform(_ gesture: Gesture, on frame: FrameContext) async throws {
-        guard inputEnabled else { throw LinkError("请在 Mac 的辅助功能中允许 spark-sharkode 控制电脑。") }
+        guard inputEnabled else { throw LinkError("请在 Mac 的辅助功能中允许 Open Desktop 控制电脑。") }
         if frame.pinned == nil, CGDisplayIsActive(frame.display) == 0 || frame.bounds != CGDisplayBounds(frame.display) {
             releaseDrag()
             throw LinkError("显示器已变化，请刷新画面。")

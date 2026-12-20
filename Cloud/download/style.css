@@ -1,0 +1,77 @@
+:root {
+  color: #132448;
+  background: white;
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --blue: #2858d9;
+}
+* { box-sizing: border-box; }
+body, h1, h2, p, ul { margin: 0; }
+svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.symbols { position: absolute; width: 0; height: 0; }
+.wrap { width: min(900px, 88%); margin: auto; }
+header {
+  overflow: hidden;
+  background: radial-gradient(ellipse at 85% 120%, #b7f5ed, transparent 48%),
+              linear-gradient(114deg, #f1f6ff 12%, #e0edff 70%, #d6eaff);
+}
+.hero { position: relative; padding-block: 36px 52px; }
+.wordmark { display: flex; gap: 10px; align-items: center; letter-spacing: -.65px; font-size: 23px; font-weight: 750; }
+h1 { margin: 34px 0 12px; font-size: clamp(32px, 4vw, 44px); line-height: 1.2; letter-spacing: -.04em; }
+header p { color: #4e658b; }
+.scene { position: absolute; right: 2%; top: 50%; width: 306px; height: 182px; transform: translateY(-50%); }
+.monitor, .phone {
+  position: absolute;
+  background: #b6e2ff url("/download/coast.svg") center 54% / cover;
+  border: 7px solid #253d68;
+  box-shadow: 0 0 0 3px #fff, 0 18px 38px -14px #21529459;
+}
+.monitor { width: 262px; height: 154px; right: 0; top: 0; border-radius: 14px; transform: rotate(3deg); }
+.monitor::before, .monitor::after { content: ""; position: absolute; left: 50%; transform: translateX(-50%); }
+.monitor::before { top: calc(100% + 10px); width: 56px; height: 22px; background: linear-gradient(#869ebe, #f8fcff); }
+.monitor::after { top: calc(100% + 31px); width: 116px; height: 6px; background: white; box-shadow: 0 3px 3px #839abe55; border-radius: 5px; }
+.phone { width: 69px; height: 130px; bottom: -4px; border-width: 4px; border-radius: 13px; transform: rotate(-7deg); background-position: 62% center; }
+.phone::after { content: ""; position: absolute; top: 4px; left: 20px; width: 21px; height: 5px; background: #253d68; border-radius: 5px; }
+.pointer { position: absolute; width: 46px; height: 50px; bottom: 53px; right: 47px; fill: white; stroke: #2858d9; filter: drop-shadow(0 4px 4px #23418444); }
+ul { list-style: none; padding: 16px 0 40px; }
+li { display: grid; grid-template-columns: 52px minmax(200px, 1fr) 35% 128px; align-items: center; gap: 20px; padding: 22px 0; }
+li + li { border-top: 1px solid #e6ecf7; }
+.icon { display: grid; place-items: center; width: 52px; height: 52px; background: #eef4ff; color: var(--blue); border-radius: 15px; font-size: 27px; }
+h2 { font-size: 20px; line-height: 1.25; }
+small, .info { font-weight: 450; font-size: 14px; color: #596e8e; }
+small { display: block; margin-top: 5px; }
+.info { font-variant-numeric: tabular-nums; }
+.info span { margin-left: 18px; }
+a { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; border-radius: 11px; color: #fff; background: var(--blue); text-decoration: none; font-weight: 600; }
+a svg { font-size: 20px; }
+a:hover { background: #1844b5; }
+a:focus-visible { outline: 3px solid #00ad9f; outline-offset: 4px; }
+.empty { padding: 80px 0; display: grid; justify-items: center; gap: 14px; color: #60718d; }
+@media (max-width: 850px) {
+  .scene { right: 0; transform: translateY(-50%) scale(.8); transform-origin: right; }
+  li { gap: 14px; grid-template-columns: 52px 1fr 160px 116px; }
+  .info span { display: block; margin: 2px 0 0; }
+}
+@media (max-width: 670px) {
+  .wrap { width: calc(100% - 40px); }
+  .hero { padding-block: 26px 36px; }
+  .wordmark { font-size: 19px; gap: 6px; }
+  .wordmark img { width: 31px; height: 31px; }
+  .scene { top: 40%; transform: translateY(-50%) scale(.52); }
+  .hero p { font-size: 14px; }
+  li { grid-template-columns: 42px 1fr 92px; gap: 4px 12px; padding: 19px 0; }
+  .icon { width: 42px; height: 42px; border-radius: 12px; font-size: 23px; }
+  li .icon, a { grid-row: 1 / 3; }
+  h2 { font-size: 17px; }
+  small, .info { font-size: 12px; }
+  small { display: inline; }
+  .info { display: flex; flex-wrap: wrap; column-gap: 8px; grid-column: 2; }
+  .info span { margin: 0; }
+  a { grid-column: 3; font-size: 14px; gap: 4px; }
+  a svg { font-size: 16px; }
+}
+@media (max-width: 405px) {
+  .scene { transform: translateY(-50%) scale(.4); top: 42%; }
+  li { gap: 4px 8px; grid-template-columns: 38px 1fr 84px; }
+  .icon { width: 38px; height: 38px; }
+}
+@media (max-width: 340px) { .scene { display: none; } }

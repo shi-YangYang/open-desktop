@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, Clock3, Eye, EyeOff, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { Button, Message } from '@ui'
+import { Button, invalidMessage, Message } from '@ui'
 import { Brand } from './ui/Brand'
 
 interface LoginProps {
@@ -32,6 +32,7 @@ export function Login({ busy, error, clearError, login }: LoginProps) {
             type={visible ? 'text' : 'password'}
             placeholder="4～8 位或原有长密钥"
             minLength={4}
+            onInvalid={invalidMessage('管理密钥至少需要 4 位。')}
             autoComplete="current-password"
             autoCapitalize="none"
             spellCheck={false}

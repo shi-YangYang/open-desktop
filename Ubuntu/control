@@ -1,0 +1,10 @@
+Package: spark-sharkode
+Version: %s
+Architecture: %s
+Section: net
+Priority: optional
+Maintainer: Open Desktop <root@localhost>
+Depends: python3 (>= 3.10), python3-gi, python3-gst-1.0, gir1.2-gtk-3.0, libwebkit2gtk-4.1-0, gir1.2-xdp-1.0 (>= 0.7), libsecret-tools, xdg-desktop-portal, xdg-utils, zenity, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, pulseaudio-utils, ca-certificates
+Recommends: xdg-desktop-portal-gnome, gstreamer1.0-plugins-ugly, gstreamer1.0-libav
+Description: Open Desktop remote desktop client
+ Share an approved screen or connect to another device.

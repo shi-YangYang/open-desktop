@@ -1,0 +1,5 @@
+{
+  "extends": "@react-native/typescript-config",
+  "compilerOptions": {"types": ["react"], "noUnusedLocals": true},
+  "include": ["src/**/*.ts", "src/**/*.tsx", "specs/*.ts"]
+}

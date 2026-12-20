@@ -9,29 +9,38 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.PowerManager;
 import android.os.ResultReceiver;
 import android.os.SystemClock;
-import android.text.InputType;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import java.util.ArrayList;
 
-public final class Main extends Activity {
+import com.facebook.react.ReactHost;
+import com.facebook.react.interfaces.fabric.ReactSurface;
+import com.facebook.react.modules.core.DefaultHardwareBackBtnHandler;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+public final class Main extends Activity implements DefaultHardwareBackBtnHandler {
     private static final int SCAN=11,CAMERA=12,MAX_TABS=4;
     private static final int SESSION_FLAGS=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_SECURE;
     private final ArrayList<RemoteTab> tabs=new ArrayList<>();
-    private LinearLayout root,lobby,strip;
-    private HorizontalScrollView tabBar;
-    private TextView notice;
-    private EditText code;
-    private Switch relay;
-    private RemoteTab selected,editing;
+    private LinearLayout root;
+    private ReactHost react;
+    private ReactSurface surface;
+    private SparkPackage.Module module;
+    private String pendingLink="",previousState="";
+    private boolean scheduled;
+    private RemoteTab selected,editing,returnTab;
     private AlertDialog tabEditor;
     private int serial;
-    private boolean scanning,away;
+    private boolean scanning,away=true;
     private long returnBy;
     private final Runnable timeout=()->{if(returnBy!=0)disconnectAll("返回超时，已断开远程连接。");};
     private final BroadcastReceiver screenOff=new BroadcastReceiver(){
@@ -42,8 +51,8 @@ public final class Main extends Activity {
     };
     private ClientUpdates updates;
     private ClientAccess access;
-    private Button update;
     private ClientWorkspace workspace;
+    boolean canScan;
 
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     LinearLayout column(){
@@ -63,6 +72,7 @@ public final class Main extends Activity {
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        canScan=PairScanner.available();
         root=column();
         root.setBackgroundColor(ClientStyle.CANVAS);
         getWindow().setStatusBarColor(ClientStyle.CANVAS);
@@ -73,36 +83,124 @@ public final class Main extends Activity {
                 b.getSystemWindowInsetRight(),b.getSystemWindowInsetBottom());
             return b;
         });
-        code=input("spark-sharkode://…");
-        code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        relay=new Switch(this);
-        update=button("检查更新",null);
-        notice=label("",14);
-        workspace=new ClientWorkspace(this,code,relay,notice,update,this::connect,this::scan,()->access.logout());
-        tabBar=new HorizontalScrollView(this);
-        strip=new LinearLayout(this);tabBar.addView(strip);
-        strip.setPadding(dp(7),0,dp(7),0);
-        tabBar.setVisibility(View.GONE);root.addView(tabBar);
-        lobby=workspace.root;
-        root.addView(lobby,new LinearLayout.LayoutParams(-1,0,1));
 
-        lobby.setVisibility(View.GONE);
-        access=new ClientAccess(this,root);
+        workspace=new ClientWorkspace(this);
+        access=new ClientAccess(this);
+        react=((MainApplication)getApplication()).getReactHost();
+        surface=react.createSurface(this,"SparkSharkode",null);
+        root.addView(surface.getView(),new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
+        surface.start();
     }
 
-    void loginHealth(long expiresAt,boolean retrying){
-        workspace.loginHealth(expiresAt,retrying);
+    // Collapse related UI changes into a single event. Never stream frames or
+    // touch samples through the bridge, even when the remote is drawing at 60 Hz.
+    void changed(){
+        if(scheduled||module==null||away||isDestroyed())return;
+        scheduled=true;
+        root.postOnAnimation(()->{
+            scheduled=false;
+            if(module==null||away||isDestroyed())return;
+            try{
+                JSONObject state=new JSONObject().put("canScan",canScan);
+                access.describe(state);
+                if(access.ready()){
+                    workspace.describe(state);
+                    if(updates!=null)state.put("updates",updates.snapshot());
+                    JSONArray sessions=new JSONArray();
+                    for(RemoteTab tab:tabs)
+                        sessions.put(new JSONObject().put("id",tab.id).put("title",tab.tabName()));
+                    state.put("tabs",sessions);
+                    if(selected!=null)state.put("session",selected.snapshot());
+                }
+                String raw=state.toString();
+                if(!raw.equals(previousState)){
+                    previousState=raw;
+                    module.publish(raw);
+                }
+            }catch(JSONException invalid){throw new IllegalStateException(invalid);}
+        });
+    }
+
+    void dispatch(SparkPackage.Module sender,String op,JSONObject data){
+        if(op.equals("ready")){
+            module=sender;
+            previousState="";
+            changed();
+            return;
+        }
+        if(away||sender!=module||locked())return;
+        String id=data.optString("id"),value=data.optString("value");
+        boolean on=data.optBoolean("enabled");
+        if(op.equals("scan")){
+            if(canScan&&!scanning&&selected==null)scan();
+            return;
+        }
+        if(op.equals("logout")){
+            if(tabs.isEmpty())access.logout();
+            return;
+        }
+        if(!access.ready()){
+            if(op.equals("login"))access.submit(value);
+            if(op.equals("retryLogin"))access.retryLogin();
+            return;
+        }
+        if(op.equals("tab")||op.equals("rename")){
+            for(RemoteTab tab:tabs)if(tab.id.equals(id)){
+                if(op.equals("tab"))select(tab);
+                else rename(tab);
+                break;
+            }
+            return;
+        }
+        if(selected!=null){
+            if(op.equals("home"))select(null);
+            else if(op.equals("remote")&&selected.id.equals(id))
+                selected.command(data.optString("tool"),value);
+            return;
+        }
+        switch(op){
+        case "name":workspace.setName(value);break;
+        case "relayOnly":workspace.setRelay(on);break;
+        case "connect":
+            workspace.setName(data.optString("name"));
+            workspace.setRelay(data.optBoolean("relayOnly"));
+            connect(data.optString("link"));break;
+        case "join":case "disconnect":case "forget":
+            workspace.devices.action(op,id);break;
+        case "dismiss":workspace.message="";break;
+        case "keep":workspace.setKeep(on);break;
+        case "autoUpdate":if(updates!=null)updates.automatic(on);break;
+        case "update":if(updates!=null&&tabs.isEmpty())updates.checkOrShow();break;
+        case "notifications":
+            Intent intent=new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName());
+            try{startActivity(intent);}
+            catch(android.content.ActivityNotFoundException missing){notice("请在系统设置中管理通知。");}
+            break;
+        }
+        changed();
     }
 
     void signedIn(boolean ready,String invitation){
         if(!ready)disconnectAll("");
-        code.setText(ready?invitation:"");
-        lobby.setVisibility(ready?View.VISIBLE:View.GONE);
+        notice("");
         if(updates!=null)updates.close();
-        workspace.account(access.server(),access.authenticated());
         workspace.devices.account(ready?access.account:null);
-        updates=ready?new ClientUpdates(this,update,access):null;
+        updates=ready?new ClientUpdates(this,access):null;
+        pendingLink=ready?invitation:"";
+        consumeScan();
+        changed();
+    }
+    private void consumeScan(){
+        if(pendingLink.isEmpty()||away)return;
+        String link=pendingLink;
+        pendingLink="";
+        if(selected==null&&access.ready()&&!locked())connect(link);
+    }
+    void notice(String message){
+        workspace.message=message==null?"":message;
+        changed();
     }
 
     void scan(){
@@ -115,63 +213,85 @@ public final class Main extends Activity {
     }
     @Override public void onRequestPermissionsResult(int id,String[] names,int[] result){
         super.onRequestPermissionsResult(id,names,result);
-        if(id==CAMERA&&result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED) scan();
-        else if(access.ready())notice.setText("未授权相机，可粘贴配对链接。");
-        else access.error("未授权相机，可粘贴配对链接。");
+        if(id!=CAMERA)return;
+        if(result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED)scan();
+        else scanError("未授权相机，可粘贴配对链接。");
+    }
+    private void scanError(String message){
+        if(access.ready())notice(message);
+        else access.error(message);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        react.onActivityResult(this,request,result,data);
         if(selected!=null&&selected.result(request,result,data))return;
-        if(request==SCAN)scanning=false;
-        if(request==SCAN&&result==RESULT_OK&&data!=null){
-            if(access.ready())code.setText(data.getStringExtra("pair"));
-            else access.scanned(data.getStringExtra("pair"));
+        if(request!=SCAN)return;
+        scanning=false;
+        if(result==PairScanner.UNAVAILABLE)scanError("相机暂不可用，可粘贴配对链接。");
+        if(result==RESULT_OK&&data!=null){
+            String pair=data.getStringExtra("pair");
+            if(access.ready()){
+                pendingLink=pair==null?"":pair;
+            }else access.scanned(pair);
         }
     }
-    private void connect(){
-        String text=code.getText().toString().trim();
-        if(!text.startsWith("spark-sharkode://")){notice.setText("请填写完整配对链接。");return;}
-        String bind=workspace.devices.bindingName();
-        if(bind==null){notice.setText("请填写本机名称，最多 32 个字符。");return;}
-        open(text,"",bind,"");
+    static boolean pairingLink(String value){
+        // Catch incomplete links in the form. The session layer still validates the invitation.
+        if(value==null||!value.startsWith("spark-sharkode://"))return false;
+        Uri link=Uri.parse(value);
+        return !TextUtils.isEmpty(link.getHost())&&!TextUtils.isEmpty(link.getFragment())
+            &&!TextUtils.isEmpty(link.getQueryParameter("device"))
+            &&!TextUtils.isEmpty(link.getQueryParameter("claim"));
     }
-
+    private void connect(String input){
+        String text=input.trim();
+        if(text.isEmpty())return;
+        if(!pairingLink(text)){notice("请填写完整配对链接。");return;}
+        open(text,"",workspace.bindingName(),"");
+    }
     void connectDevice(String id,String title,String pin){
         for(RemoteTab tab:tabs)if(tab.device.equals(id)){select(tab);return;}
         open(pin,id,"",title);
     }
+    RemoteTab tabForRow(String id){
+        for(RemoteTab tab:tabs)if(tab.matchesRow(id))return tab;
+        return null;
+    }
     private void open(String text,String device,String name,String title){
         if(selected!=null||!access.ready()||away)return;
-        if(tabs.size()>=MAX_TABS){notice.setText("最多同时连接 4 台设备，请先断开一个标签。");return;}
-        workspace.devices.resetChoice();
+        if(tabs.size()>=MAX_TABS){notice("最多同时连接 4 台设备，请先断开一个标签。");return;}
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+            .hideSoftInputFromWindow(root.getWindowToken(),0);
+        if(getCurrentFocus()!=null)getCurrentFocus().clearFocus();
         String label=title.isEmpty()?"桌面 "+(++serial):title;
         RemoteTab tab=new RemoteTab(this,access,workspace,label,device);
-        root.addView(tab.remote,new LinearLayout.LayoutParams(-1,0,1));
+        root.addView(tab.remote,root.indexOfChild(surface.getView()),new LinearLayout.LayoutParams(-1,-2));
         tabs.add(tab);
-        code.setText("");notice.setText("");
+        notice("");
         getWindow().addFlags(SESSION_FLAGS);
         select(tab);
-        tab.open(text,name,relay.isChecked());
+        tab.open(text,name,workspace.relayOnly());
     }
     private void select(RemoteTab next){
         if(selected==next)return;
+        returnTab=next==null?selected:null;
         if(selected!=null)selected.foreground(false);
         selected=next;
-        lobby.setVisibility(next==null&&access.ready()?View.VISIBLE:View.GONE);
         if(next!=null&&!away)next.foreground(true);
         renderTabs();
     }
-    void focusChanged(RemoteTab tab){
-        if(selected==tab)tabBar.setVisibility(tab.focused()?View.GONE:View.VISIBLE);
-    }
     @Override public void onBackPressed(){
-        if(selected!=null&&selected.leaveFocus())return;
-        super.onBackPressed();
+        if(!react.onBackPressed())invokeDefaultOnBackPressed();
+    }
+    @Override public void invokeDefaultOnBackPressed(){
+        if(selected!=null)select(null);
+        else if(returnTab!=null)select(returnTab);
+        else super.onBackPressed();
     }
     private void rename(RemoteTab tab){
         if(away||tabEditor!=null||!tabs.contains(tab))return;
         if(selected!=null)selected.releaseKeyboard();
-        EditText value=input("如：办公室主机");
+        EditText value=input(tab.title);
         value.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});
         value.setText(tab.alias);value.selectAll();
         LinearLayout field=column();
@@ -179,8 +299,7 @@ public final class Main extends Activity {
         field.addView(value);
         editing=tab;
         tabEditor=new AlertDialog.Builder(this)
-            .setTitle("标签备注")
-            .setMessage("仅本次连接可见。留空恢复为「"+tab.title+"」。")
+            .setTitle("本次连接备注")
             .setView(field)
             .setNegativeButton("取消",null)
             .setPositiveButton("保存",(d,which)->{
@@ -195,42 +314,22 @@ public final class Main extends Activity {
         value.requestFocus();
     }
     private void renderTabs(){
-        strip.removeAllViews();
-        tabBar.setVisibility(tabs.isEmpty()||selected!=null&&selected.focused()?View.GONE:View.VISIBLE);
-        workspace.sessions(!tabs.isEmpty());
+        workspace.devices.showing(selected==null);
         if(tabs.isEmpty()){
             cancelPause();
             getWindow().clearFlags(SESSION_FLAGS);
-            return;
         }
-        Button home=button(selected==null?"连接电脑":"＋ 连接",v->select(null));
-        ClientStyle style=new ClientStyle(this);
-        style.sessionButton(home,false);
-        home.setEnabled(selected!=null);home.setSelected(selected==null);strip.addView(home);
-        for(RemoteTab tab:tabs){
-            Button item=button(tab.tabName(),v->{if(tab==selected)rename(tab);else select(tab);});
-            item.setContentDescription(tab.tabDetail()+(tab==selected?"，点按备注":"，长按备注"));
-            item.setTooltipText(tab.tabDetail()+" · 长按备注");
-            item.setOnLongClickListener(v->{rename(tab);return true;});
-            style.sessionButton(item,false);
-            item.setMaxWidth(dp(146));
-            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            if(tab==selected){
-                item.setSelected(true);
-                item.post(()->{if(selected==tab)tabBar.smoothScrollTo(Math.max(0,item.getRight()-tabBar.getWidth()),0);});
-            }
-            strip.addView(item);
-        }
+        changed();
     }
     void ended(RemoteTab tab,String reason){
         if(!tabs.remove(tab))return;
-        if(!tab.device.isEmpty())workspace.devices.refresh();
+        if(tab==returnTab)returnTab=null;
+        workspace.devices.sessionEnded();
         if(editing==tab&&tabEditor!=null)tabEditor.dismiss();
         root.removeView(tab.remote);
         if(tab==selected){
             selected=null;
-            lobby.setVisibility(access.ready()?View.VISIBLE:View.GONE);
-            notice.setText(reason);
+            notice(reason);
         }else if(!reason.isEmpty()){
             Toast.makeText(this,tab.tabDetail()+" · "+reason,Toast.LENGTH_SHORT).show();
         }
@@ -238,11 +337,11 @@ public final class Main extends Activity {
     }
     private void disconnectAll(String why){
         for(RemoteTab tab:new ArrayList<>(tabs))tab.disconnect("");
-        notice.setText(why);
+        notice(why);
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration next){
         super.onConfigurationChanged(next);
-        if(workspace!=null)workspace.resize();
+        react.onConfigurationChanged(this);
         for(RemoteTab tab:tabs)tab.adjustKeyboard(next);
     }
     private boolean locked(){
@@ -278,6 +377,7 @@ public final class Main extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
+        react.onHostResume(this,this);
         if(access!=null)access.resume();
         workspace.devices.foreground(true);
         // Handler delays exclude deep sleep. Never revive an expired tab after wake.
@@ -285,9 +385,16 @@ public final class Main extends Activity {
         cancelPause();
         away=false;
         if(selected!=null)selected.foreground(true);
+        consumeScan();
+        changed();
+    }
+    @Override protected void onPause(){
+        react.onHostPause(this);
+        super.onPause();
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
+        if(react!=null)react.onWindowFocusChange(focused);
         if(!focused&&selected!=null)selected.releaseKeyboard();
     }
     @Override protected void onStop(){
@@ -299,11 +406,15 @@ public final class Main extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        module=null;
+        pendingLink="";
         cancelPause();
         disconnectAll("");
         workspace.devices.close();
         if(access!=null)access.close();
         if(updates!=null)updates.close();
+        surface.stop();
+        react.onHostDestroy(this);
         super.onDestroy();
     }
 }

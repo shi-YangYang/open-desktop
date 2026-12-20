@@ -23,7 +23,7 @@ export async function service({ run, launch, buildEnv, out, prod, buildOnly, web
     }
     if (!web) delete env.SPARK_SHARKODE_ADMIN_KEY
     if (port) env.SPARK_SHARKODE_ADDR = `127.0.0.1:${port}`
-    console.log(`生产监听：${env.SPARK_SHARKODE_ADDR || '127.0.0.1:48700'}${web ? '/admin/' : '/health'}（Ctrl+C 停止）`)
+    console.log(`生产监听：${env.SPARK_SHARKODE_ADDR || '127.0.0.1:48700'}${web ? '/myadmin' : '/health'}（Ctrl+C 停止）`)
     return launch(file, env)
   }
 
@@ -55,7 +55,7 @@ export async function service({ run, launch, buildEnv, out, prod, buildOnly, web
         if (value) env[`SPARK_SHARKODE_${name}`] = value
       }
     }
-    console.log(`本地地址：http://${env.SPARK_SHARKODE_ADDR}${web ? '/admin/' : '/health'}（Ctrl+C 停止）`)
+    console.log(`本地地址：http://${env.SPARK_SHARKODE_ADDR}${web ? '/myadmin' : '/health'}（Ctrl+C 停止）`)
     await launch(file, env)
   } finally {
     if (session) rmSync(session, { recursive: true, force: true })

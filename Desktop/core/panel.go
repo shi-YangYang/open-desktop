@@ -1,0 +1,370 @@
+package desktop
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/skip2/go-qrcode"
+	"spark-sharkode/Session"
+)
+
+// The only control-plane caller is the in-process Tauri bridge.
+type panel struct {
+	downloads   string
+	pinned      bool
+	prepare     func(bool) error
+	account     *session.Account
+	openBrowser func(string) error
+	copyInvite  func(string) bool
+	update      updater
+	mu          sync.Mutex
+	desktop     desktop
+	status      string
+	generation  int
+	bar         hostBarState
+	notifyBar   func()
+	opening     bool
+	stopping    bool
+	viewers     int
+	codec       encoderBridge
+	binding     string
+	trusted     bool
+	clip        clipHub
+	side        sideChannel
+	audio       audioHub
+	virtual     virtualService
+	interactive func() error
+	link        *session.Link
+	cancel      context.CancelFunc
+	done        chan struct{}
+	qr          string
+}
+
+// Check before opening a share and after the network request.
+// Continue checking while a tab is paused: there may be no capture calls.
+func (p *panel) desktopReady() bool {
+	if p.interactive == nil || p.interactive() == nil {
+		return true
+	}
+	p.mu.Lock()
+	active := p.link != nil || p.opening
+	p.account.ClearApprovals()
+	p.mu.Unlock()
+	if active {
+		p.stop()
+	}
+	return false
+}
+
+func (p *panel) watchDesktop(ctx context.Context) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			p.desktopReady()
+		}
+	}
+}
+
+func (p *panel) stop() { p.stopWhen(nil) }
+
+// A click queued by a previous panel must not end a subsequent connection.
+func (p *panel) stopSharing(shown *hostBarState) {
+	p.stopWhen(func() bool {
+		return shown.mode != hostInactive && shown.since == p.bar.since && shown.generation == p.generation
+	})
+}
+
+// Check the native owner's identity and detach the matching link atomically.
+func (p *panel) stopWhen(matches func() bool) {
+	p.mu.Lock()
+	if matches != nil && !matches() {
+		p.mu.Unlock()
+		return
+	}
+	p.generation++
+	p.setBarLocked(hostInactive)
+	p.opening = false
+	p.trusted = false
+	if p.account != nil {
+		p.account.ClearApprovals()
+	}
+	p.binding = ""
+	if p.cancel != nil {
+		p.cancel()
+	}
+	if p.link != nil {
+		p.link.Close()
+	}
+	done := p.done
+	if done != nil {
+		p.stopping = true
+	}
+	p.cancel, p.link, p.done = nil, nil, nil
+	p.qr, p.status = "", "已停止共享"
+	p.mu.Unlock()
+	if done != nil {
+		<-done
+		p.mu.Lock()
+		p.stopping = false
+		p.mu.Unlock()
+	}
+}
+
+func (p *panel) open(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Server, Key, BindName string
+		Options               shareOptions
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
+		w.WriteHeader(400)
+		return
+	}
+	p.openHost(w, r, input.BindName, false, input.Options, func() (*session.Link, error) {
+		return p.account.OpenHost(input.Server, input.Key)
+	})
+}
+
+// Call with mu held. Several viewers may coexist; hosting or installing is exclusive.
+func (p *panel) exclusive() bool {
+	return p.link != nil || p.opening || p.stopping || p.update.busy || p.update.installed != ""
+}
+
+func (p *panel) busy() bool {
+	return p.exclusive() || p.viewers != 0
+}
+
+func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, trusted bool, options shareOptions, open func() (*session.Link, error)) {
+	if !p.desktopReady() {
+		writeUpdate(w, http.StatusConflict, object{"error": "请在已解锁的本机桌面上开启共享。"})
+		return
+	}
+	p.mu.Lock()
+	if p.busy() {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	p.generation++
+	id := p.generation
+	p.opening = true
+	p.status = "正在连接中转服务器…"
+	p.mu.Unlock()
+	// Native permission sheets can outlive the window. Keep stop and
+	// status responsive and recheck ownership before starting the link.
+	if p.prepare != nil {
+		err := p.prepare(trusted)
+		p.mu.Lock()
+		cancelled := p.generation != id || r.Context().Err() != nil
+		if p.generation == id && (cancelled || err != nil) {
+			p.opening = false
+			p.status = "尚未共享"
+		}
+		p.mu.Unlock()
+		if err != nil {
+			writeUpdate(w, http.StatusConflict, object{"error": err.Error()})
+			return
+		}
+		if cancelled {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+	}
+	link, err := open()
+	if !p.desktopReady() {
+		if link != nil {
+			link.Close()
+		}
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.generation != id || r.Context().Err() != nil {
+		if link != nil {
+			link.Close()
+		}
+		if p.generation == id {
+			p.opening = false
+			p.status = "操作已取消"
+		}
+		return
+	}
+	p.opening = false
+	if err != nil {
+		p.status = "尚未共享"
+		writeUpdate(w, http.StatusBadRequest, object{"error": err.Error()})
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	p.link, p.cancel, p.done = link, cancel, done
+	p.trusted = trusted
+	p.binding = ""
+	if trusted {
+		options.Virtual = link.ReconnectDisplay()
+	}
+	p.status = "等待设备连接"
+	if link.Invite() != "" {
+		p.status = "正在准备共享…"
+	}
+	go func() {
+		defer close(done)
+		defer cancel()
+		defer link.Close()
+		defer func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.generation == id {
+				p.setBarLocked(hostInactive)
+				p.link, p.cancel, p.done = nil, nil, nil
+				p.qr = ""
+				p.trusted = false
+			}
+		}()
+		if invite := link.Invite(); invite != "" {
+			if err := p.publishInvitation(ctx, id, link, invite); err != nil {
+				p.hostStatus(id, hostInactive, err.Error())
+				return
+			}
+		}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name, options), options: options, clip: &p.clip, side: &p.side, audio: &p.audio, virtual: p.virtual}
+		host.run(ctx, link, func(mode hostMode, message string) {
+			p.hostStatus(id, mode, message)
+		})
+	}()
+	w.WriteHeader(204)
+}
+
+// Android requests the first frame as soon as it pairs. On Ubuntu, let the
+// owner choose the permitted source before making the invitation available.
+// No capture, input, binding or reuse across peers during this wait.
+func (p *panel) publishInvitation(ctx context.Context, id int, link *session.Link, invite string) error {
+	img, err := qrcode.Encode(invite, qrcode.Medium, 260)
+	if err != nil {
+		return err
+	}
+	if d, ok := p.desktop.(interface {
+		prepareInvitation(context.Context, *session.Link) error
+	}); ok {
+		p.hostStatus(id, hostInactive, "请在系统窗口选择要共享的屏幕")
+		if err := d.prepareInvitation(ctx, link); err != nil {
+			return err
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.generation == id && ctx.Err() == nil {
+		p.qr = "data:image/png;base64," + base64.StdEncoding.EncodeToString(img)
+		p.status = "等待配对"
+	}
+	return nil
+}
+
+// Only the three high-rate binary channels listen on loopback. Never serve
+// the UI or the account / device / update / sharing APIs over the network.
+func (p *panel) streams(addr, route, origin string) http.Handler {
+	mux := http.NewServeMux()
+	p.viewerRoutes(mux, origin, route)
+	p.encoderRoutes(mux, origin, route)
+	p.sideRoutes(mux, origin, route)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != addr || r.Header.Get("Origin") != origin {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (p *panel) commands() http.Handler {
+	const route = "/"
+	mux := http.NewServeMux()
+	p.accountRoutes(mux, route)
+	p.deviceRoutes(mux, route)
+	mux.HandleFunc("GET "+route+"virtual", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		if p.virtual == nil {
+			writeUpdate(w, 200, []virtualTarget{})
+			return
+		}
+		rows, err := p.virtual.targets()
+		if err != nil {
+			writeUpdate(w, 409, object{"error": err.Error()})
+			return
+		}
+		writeUpdate(w, 200, rows)
+	}))
+	mux.HandleFunc("GET "+route+"status", func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		invite, seconds := "", 0
+		if p.link != nil && p.qr != "" {
+			invite, seconds = p.link.Invite(), p.link.InviteSeconds()
+		}
+		if seconds == 0 {
+			invite, p.qr = "", ""
+		}
+		var download object
+		if task, offer := p.update.transfer, p.update.offer; task != nil && offer != nil {
+			download = object{"received": task.Received(), "size": offer.Size}
+		}
+		status := object{
+			"indicator": p.bar.title(false), "elapsed": p.bar.elapsed(time.Now()),
+			"download": download, "viewers": p.viewers, "binding": p.binding, "trusted": p.trusted, "clipboard": p.clip.enabled(p.link), "side": p.side.current(p.link), "sound": p.audio.allowed(p.link), "playing": p.audio.playing(p.link),
+			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
+			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
+		}
+		p.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	mux.HandleFunc("GET "+route+"updates", p.signedIn(p.updateConfig))
+	mux.HandleFunc("POST "+route+"updates/auto", p.signedIn(p.saveAutoCheck))
+	mux.HandleFunc("POST "+route+"updates/check", p.signedIn(p.checkUpdate))
+	mux.HandleFunc("POST "+route+"updates/install", p.signedIn(p.installUpdate))
+	mux.HandleFunc("POST "+route+"updates/cancel", p.signedIn(p.cancelUpdate))
+	mux.HandleFunc("POST "+route+"sound-stop", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		l := p.link
+		p.mu.Unlock()
+		if l != nil {
+			p.audio.detach(l)
+			_ = sendAux(l, object{"type": "sound", "enabled": false, "revoked": true})
+		}
+		w.WriteHeader(204)
+	}))
+	mux.HandleFunc("POST "+route+"clip-stop", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		l := p.link
+		p.mu.Unlock()
+		if l != nil {
+			p.clip.disable(l)
+			_ = sendAux(l, object{"type": "clipState", "enabled": false, "revoked": true})
+		}
+		w.WriteHeader(204)
+	}))
+	// Only a local button may copy the current invitation. Never accept
+	// arbitrary clipboard data or forward a pairing link via text sync.
+	mux.HandleFunc("POST "+route+"copy-invite", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		link := p.link
+		ready := p.qr != ""
+		p.mu.Unlock()
+		if ready && link != nil && p.copyInvite != nil && p.desktopReady() {
+			if invite := link.Invite(); invite != "" && p.copyInvite(invite) {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusConflict)
+	}))
+	mux.HandleFunc("POST "+route+"start", p.signedIn(p.open))
+	mux.HandleFunc("POST "+route+"stop", func(w http.ResponseWriter, r *http.Request) { p.stop(); w.WriteHeader(204) })
+	return mux
+}

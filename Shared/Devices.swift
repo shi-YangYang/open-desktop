@@ -1,29 +1,32 @@
 import SwiftUI
 
-struct BindChoice {
-    var enabled = true
-    var name = ""
+// Shared by the connection form and the device list for this workspace.
+final class ConnectionOptions: ObservableObject {
+    @Published var name = ""
+    @Published var relayOnly = false
     #if os(macOS)
+    @Published var remember = true
     static let fallback = "Mac"
     #else
     static let fallback = "iOS 设备"
     #endif
-    var value: String {
-        guard enabled else { return "" }
+    var displayName: String {
         let trimmed = name.trimmingCharacters(in:.whitespacesAndNewlines)
         return trimmed.isEmpty ? Self.fallback : trimmed
     }
-    var valid: Bool { !enabled || (!value.isEmpty && value.unicodeScalars.count <= 32 && !value.contains("\0")) }
+    var validName: Bool { displayName.unicodeScalars.count <= 32 && !displayName.contains("\0") }
 }
 
-struct BindingFields: View {
-    @Binding var choice: BindChoice
+struct DeviceNameField: View {
+    @EnvironmentObject private var connection: ConnectionOptions
     var body: some View {
-        Toggle("绑定此设备，24 小时免验证码",isOn:$choice.enabled).toggleStyle(.switch)
-        if choice.enabled {
-            TextField("本机名称（选填，默认 \(BindChoice.fallback)）",text:$choice.name).sparkInput()
-            Text("仅绑定自己的设备，连接期间心跳续期。")
-                .font(.caption).foregroundStyle(SparkStyle.muted)
+        VStack(alignment:.leading,spacing:8) {
+            Text("本机名称").font(.headline)
+            TextField(ConnectionOptions.fallback,text:$connection.name).sparkInput()
+                .accessibilityLabel("本机名称")
+            if !connection.validName {
+                Text("名称最多 32 个字符").font(.callout).foregroundStyle(.orange)
+            }
         }
     }
 }
@@ -181,7 +184,12 @@ struct QuickDevices: View {
     let connect: (DeviceRow,String) -> Void
     var body: some View {
         let devices = directory.rows.filter { !$0.localHost }
-        if !devices.isEmpty {
+        if devices.count == 1, let row = devices.first {
+            Button("连接「" + row.name + "」" + (row.online ? "" : " · 离线"),systemImage:"desktopcomputer") {
+                directory.connect(row) {connect(row,$0)}
+            }
+            .buttonStyle(.bordered).disabled(!row.online || !row.rights.enabled || !directory.message.isEmpty)
+        } else if !devices.isEmpty {
             Menu("连接已绑定电脑") {
                 ForEach(devices) { row in
                     Button(row.name + " · " + (row.online ? "在线" : "离线")) {directory.connect(row) {connect(row,$0)}}
@@ -213,9 +221,8 @@ struct DevicesPane: View {
     @EnvironmentObject private var directory: DeviceDirectory
     let compact: Bool
     let locked: Bool
-    let connect: (DeviceRow,Bool,String) -> Void
+    let connect: (DeviceRow,String) -> Void
     let accept: (DeviceRow,LocalShare) -> Void
-    @State private var relay = false
     @State private var removal: DeviceRow?
     #if os(macOS)
     @State private var deviceSearch = DeviceFilter()
@@ -229,15 +236,14 @@ struct DevicesPane: View {
         #endif
         return ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                HStack {
-                    Toggle("仅使用中转",isOn:$relay).toggleStyle(.switch)
-                    Spacer()
-                    Button { Task {await directory.refresh()} } label: {Image(systemName:"arrow.clockwise")}
-                        .accessibilityLabel("刷新设备")
-                }
                 if !directory.message.isEmpty { Text(directory.message).foregroundStyle(.orange) }
                 if directory.rows.isEmpty && directory.message.isEmpty {
-                    Text("暂无绑定设备").foregroundStyle(SparkStyle.muted)
+                    VStack(spacing:12) {
+                        Image(systemName:"desktopcomputer").font(.system(size:32)).accessibilityHidden(true)
+                        Text("暂无绑定设备")
+                    }
+                    .foregroundStyle(SparkStyle.muted)
+                    .frame(maxWidth:.infinity).padding(.vertical,64)
                 }
                 #if os(macOS)
                 if !directory.rows.isEmpty {
@@ -267,7 +273,7 @@ struct DevicesPane: View {
                         HStack {
                             if !row.localHost && row.connected != true {
                                 Button(row.rights.control ? "连接" : "查看"){
-                                    directory.connect(row) {connect(row,relay,$0)}
+                                    directory.connect(row) {connect(row,$0)}
                                 }.disabled(locked || !row.online || !row.rights.enabled)
                             }
                             if row.returning || row.connected == true {

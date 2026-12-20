@@ -21,7 +21,7 @@ func TestSignedUpdateClient(t *testing.T) {
 	}
 	raw := []byte("a signed local test package")
 	sum := sha256.Sum256(raw)
-	for _, target := range []string{"darwin-arm64", "darwin-amd64", "android-arm64", "windows-amd64", "ios"} {
+	for _, target := range []string{"darwin-arm64", "android-arm64", "windows-amd64", "linux-amd64", "ios"} {
 		t.Run(target, func(t *testing.T) {
 			m := Manifest{Product: Product, Target: target, Version: "1.10.0", Notes: "网络改善", Size: int64(len(raw)), SHA256: hex.EncodeToString(sum[:])}
 			if target == "ios" {
@@ -47,30 +47,30 @@ func TestSignedUpdateClient(t *testing.T) {
 			})
 			srv := httptest.NewTLSServer(handler)
 			defer srv.Close()
-			client := client{target, "1.9.9", pub, srv.Client().Transport}
 			ctx := context.Background()
-			report, e := client.check(ctx, srv.URL)
-			if e != nil || report.Release == nil || *report.Release != m {
-				t.Fatalf("check: %+v, %v", report, e)
-			}
-			if target != "ios" {
-				path, e := client.download(ctx, srv.URL, m, t.TempDir())
+			for _, current := range []string{"1.9.9", "1.10.0", "2.0.0"} {
+				c := client{target, current, pub, srv.Client().Transport}
+				report, e := c.check(ctx, srv.URL)
+				want := current != m.Version
+				if e != nil || (report.Release != nil) != want {
+					t.Fatalf("check from %s: %+v, %v", current, report, e)
+				}
+				if report.Release != nil && *report.Release != m {
+					t.Fatal("unexpected manifest")
+				}
+				path, e := c.download(ctx, srv.URL, m, t.TempDir())
+				if !want || target == "ios" {
+					if e == nil {
+						t.Fatalf("unexpected package for %s from %s", target, current)
+					}
+					continue
+				}
 				if e != nil {
 					t.Fatal(e)
 				}
 				b, e := os.ReadFile(path)
 				if e != nil || string(b) != string(raw) || !strings.HasSuffix(path, Extension(target)) {
 					t.Fatal("wrong content")
-				}
-			}
-			for _, v := range []string{"1.10.0", "2.0.0"} {
-				client.current = v
-				got, e := client.check(ctx, srv.URL)
-				if e != nil || got.Release != nil {
-					t.Fatal("same version or downgrade offered")
-				}
-				if _, e = client.download(ctx, srv.URL, m, t.TempDir()); e == nil {
-					t.Fatal("downgrade staged")
 				}
 			}
 		})

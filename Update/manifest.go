@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	Product           = "spark-sharkode"
+	Product           = "spark-sharkode" // Stable identifier for existing signed manifests and installed clients.
 	MaxPackage  int64 = 256 << 20
 	MaxManifest       = 16 << 10
 	MaxNotes          = 2400
@@ -46,7 +46,9 @@ func Extension(target string) string {
 	switch target {
 	case "windows-amd64":
 		return ".exe"
-	case "darwin-amd64", "darwin-arm64":
+	case "linux-amd64":
+		return ".deb"
+	case "darwin-arm64":
 		return ".dmg"
 	case "android-arm64":
 		return ".apk"
@@ -91,7 +93,7 @@ type Manifest struct {
 var appleURL = regexp.MustCompile(`^https://(apps\.apple\.com/([a-zA-Z]{2}/)?app/([A-Za-z0-9%._~-]+/)?id[0-9]{5,18}|testflight\.apple\.com/join/[a-zA-Z0-9]{6,32})$`)
 
 func (m Manifest) Filename() string {
-	return fmt.Sprintf("%s-%s-%s%s", Product, m.Version, m.Target, Extension(m.Target))
+	return fmt.Sprintf("open-desktop-%s-%s%s", m.Version, m.Target, Extension(m.Target))
 }
 func (m Manifest) signedBytes() ([]byte, error) {
 	if m.Product != Product || !ValidTarget(m.Target) || len(m.Notes) > MaxNotes || !utf8.ValidString(m.Notes) {

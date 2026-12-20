@@ -26,7 +26,8 @@ final class ClientUpdates {
     private final Main activity;
     private final SharedPreferences settings;
     private final ExecutorService tasks=Executors.newSingleThreadExecutor();
-    private final Button entry;
+    private boolean automatic;
+    private final boolean bundled=!Session.bundledRelay().isEmpty();
     private final ClientAccess access;
     private final String version,server;
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -36,24 +37,33 @@ final class ClientUpdates {
     private ProgressBar progress;
     private JSONObject offer;
     private String message="";
-    private boolean checking,ready,closed,automatic,stopping;
+    private boolean checking,ready,closed,stopping;
     private DownloadTask transfer;
 
-    ClientUpdates(Main host,Button button,ClientAccess access){
+    ClientUpdates(Main host,ClientAccess access){
         this.access=access;
         server=access.server();
         activity=host;
         settings=host.getSharedPreferences("updates",Context.MODE_PRIVATE);
-        entry=button;
         version=Session.clientVersion();
-        badge();
-        button.setOnClickListener(v->show());
         String saved=settings.getString("server","");
-        automatic=!saved.isEmpty()&&(!Session.bundledRelay().isEmpty()||saved.equals(server));
+        automatic=bundled?settings.getBoolean("bundledAuto",true):!saved.isEmpty()&&saved.equals(server);
         if(automatic)lookup();
     }
-    private void badge(){
-        entry.setText(offer==null?"检查更新 · v"+version:"可更新至 v"+offer.optString("version"));
+    void automatic(boolean on) {
+        automatic=on;
+        if(bundled)settings.edit().putBoolean("bundledAuto",on).apply();
+        else if(on)settings.edit().putString("server",server).apply();
+        else settings.edit().remove("server").apply();
+        activity.changed();
+    }
+    JSONObject snapshot() throws org.json.JSONException {
+        return new JSONObject().put("auto",automatic).put("checking",checking).put("available",offer!=null)
+            .put("message",offer==null?message:"可更新至 v"+offer.optString("version"));
+    }
+    void checkOrShow() {
+        if(offer==null)lookup();
+        else show();
     }
     private boolean live(){
         return !closed&&access.ready()&&!activity.isDestroyed()&&!activity.isFinishing();
@@ -64,15 +74,6 @@ final class ClientUpdates {
         LinearLayout body=new LinearLayout(activity);
         body.setPadding(pad,pad/2,pad,0);
         body.setOrientation(LinearLayout.VERTICAL);
-        CheckBox remember=new CheckBox(activity);
-        remember.setText("启动时检查更新");
-        remember.setChecked(automatic);
-        remember.setOnCheckedChangeListener((b,on)->{
-            automatic=on;
-            if(on)settings.edit().putString("server",server).apply();
-            else settings.edit().remove("server").apply();
-        });
-        body.addView(remember);
         check=new Button(activity);
         check.setText("检查更新");
         check.setOnClickListener(v->lookup());
@@ -138,7 +139,7 @@ final class ClientUpdates {
         ready=false;
         offer=null;
         message="正在检查…";
-        badge();render();
+        activity.changed();render();
         tasks.execute(()->{
             try{
                 JSONObject response=new JSONObject(access.account.checkUpdate());
@@ -146,20 +147,21 @@ final class ClientUpdates {
                     if(!live())return;
                     checking=false;
                     offer=response.optJSONObject("release");
-                    message=offer==null?"当前已是最新版本。":"";
-                    badge();render();
+                    message=offer==null?"已是最新版本":"";
+                    activity.changed();render();
                 });
             }catch(Exception e){ui.post(()->failed(e));}
         });
     }
     private void failed(Exception e){
         if(!live())return;
+        boolean lookupFailed=checking;
         checking=false;
         transfer=null;
         ui.removeCallbacks(progressTick);
-        message=stopping?"已停止下载，可重新下载。":e.getMessage()==null?"更新失败，请重试。":e.getMessage();
+        message=lookupFailed?"暂时无法检查":stopping?"已停止下载，可重新下载。":e.getMessage()==null?"更新失败，请重试。":e.getMessage();
         stopping=false;
-        render();
+        activity.changed();render();
     }
     private void validate(File file,String expected)throws Exception{
         PackageManager pm=activity.getPackageManager();
@@ -167,7 +169,7 @@ final class ClientUpdates {
         PackageInfo here=pm.getPackageInfo(activity.getPackageName(),flags);
         PackageInfo next=pm.getPackageArchiveInfo(file.getAbsolutePath(),flags);
         if(next==null||!here.packageName.equals(next.packageName)||!expected.equals(next.versionName)||
-           next.getLongVersionCode()<=here.getLongVersionCode()||next.signingInfo==null||here.signingInfo==null||
+           expected.equals(here.versionName)||next.signingInfo==null||here.signingInfo==null||
            !Arrays.equals(here.signingInfo.getApkContentsSigners(),next.signingInfo.getApkContentsSigners()))
             throw new IOException("安装包版本、应用标识或 Android 签名不匹配。");
     }
@@ -231,7 +233,6 @@ final class ClientUpdates {
         closed=true;
         ui.removeCallbacks(progressTick);
         if(transfer!=null)transfer.cancel();
-        entry.setOnClickListener(null);
         if(dialog!=null)dialog.dismiss();
         tasks.shutdownNow();
     }

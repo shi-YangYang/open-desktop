@@ -50,7 +50,8 @@ export function android({ run, buildEnv, out, prod, device, buildOnly }) {
   console.log(`安装${prod ? '生产版' : '开发版'}到 ${serial}`)
   console.log(adb('-s', serial, 'install', '-r', ...(prod ? [] : ['-t']), apk))
   const pkg = prod ? 'app.spark_sharkode.mobile' : 'app.spark_sharkode.mobile.dev'
-  const result = adb('-s', serial, 'shell', 'am', 'start', '-W', '-n', `${pkg}/app.spark_sharkode.mobile.Main`)
+  const result = adb('-s', serial, 'shell', 'am', 'start', '-W',
+    '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-n', `${pkg}/app.spark_sharkode.mobile.Main`)
   if (!/^Status: ok\s*$/m.test(result)) throw new Error(result || 'Android 未返回成功启动状态')
   console.log(result)
 }

@@ -3,7 +3,7 @@ import SwiftUI
 import AppKit
 #endif
 
-private struct UpdateReport: Decodable {
+struct UpdateReport: Decodable {
     struct Release: Codable {
         let product, target, version, notes, sha256, signature: String
         let size: Int64
@@ -13,7 +13,7 @@ private struct UpdateReport: Decodable {
     let release: Release?
 }
 
-private enum UpdateTransport {
+enum UpdateTransport {
     static func value(_ result: SparkUpdateResult) throws -> String {
         defer { free(result.value); free(result.error) }
         if let error = result.error { throw LinkError(String(cString:error)) }
@@ -97,8 +97,9 @@ struct UpdateControl: View {
     var body: some View {
         Button {
             presented = true
+            if offer == nil { Task { await check() } }
         } label: {
-            Label(offer.map { "可更新至 v" + $0.version } ?? "检查更新 · v" + version,
+            Label(offer.map { "可更新至 v" + $0.version } ?? "检查更新",
                   systemImage: "arrow.down.circle")
         }
         .buttonStyle(.borderless)

@@ -15,14 +15,14 @@ struct ShareFields: View {
     @Binding var options: LocalShare
     var rights: DeviceRow.Rights?
     var body: some View {
-        if rights?.sound != false {
-            Toggle("允许收听系统声音（所有应用，不含麦克风）",isOn:$options.sound)
+        if rights?.sound == true {
+            Toggle("共享系统声音",isOn:$options.sound)
         }
         if rights?.files != false {
-            Toggle("允许传输文件（逐件确认）",isOn:$options.files)
+            Toggle("传输文件（逐个确认）",isOn:$options.files)
         }
         if rights?.clipboard != false {
-            Toggle("允许同步双方新复制的文本",isOn:$options.clipboard)
+            Toggle("同步新复制的文本",isOn:$options.clipboard)
         }
     }
 }

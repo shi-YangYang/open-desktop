@@ -1,7 +1,7 @@
 export const platforms = {
   'darwin-arm64': { name: 'macOS', arch: 'Apple 芯片', ext: '.dmg' },
-  'darwin-amd64': { name: 'macOS', arch: 'Intel 芯片', ext: '.dmg' },
   'windows-amd64': { name: 'Windows', arch: 'x64', ext: '.exe' },
+  'linux-amd64': { name: 'Ubuntu', arch: 'x64', ext: '.deb' },
   'android-arm64': { name: 'Android', arch: 'ARM64', ext: '.apk' },
   ios: { name: 'iOS', arch: 'App Store / TestFlight', ext: '' },
 } as const

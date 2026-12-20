@@ -3,25 +3,43 @@
   flex: none;
   width: var(--brand-size, 34px);
   aspect-ratio: 1;
-  background: center / contain no-repeat url("./spark-sharkode.svg");
+  background: center / contain no-repeat url("./open-desktop.svg");
 }
 
 .spinner { animation: spin .85s infinite linear; }
 @keyframes spin { to { transform: rotate(1turn); } }
 
+.message-stack {
+  position: fixed;
+  z-index: 1000;
+  inset: var(--message-top, 16px) 0 auto;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding-inline: 16px;
+  pointer-events: none;
+}
+.message-stack:empty { display: none; }
 .message {
   display: flex;
   align-items: flex-start;
-  gap: var(--tight);
-  font-size: var(--sm);
-  padding: 11px 14px;
-  border-radius: var(--small-radius);
+  gap: 9px;
+  width: fit-content;
+  max-width: min(460px, 100%);
+  padding: 11px 16px;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 4px 12px #1124470a, 0 12px 36px #1124471a;
+  font: 500 var(--md)/1.5 var(--font);
+  text-align: left;
   overflow-wrap: anywhere;
 }
-.message svg { flex: none; margin-top: 2px; }
-.message[data-variant="destructive"] { background: var(--rose); color: var(--danger); }
-.message[data-variant="warning"] { background: var(--sand); color: var(--amber); }
-.message[data-variant="success"] { background: var(--mint); color: var(--primary-strong); }
+.message svg { flex: none; margin-top: 2px; color: var(--blue); }
+.message[data-variant="destructive"] svg { color: var(--danger); }
+.message[data-variant="warning"] svg { color: var(--amber); }
+.message[data-variant="success"] svg { color: var(--green); }
 
 .policy-row { display:flex; align-items:center; justify-content:space-between; gap:var(--gap); cursor:pointer; }
 .policy-switch {

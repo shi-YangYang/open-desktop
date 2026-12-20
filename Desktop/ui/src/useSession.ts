@@ -1,0 +1,95 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Account, Action } from './Account'
+import { command } from './native'
+
+export interface Snapshot {
+  account: Account
+  active: boolean
+  status: string
+  binding: string
+  indicator: string
+  elapsed: string
+  viewers: number
+  link: string
+  seconds: number
+  qr: string
+  side: string
+  clipboard: boolean
+  sound: boolean
+  playing: boolean
+  installed: string
+  download: { received: number; size: number } | null
+  expires: number
+}
+
+export function useSession() {
+  const [account, setAccount] = useState<Account>()
+  const [snapshot, setSnapshot] = useState<Snapshot>()
+  const [offline, setOffline] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const pending = useRef<AbortController | null>(null)
+  const changing = useRef(false)
+
+  const refresh = useCallback(async () => {
+    if (changing.current) return
+    pending.current?.abort()
+    const request = pending.current = new AbortController()
+    const timer = setTimeout(() => request.abort(), 5000)
+    const started = Date.now()
+    try {
+      const data = await command<Snapshot>('status', undefined, request.signal)
+      if (request !== pending.current || changing.current) return
+      setOffline(false)
+      // A sign-in error can occur only on the POST response, not on a later poll.
+      setAccount(last => last?.phase !== data.account.phase || data.account.phase === 'ready' || data.account.error
+        ? data.account : last)
+      setSnapshot(last => {
+        if (data.account.phase !== 'ready') return undefined
+        const expires = started + data.seconds * 1000
+        return { ...data, expires: last?.link === data.link ? Math.min(last.expires, expires) : expires }
+      })
+    } catch {
+      if (request === pending.current && !changing.current) setOffline(true)
+    } finally {
+      clearTimeout(timer)
+      if (request === pending.current) pending.current = null
+    }
+  }, [])
+
+  const action: Action = useCallback(async (op, value = '') => {
+    if (changing.current) return
+    pending.current?.abort()
+    changing.current = true
+    setBusy(true)
+    try {
+      const next = await command<Account>('account', { op, value })
+      if (next.phase !== 'ready') setSnapshot(undefined)
+      setAccount(next)
+      setOffline(false)
+    } catch {
+      setOffline(true)
+    } finally {
+      changing.current = false
+      setBusy(false)
+      await refresh()
+    }
+  }, [refresh])
+
+  useEffect(() => {
+    let disposed = false
+    let timer: ReturnType<typeof setInterval>
+    async function load() {
+      try {
+        const first = await command<Account>('account', undefined, AbortSignal.timeout(5000))
+        if (disposed) return
+        setAccount(first)
+        if (first.phase === 'server' && first.server && !first.error) await action('connect', first.server)
+        else await refresh()
+      } catch { setOffline(true) }
+      if (!disposed) timer = setInterval(() => { if (!pending.current) void refresh() }, 1500)
+    }
+    void load()
+    return () => { disposed = true; pending.current?.abort(); clearInterval(timer) }
+  }, [refresh, action])
+  return { account, busy, action, offline, snapshot, refresh }
+}

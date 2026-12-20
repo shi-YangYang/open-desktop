@@ -1,4 +1,4 @@
-// spark-sharkode is a single-owner, in-memory pairing and ciphertext relay.
+// Open Desktop is a single-owner, in-memory pairing and ciphertext relay.
 package main
 
 import (
@@ -40,6 +40,7 @@ func newGateway(key string) *gateway {
 
 func (g *gateway) handler() http.Handler {
 	mux := http.NewServeMux()
+	g.downloadRoutes(mux)
 	g.loginRoutes(mux)
 	g.deviceRoutes(mux)
 	if g.admin != nil {
@@ -112,10 +113,10 @@ func main() {
 		log.Fatal(e)
 	}
 	if g.admin != nil {
-		log.Print("管理后台 /admin/ 已开启")
+		log.Print("管理后台 /myadmin 已开启")
 	}
 	server := &http.Server{Addr: addr, Handler: g.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 18 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16 << 10}
-	log.Printf("spark-sharkode / %s", addr)
+	log.Printf("Open Desktop / %s", addr)
 	listen := server.ListenAndServe
 	if cert != "" || k != "" {
 		listen = func() error { return server.ListenAndServeTLS(cert, k) }

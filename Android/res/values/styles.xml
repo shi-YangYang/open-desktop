@@ -1,0 +1,10 @@
+<resources>
+    <!-- React Native switches and text fields resolve their drawables from AppCompat. -->
+    <style name="SparkTheme" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorAccent">#1468F6</item>
+        <item name="android:windowBackground">#F4F7FC</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:editTextBackground">@android:color/transparent</item>
+    </style>
+</resources>

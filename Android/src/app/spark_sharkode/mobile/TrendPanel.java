@@ -14,49 +14,51 @@ import org.json.JSONObject;
 final class TrendPanel {
     private static final int WARNING=0xff9c5100;
     private final Main host;
-    final TextView button;
+    String metrics="";
+    boolean warning;
+    private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
     private SessionTrend trend=new SessionTrend();
     private final Runnable expiry=this::render;
     private AlertDialog dialog;
     private TextView headline,counts,averages,usage;
-    private long elapsedSec=-1,receivedBytes=-1;
+    private long sessionStarted,previousBytes,receivedBytes=-1;
     private Chart chart;
     private long sampleStart;
     private int submissions;
 
     TrendPanel(Main host){
         this.host=host;
-        button=host.label("",12);
-        button.setVisibility(View.GONE);
-        button.setFocusable(true);
-        button.setOnClickListener(v->show());
+    }
+    // A tab outlives its transports. Each new connection starts its byte counter at zero.
+    void connected(){
+        if(sessionStarted==0)sessionStarted=SystemClock.elapsedRealtime();
+        previousBytes+=Math.max(0,receivedBytes);
+        receivedBytes=-1;
     }
     // Count local video/JPEG submissions, not network ACKs or display refreshes.
     void submitted(){
         if(sampleStart==0)sampleStart=SystemClock.elapsedRealtime();
         submissions++;
     }
-    void record(JSONObject sample){
+    void record(JSONObject sample,boolean drawing){
+        receivedBytes=sample.optLong("receivedBytes",-1);
+        if(!drawing)return;
         long now=SystemClock.elapsedRealtime();
         if(sampleStart==0||now-sampleStart<500)return;
         int fps=Math.round(submissions*1000f/(now-sampleStart));
         sampleStart=now;
         submissions=0;
-        elapsedSec=sample.optLong("elapsedSec",-1);
-        receivedBytes=sample.optLong("receivedBytes",-1);
         trend.add(now,sample.optInt("rtt",-1),fps,sample.optInt("kbps"));
-        button.removeCallbacks(expiry);
-        button.postDelayed(expiry,4001);
-        button.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(expiry);
+        ui.postDelayed(expiry,4001);
         render();
     }
     void reset(){
-        elapsedSec=receivedBytes=-1;
         sampleStart=0;submissions=0;
         trend=new SessionTrend();
-        button.removeCallbacks(expiry);
-        button.setVisibility(View.GONE);
-        button.setText("");
+        ui.removeCallbacks(expiry);
+        metrics="";warning=false;
+        host.changed();
         if(dialog!=null)dialog.dismiss();
     }
     private static String speed(int rate){
@@ -72,31 +74,31 @@ final class TrendPanel {
             amount/=1000;unit=next;
         }
         String value=bytes<1000?Long.toString(bytes):String.format(Locale.ROOT,"%.2f",amount);
-        return "本次连接 "+duration+" · 已接收 "+value+" "+unit;
+        return "本次会话 "+duration+" · 已接收 "+value+" "+unit;
     }
     private void render(){
         SessionTrend.Summary s=trend.snapshot(SystemClock.elapsedRealtime());
         String label="暂无新采样";
         if(s!=null){
             SessionTrend.Sample last=s.last;
-            label=(s.warning?"⚠ ":"")+(last.rtt<0?"—":last.rtt+" ms")+" · 送显 "+last.fps+" FPS · ↓ "+speed(last.kbps);
+            label=(s.warning?"⚠ ":"")+(last.rtt<0?"—":last.rtt+" ms")+" · "+last.fps+" FPS · ↓ "+speed(last.kbps);
         }
-        button.setText(label+" ›");
-        button.setContentDescription("网络详情："+label);
-        button.setTextColor(s!=null&&s.warning?WARNING:ClientStyle.BLUE);
+        metrics=label;
+        warning=s!=null&&s.warning;
+        host.changed();
         if(dialog==null||!dialog.isShowing())return;
-        headline.setText(s==null?"暂无新采样":"近 "+s.recentCount+" 次 · "+s.state+"\n操作往返 0–"+s.ceiling+" ms");
+        headline.setText(s==null?"等待网络数据":s.state+" · "+(s.last.rtt<0?"—":s.last.rtt+" ms"));
         headline.setTextColor(s!=null&&s.warning?WARNING:ClientStyle.INK);
         chart.data=s;chart.invalidate();
-        String total=s==null?"":usageLabel(elapsedSec,receivedBytes);
+        String total=s==null||receivedBytes<0?"":usageLabel(
+            (SystemClock.elapsedRealtime()-sessionStarted)/1000,previousBytes+receivedBytes);
         usage.setVisibility(total.isEmpty()?View.GONE:View.VISIBLE);
         usage.setText(total);
-        counts.setText(s==null?"等待下一次回报":"最近 60 秒 · 有效 "+s.valid+" / "+s.series.length+
-            " 次\n≥150 ms："+s.highDelay+" 次");
-        averages.setText(s==null?"":"延迟 P95     "+(s.p95<0?"—":s.p95+" ms")+
-            "\n平均送显帧率     "+s.fps+" FPS\n平均接收     "+speed(s.kbps));
+        counts.setText(s==null?"":"近 60 秒操作往返 · 0–"+s.ceiling+" ms");
+        averages.setText(s==null?"":"操作延迟 P95     "+(s.p95<0?"—":s.p95+" ms")+
+            "\n平均画面帧率     "+s.fps+" FPS\n平均接收速率     "+speed(s.kbps));
     }
-    private void show(){
+    void show(){
         if(dialog!=null)return;
         ClientStyle style=new ClientStyle(host);
         ScrollView scroll=new ScrollView(host);
@@ -116,7 +118,6 @@ final class TrendPanel {
         int inset=host.dp(8);
         usage.setPadding(inset,inset,inset,inset);
         style.append(content,usage,6);
-        style.append(content,style.detail("延迟是操作通道的往返时间，不是画面延迟。送显帧率是交给系统显示的画面数，不等于屏幕实际刷新帧率。接收量只计画面和附加通道，不等于计费流量。"),6);
         dialog=new AlertDialog.Builder(host).setTitle("网络详情").setView(scroll)
             .setPositiveButton("关闭",null).setOnDismissListener(d->{
                 dialog=null;chart=null;headline=counts=averages=usage=null;

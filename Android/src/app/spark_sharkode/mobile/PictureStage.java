@@ -19,6 +19,7 @@ final class PictureStage extends FrameLayout implements SurfaceHolder.Callback {
     private final Runnable refresh;
     private volatile Output output;
     private boolean revealing;
+    private int sourceWidth=16,sourceHeight=9,controlsHeight;
 
     // SurfaceHolder can reuse the same Java Surface across independent lifetimes.
     static final class Output {
@@ -45,6 +46,29 @@ final class PictureStage extends FrameLayout implements SurfaceHolder.Callback {
         still.setScaleType(ImageView.ScaleType.MATRIX);
         addView(video);
         addView(still);
+    }
+
+    void frameSize(int width,int height){
+        sourceWidth=width;
+        sourceHeight=height;
+        requestLayout();
+    }
+
+    void reserveControls(int height){
+        if(controlsHeight==height)return;
+        controlsHeight=height;
+        requestLayout();
+    }
+
+    // Size the touch surface itself to the unzoomed frame. The rest belongs
+    // to the controls; zoom and pan never change the layout of the page.
+    @Override protected void onMeasure(int widthSpec,int heightSpec){
+        int width=MeasureSpec.getSize(widthSpec),height=MeasureSpec.getSize(heightSpec);
+        int available=height-Math.min(controlsHeight,height*2/3);
+        double scale=Math.min((double)width/sourceWidth,(double)available/sourceHeight);
+        int w=(int)Math.round(sourceWidth*scale),h=(int)Math.round(sourceHeight*scale);
+        super.onMeasure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));
     }
 
     void fit(RectF picture,int width,int height){

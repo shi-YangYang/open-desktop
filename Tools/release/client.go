@@ -10,9 +10,9 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"spark-sharkode/Update"
@@ -104,17 +104,22 @@ func relayFlag(dev bool) (string, error) {
 	return "-X=spark-sharkode/Session.bundledRelay=" + origin, nil
 }
 
-// Bash packaging scripts use relay-flags. Windows uses the same validation
-// here rather than relying on a specific shell or a hand-written go build.
 func clientBuild(target string, args []string) error {
 	flags := flag.NewFlagSet(target, flag.ContinueOnError)
 	dev := flags.Bool("dev", false, "构建开发版")
 	helper := flags.String("capture-sha", "", "Windows 采集程序 SHA-256")
+	arch := runtime.GOARCH
+	if target == "ubuntu" {
+		flags.StringVar(&arch, "arch", ubuntuArch, "Ubuntu x64（amd64）")
+	}
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("不支持额外的客户端构建参数")
+	}
+	if target == "ubuntu" && arch != ubuntuArch {
+		return errors.New("Ubuntu 只支持 x64（amd64）")
 	}
 	relay, err := relayFlag(*dev)
 	if err != nil {
@@ -124,28 +129,54 @@ func clientBuild(target string, args []string) error {
 		fmt.Println(relay)
 		return nil
 	}
+	if _, err = update.Number(update.Version); err != nil {
+		return err
+	}
 	path := "build"
 	if *dev {
-		path = filepath.Join(path, "dev", "windows")
+		path = filepath.Join(path, "dev", target)
+	}
+	if *helper != "" && target != "windows" {
+		return errors.New("仅 Windows 支持指定采集程序")
+	}
+	binary := update.Product
+	switch target {
+	case "macos":
+		if runtime.GOOS != "darwin" || arch != "arm64" {
+			return errors.New("请在 Apple 芯片 Mac 上使用 arm64 工具链构建 macOS 客户端")
+		}
+		path = filepath.Join(path, binary+".app", "Contents", "MacOS")
+	case "windows":
+		binary += ".exe"
+		arch = "amd64"
+		if *helper != "" {
+			sum, e := hex.DecodeString(*helper)
+			if e != nil || len(sum) != 32 {
+				return errors.New("采集程序 SHA-256 必须是 64 位十六进制值")
+			}
+			relay = strings.TrimSpace(relay + " -X=spark-sharkode/Desktop/core.captureHelperSHA=" + strings.ToLower(*helper))
+		}
+	case "ubuntu":
+		if !*dev {
+			path = filepath.Join(path, target, arch)
+		}
+	default:
+		return errors.New("不支持的桌面系统")
 	}
 	if err := os.MkdirAll(path, 0755); err != nil {
 		return err
 	}
-	out := filepath.Join(path, "spark-sharkode.exe")
-	ld := "-H=windowsgui " + relay
-	if *helper != "" {
-		sum, e := hex.DecodeString(*helper)
-		if e != nil || len(sum) != 32 {
-			return errors.New("采集程序 SHA-256 必须是 64 位十六进制值")
-		}
-		ld += " -X=main.captureHelperSHA=" + strings.ToLower(*helper)
-	}
-	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ld, "-o", out, "./Windows")
-	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0")
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	out := filepath.Join(path, binary)
+	if err := buildDesktop(target, arch, out, relay, *dev); err != nil {
 		return err
 	}
 	fmt.Println(out)
+	if target == "ubuntu" && !*dev {
+		launcher := filepath.Join(path, "launcher")
+		if err := buildLauncher(arch, launcher); err != nil {
+			return err
+		}
+		return ubuntuPackage(out, launcher)
+	}
 	return nil
 }

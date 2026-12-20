@@ -15,6 +15,12 @@ import java.util.concurrent.Executors;
 
 @SuppressWarnings("deprecation")
 public final class PairScanner extends Activity implements SurfaceHolder.Callback {
+    static final int UNAVAILABLE=RESULT_FIRST_USER;
+
+    static boolean available(){
+        return Camera.getNumberOfCameras()>0;
+    }
+
     private Camera camera;
     private SurfaceView preview;
     private TextView status;
@@ -45,10 +51,10 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
             }
         },-1,-1);
         TextView title=new TextView(this);title.setGravity(Gravity.CENTER);title.setTextColor(-1);
-        title.setText("扫描绑定码");title.setTextSize(19);title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setText("扫码连接");title.setTextSize(19);title.setTypeface(Typeface.DEFAULT_BOLD);
         FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-1,(int)(48*density),Gravity.TOP);
         top.topMargin=(int)(40*density);page.addView(title,top);
-        status=new TextView(this);status.setText("请将电脑端 spark-sharkode 的二维码放入框内");
+        status=new TextView(this);status.setText("对准电脑上的配对二维码");
         status.setTextSize(15);status.setTextColor(-1);status.setGravity(Gravity.CENTER);
         FrameLayout.LayoutParams info=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
         info.bottomMargin=(int)(122*density);page.addView(status,info);
@@ -68,7 +74,7 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
     protected void onPause(){active=false;stop();super.onPause();}
     protected void onDestroy(){decoding.shutdownNow();super.onDestroy();}
     private void start(){
-        if(!active||camera!=null||!preview.getHolder().getSurface().isValid())return;
+        if(!active||camera!=null||isFinishing()||!preview.getHolder().getSurface().isValid())return;
         try{
             int id=0;
             Camera.CameraInfo info=new Camera.CameraInfo();
@@ -81,7 +87,8 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
                 p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
             camera.setParameters(p);
             int degrees=getWindowManager().getDefaultDisplay().getRotation()*90;
-            int rotation=(info.orientation-degrees+360)%360;
+            int rotation=info.facing==Camera.CameraInfo.CAMERA_FACING_FRONT?
+                (360-(info.orientation+degrees)%360)%360:(info.orientation-degrees+360)%360;
             camera.setDisplayOrientation(rotation);
             Camera.Size size=camera.getParameters().getPreviewSize();
             float aspect=rotation%180==0?(float)size.width/size.height:(float)size.height/size.width;
@@ -89,7 +96,7 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
             preview.setScaleX(Math.max(1,aspect/screen));
             preview.setScaleY(Math.max(1,screen/aspect));
             camera.setPreviewDisplay(preview.getHolder());camera.startPreview();scan();
-        }catch(Exception e){stop();status.setText("相机暂不可用，可返回后粘贴配对链接");}
+        }catch(Exception e){stop();setResult(UNAVAILABLE);finish();}
     }
     private void stop(){if(camera!=null){camera.setOneShotPreviewCallback(null);camera.release();camera=null;}}
     static String decode(byte[] data,int w,int h)throws ReaderException{
@@ -107,10 +114,10 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
                 final String result=scanned;
                 runOnUiThread(()->{
                     if(camera!=source||!active||isFinishing())return;
-                    if(result!=null&&result.startsWith("spark-sharkode://")){
+                    if(result!=null&&Main.pairingLink(result)){
                         setResult(RESULT_OK,new Intent().putExtra("pair",result));finish();
                     }else{
-                        if(result!=null)status.setText("请扫描 spark-sharkode 电脑端的绑定二维码");
+                        if(result!=null)status.setText("请扫描电脑上的配对二维码");
                         preview.postDelayed(this::scan,120);
                     }
                 });

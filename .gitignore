@@ -30,3 +30,12 @@ build/
 /relay
 /stun
 /data/releases/
+.gradle/
+.kotlin/
+.cxx/
+local.properties
+Pods/
+.xcode.env.local
+/Desktop/src-tauri/target/
+/Desktop/src-tauri/gen/
+__pycache__/

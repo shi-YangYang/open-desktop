@@ -56,7 +56,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build:web
-          git diff --exit-code --stat -- Cloud/admin/dist Windows/panel/dist
+          git diff --exit-code --stat -- Cloud/admin/dist Desktop/ui/dist
       - name: Test shared code and build relay
         run: |
           go mod verify
@@ -67,17 +67,17 @@ jobs:
     needs: check
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: windows-amd64
             runner: windows-2025
+          - target: linux-amd64
+            runner: ubuntu-24.04
           - target: darwin-arm64
             runner: macos-26
-          - target: darwin-amd64
-            runner: macos-26-intel
           - target: android-arm64
             runner: ubuntu-24.04
     defaults:
@@ -103,20 +103,85 @@ jobs:
           printf 'SPARK_SHARKODE_PUBLIC_URL=%s\n' "$ORIGIN" > .env
           printf '%s\n' "$VERSION" > Update/version.txt
           mkdir -p build/packages
+      - name: Set up the native desktop toolchain
+        if: matrix.target != 'android-arm64'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
+      - name: Install GTK and WebKit development libraries
+        if: matrix.target == 'linux-amd64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Set up LLVM-MinGW for the Go C archive
+        if: matrix.target == 'windows-amd64'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "llvm-mingw-20261215-ucrt-x86_64"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip" -OutFile "$root.zip"
+          if ((Get-FileHash "$root.zip" -Algorithm SHA256).Hash -ne '3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797') { throw "Unexpected LLVM-MinGW archive" }
+          tar -xf "$root.zip" -C $env:RUNNER_TEMP
+          $compiler = Resolve-Path "$root/bin/x86_64-w64-mingw32-gcc.exe"
+          "SPARK_GO_CC=$compiler" >> $env:GITHUB_ENV
       - name: Test and build Windows x64
         if: matrix.target == 'windows-amd64'
         run: |
-          go test ./Windows
+          CC="$SPARK_GO_CC" go test ./Desktop/core
           go run ./Tools/release windows
           mv build/spark-sharkode.exe "build/packages/$TARGET.exe"
+      - name: Check native WebView2 startup and shutdown on the CI relay setting
+        if: matrix.target == 'windows-amd64' && !inputs.release
+        shell: pwsh
+        run: |
+          $client = Start-Process "build/packages/windows-amd64.exe" -PassThru
+          try {
+            $limit = [DateTime]::UtcNow.AddSeconds(45)
+            do {
+              Start-Sleep -Milliseconds 500
+              $client.Refresh()
+              if ($client.HasExited) { throw "Desktop exited during startup" }
+              $renderer = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($client.Id)"
+              if ($renderer -and $client.MainWindowTitle -eq 'Open Desktop') { break }
+            } while ([DateTime]::UtcNow -lt $limit)
+            if (!$renderer -or !$client.CloseMainWindow() -or !$client.WaitForExit(15000) -or $client.ExitCode -ne 0) {
+              throw "Desktop window / WebView2 lifecycle failed"
+            }
+          } finally {
+            if (!$client.HasExited) { $client.Kill() }
+          }
+      - name: Build and verify Ubuntu Desktop x64
+        if: matrix.target == 'linux-amd64'
+        run: |
+          arch=${TARGET#linux-}
+          test "$(go env GOARCH)" = "$arch"
+          go test ./Desktop/core ./Ubuntu ./Ubuntu/launcher
+          python3 -m py_compile Ubuntu/*.py
+          go run ./Tools/release ubuntu
+          pkg="build/ubuntu/$arch/open-desktop-$VERSION-$TARGET.deb"
+          test "$(dpkg-deb -f "$pkg" Architecture)" = "$arch"
+          test "$(dpkg-deb -f "$pkg" Version)" = "$VERSION"
+          dpkg-deb -x "$pkg" build/unpacked
+          cmp "build/ubuntu/$arch/launcher" build/unpacked/usr/bin/spark-sharkode
+          cmp "build/ubuntu/$arch/spark-sharkode" build/unpacked/usr/lib/spark-sharkode/spark-sharkode
+          mv "$pkg" "build/packages/$TARGET.deb"
       - name: Build and verify macOS disk image
-        if: startsWith(matrix.target, 'darwin-')
+        if: matrix.target == 'darwin-arm64'
         run: |
           test "darwin-$(go env GOARCH)" = "$TARGET"
+          go test ./Desktop/core
           bash Tools/build-mac-dmg.sh
+          test "$(lipo -archs build/spark-sharkode.app/Contents/MacOS/spark-sharkode)" = arm64
           codesign --verify --strict build/spark-sharkode.app
           hdiutil verify build/spark-sharkode.dmg
           mv build/spark-sharkode.dmg "build/packages/$TARGET.dmg"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.target == 'android-arm64'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: Mobile/package-lock.json
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: matrix.target == 'android-arm64'
         with:
@@ -127,11 +192,13 @@ jobs:
         env:
           VERSION_CODE: ${{ needs.check.outputs.android_code }}
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;29.0.14206865'
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'cmake;3.22.1' 'ndk;29.0.14206865'
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          bash Mobile/prepare.sh
+          npm --prefix Mobile run typecheck
           bash Android/build-preview.sh --unsigned
           apk=build/spark-sharkode-unsigned.apk
-          info=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" | sed -n '1p')
+          info=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | sed -n '1p')
           [[ "$info" == "package: name='app.spark_sharkode.mobile' versionCode='$VERSION_CODE' versionName='$VERSION'"* ]]
           mv "$apk" "build/packages/$TARGET.unsigned.apk"
       - name: Stage one installer for the signing job

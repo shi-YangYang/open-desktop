@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { BadgeCheck, ShieldCheck } from 'lucide-react'
-import { Button, Confirmation, Message, PolicySwitch, Status, type DialogProps } from '@ui'
+import { Button, Confirmation, PolicySwitch, Status, type DialogProps } from '@ui'
 import type { DingTalk, LoginChange } from '../model'
 
 export function LoginPolicy({ data, review }: { data: DingTalk; review: (action: LoginChange) => void }) {
@@ -38,7 +38,7 @@ export function LoginPolicy({ data, review }: { data: DingTalk; review: (action:
               <strong><BadgeCheck size={17} aria-hidden />应用已配置</strong>
               <small>钉钉登录回调地址</small><code>{data.callback}</code>
             </div>
-          : <Message type="warning">启用前，请在中转服务配置钉钉应用的 Client ID、Client Secret 和 HTTPS 访问地址。</Message>}
+          : <small>启用前，请在中转服务配置钉钉应用的 Client ID、Client Secret 和 HTTPS 访问地址。</small>}
         <div className="policy-actions">
           <small>每 5 分钟续期，成功后有效期延至 24 小时。</small>
           <Button type="submit" variant="primary" disabled={!valid || unchanged}>保存设置</Button>

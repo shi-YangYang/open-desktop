@@ -6,9 +6,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
-import android.view.Gravity;
-import android.view.View;
-import android.widget.*;
+import android.widget.Toast;
 import java.io.*;
 import java.util.Arrays;
 import java.util.concurrent.*;
@@ -20,10 +18,8 @@ import session.Link;
 final class FileSharing {
     private static final int OPEN=43,CREATE=44;
     private final Main host;
-    private final LinearLayout panel;
-    private final TextView caption;
-    private final Button pick,accept,cancel,save;
-    private final ProgressBar progress;
+    private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
+    private JSONObject transfer;
     private final ThreadPoolExecutor work=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(32));
     private volatile FileTransfer exchange;
@@ -32,29 +28,31 @@ final class FileSharing {
     private long length;
     private final Runnable poll=()->run(FileTransfer::status);
 
-    FileSharing(Main host,LinearLayout bar,LinearLayout root){
-        this.host=host;
-        pick=host.button("发送文件",v->choose(OPEN,"","",0));
-        pick.setVisibility(View.GONE);bar.addView(pick);
-        panel=host.column();panel.setVisibility(View.GONE);
-        LinearLayout tools=new LinearLayout(host);
-        tools.setGravity(Gravity.CENTER_VERTICAL);
-        caption=host.label("",13);caption.setMaxLines(3);
-        tools.addView(caption,new LinearLayout.LayoutParams(0,-2,1));
-        accept=host.button("接收",null);tools.addView(accept);
-        save=host.button("另存",null);tools.addView(save);
-        cancel=host.button("拒绝",null);tools.addView(cancel);
-        panel.addView(tools);
-        progress=new ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(100);
-        panel.addView(progress);
-        root.addView(panel);
+    FileSharing(Main host){this.host=host;}
+
+    void describe(JSONObject state) throws JSONException {
+        state.put("files",exchange!=null);
+        if(transfer!=null)state.put("transfer",transfer);
+    }
+    void command(String op,String id){
+        if(exchange==null||picking())return;
+        if(transfer==null){
+            if("file".equals(op))choose(OPEN,"","",0);
+            return;
+        }
+        // A delayed tap may not accept or discard the next incoming file.
+        if(!id.equals(transfer.optString("id")))return;
+        String phase=transfer.optString("state");
+        if("accept".equals(op)&&"invited".equals(phase))run(f->f.accept(id));
+        if("save".equals(op)&&"verified".equals(phase))
+            choose(CREATE,id,transfer.optString("name"),transfer.optLong("size"));
+        if("cancel".equals(op))run(f->f.cancel(id));
     }
     void configure(Link link,boolean enabled){
         if(!enabled||link==null){reset();return;}
         if(exchange!=null)return;
         exchange=link.newFileTransfer(host.getCacheDir().getAbsolutePath());
-        if(exchange!=null){pick.setVisibility(View.VISIBLE);pick.setEnabled(true);}
+        host.changed();
     }
     boolean picking(){return picker!=0;}
     private void choose(int request,String id,String name,long size){
@@ -138,42 +136,23 @@ final class FileSharing {
         }
     }
     private void show(String raw){
-        panel.removeCallbacks(poll);
+        ui.removeCallbacks(poll);
         try{
             JSONObject status=new JSONObject(raw);
             String state=status.getString("state");
-            String name=status.getString("name");
-            String id=status.getString("id");
-            long size=status.getLong("size");
-            boolean idle=state.isEmpty(),ready=state.equals("verified"),invited=state.equals("invited");
-            if(!idle&&!ready)panel.postDelayed(poll,1100);
+            if(!state.isEmpty()&&!state.equals("verified"))ui.postDelayed(poll,1100);
             if(raw.equals(last))return;
             last=raw;
-            pick.setEnabled(idle);
-            panel.setVisibility(idle?View.GONE:View.VISIBLE);
-            if(idle){
-                String message=status.getString("message");
-                if(!message.isEmpty())note(message);
-                return;
-            }
-            String phase=invited?"请求发送":ready?"校验通过":state.equals("receiving")?"接收中":
-                state.equals("offered")?"等待对方同意":state.equals("sent")?"等待校验":"发送中";
-            caption.setText(phase+" · "+name+" · "+android.text.format.Formatter.formatFileSize(host,size));
-            accept.setVisibility(invited?View.VISIBLE:View.GONE);
-            accept.setOnClickListener(v->{v.setEnabled(false);run(f->f.accept(id));});
-            accept.setEnabled(invited);
-            save.setVisibility(ready?View.VISIBLE:View.GONE);
-            save.setOnClickListener(v->choose(CREATE,id,name,size));
-            cancel.setText(invited?"拒绝":ready?"丢弃":"取消");
-            cancel.setOnClickListener(v->run(f->f.cancel(id)));
-            progress.setVisibility(state.equals("receiving")||state.equals("sending")?View.VISIBLE:View.GONE);
-            progress.setProgress((int)(status.getLong("done")*100.0/Math.max(1,size)));
+            transfer=state.isEmpty()?null:new JSONObject(status,new String[]{"state","id","name","size","done"});
+            host.changed();
+            if(transfer==null&&!status.optString("message").isEmpty())note(status.optString("message"));
         }catch(JSONException invalid){reset();}
     }
     void reset(){
         picker=0;selected="";last="";
-        panel.removeCallbacks(poll);
-        pick.setVisibility(View.GONE);panel.setVisibility(View.GONE);
+        ui.removeCallbacks(poll);
+        transfer=null;
+        host.changed();
         FileTransfer previous=exchange;exchange=null;
         if(previous!=null){
             work.getQueue().clear();

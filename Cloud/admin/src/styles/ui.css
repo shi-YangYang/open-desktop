@@ -51,17 +51,6 @@
 .badge-label { display: grid; overflow: hidden; white-space: nowrap; }
 .badge-label span { grid-area: 1/1; }
 
-.toast {
-  position: fixed;
-  z-index: 3;
-  top: var(--gap);
-  left: 50%;
-  transform: translateX(-50%);
-  box-shadow: 0 8px 24px #1237551a;
-  border-radius: var(--small-radius);
-  pointer-events: none;
-}
-
 body:has(dialog[open]) { overflow: hidden; }
 dialog {
   width: min(458px, 100% - 32px);
@@ -82,7 +71,6 @@ dialog::backdrop { background: #081b386b; backdrop-filter: blur(3px); }
 .dialog-header .button { color: var(--muted); flex-shrink: 0; }
 .dialog-text { line-height: 1.75; }
 .dialog-actions { justify-content: flex-end; margin-top: var(--pad); }
-dialog .message { margin-top: var(--space); }
 .transfer { margin-top: var(--gap); color: var(--muted); font-size: var(--sm); font-variant-numeric: tabular-nums; }
 .transfer > div { display: flex; justify-content: space-between; }
 .transfer strong { color: var(--primary); }

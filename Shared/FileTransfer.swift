@@ -163,7 +163,7 @@ final class FileBridge: ObservableObject {
     }
 }
 
-private struct VerifiedDocument: FileDocument {
+struct VerifiedDocument: FileDocument {
     static var readableContentTypes: [UTType] {[.data]}
     let file:FileState
     let owner:FilePipe

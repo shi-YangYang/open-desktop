@@ -8,7 +8,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"debug/buildinfo"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -79,16 +78,12 @@ func checkFormat(path, target string) error {
 		return invalid
 	}
 	switch target {
-	case "windows-amd64":
-		info, e := buildinfo.ReadFile(path)
-		if e != nil || info.Path != "spark-sharkode/Windows" {
+	case "linux-amd64":
+		if !update.ValidDeb(path, target, update.Version) {
 			return invalid
 		}
-		env := map[string]string{}
-		for _, s := range info.Settings {
-			env[s.Key] = s.Value
-		}
-		if env["GOOS"] != "windows" || env["GOARCH"] != "amd64" {
+	case "windows-amd64":
+		if !update.ValidWindows(path) {
 			return invalid
 		}
 	case "android-arm64":
@@ -104,17 +99,8 @@ func checkFormat(path, target string) error {
 			}
 			entry.Close()
 		}
-	case "darwin-amd64", "darwin-arm64":
-		f, e := os.Open(path)
-		if e != nil {
-			return e
-		}
-		defer f.Close()
-		if _, e = f.Seek(-512, io.SeekEnd); e != nil {
-			return invalid
-		}
-		var b [4]byte
-		if _, e = io.ReadFull(f, b[:]); e != nil || string(b[:]) != "koly" {
+	case "darwin-arm64":
+		if !update.ValidDiskImage(path) {
 			return invalid
 		}
 	default:
@@ -125,7 +111,7 @@ func checkFormat(path, target string) error {
 func sign(args []string) error {
 	flags := flag.NewFlagSet("sign", flag.ContinueOnError)
 	m := update.Manifest{Product: update.Product, Version: update.Version}
-	flags.StringVar(&m.Target, "target", "", "windows-amd64 | darwin-arm64 | darwin-amd64 | android-arm64 | ios")
+	flags.StringVar(&m.Target, "target", "", "windows-amd64 | darwin-arm64 | linux-amd64 | android-arm64 | ios")
 	flags.StringVar(&m.Notes, "notes", "", "更新说明")
 	flags.StringVar(&m.Store, "store", "", "App Store / TestFlight URL (iOS only)")
 	file := flags.String("file", "", "本机安装包路径")
@@ -194,7 +180,7 @@ func sign(args []string) error {
 func run() error {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "relay-flags", "windows":
+		case "relay-flags", "windows", "macos", "ubuntu":
 			return clientBuild(os.Args[1], os.Args[2:])
 		case "plan":
 			return plan(os.Args[2:], os.Stdout)
@@ -215,7 +201,7 @@ func run() error {
 			return nil
 		}
 	}
-	return errors.New("用法：go run ./Tools/release keygen | plan -h | version | build-code | sign -h | windows | relay-flags")
+	return errors.New("用法：go run ./Tools/release keygen | plan -h | version | build-code | sign -h | windows | macos | ubuntu | relay-flags")
 }
 func main() {
 	if e := run(); e != nil {

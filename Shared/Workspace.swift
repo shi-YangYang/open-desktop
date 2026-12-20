@@ -1,20 +1,14 @@
 import SwiftUI
 
 private enum Destination: String, CaseIterable {
-    #if os(macOS)
-    case share = "共享本机"
-    #endif
-    case control = "远程控制"
-    case devices = "设备"
+    case home = "首页"
+    case devices = "设备列表"
     case settings = "设置"
 
     var symbol: String {
         switch self {
-        #if os(macOS)
-        case .share: return "display"
-        #endif
-        case .control: return "cursorarrow.rays"
-        case .devices: return "desktopcomputer"
+        case .home: return "house"
+        case .devices: return "rectangle.on.rectangle"
         case .settings: return "gearshape"
         }
     }
@@ -24,89 +18,52 @@ struct ClientWorkspace: View {
     @EnvironmentObject private var account: AccessModel
     @StateObject private var tabs = ViewerTabs()
     @StateObject private var directory = DeviceDirectory()
-    @State private var page: Destination
-    @State private var enteredCode = ""
-    #if os(macOS)
+    @StateObject private var connection = ConnectionOptions()
     @StateObject private var host = Host()
-    #else
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    #endif
-
-    init(hasInvitation: Bool) {
-        #if os(macOS)
-        _page = State(initialValue:hasInvitation ? .control : .share)
-        #else
-        _page = State(initialValue:.control)
-        #endif
-    }
-
-    private var compact: Bool {
-        #if os(macOS)
-        false
-        #else
-        sizeClass == .compact
-        #endif
-    }
-    private var locked: Bool {
-        #if os(macOS)
-        host.active || tabs.busy
-        #else
-        tabs.busy
-        #endif
-    }
+    @StateObject private var bar = HostBar()
+    @State private var page: Destination = .home
+    @State private var enteredCode = ""
+    private var locked: Bool { host.active || tabs.busy }
 
     var body: some View {
         HStack(spacing:0) {
             if !tabs.busy { sidebar }
-            VStack(alignment:.leading,spacing:0) {
-                if !tabs.busy && page != .devices {
-                    Text(page.rawValue)
-                        .font(.system(size:compact ? 21 : 24,weight:.bold))
-                        .padding(.horizontal,compact ? 16 : 34).padding(.top,compact ? 20 : 28)
-                }
-                ZStack {
-                    // Keep auto-check mounted, without displaying an update button
-                    // outside Settings or interrupting a remote session.
-                    PreferencesPane(compact:compact)
-                        .opacity(page == .settings ? 1 : 0)
-                        .accessibilityHidden(page != .settings)
-                        .allowsHitTesting(page == .settings)
-                        .disabled(page != .settings)
-                    switch page {
-                    #if os(macOS)
-                    case .share: SharePanel(host:host)
-                    #endif
-                    case .control:
-                        ViewerPager(tabs:tabs,compact:compact)
-                            #if os(macOS)
-                            .padding(.top,tabs.busy ? 40 : 0)
-                            #endif
-                    case .devices:
-                        DevicesPane(compact:compact,locked:locked) { row,relay,code in
-                            guard !locked, let viewer = tabs.items.first(where: { $0.id == tabs.selected })?.model else { return }
-                            page = .control
-                            viewer.connect(code,onlyRelay:relay,device:row)
-                        } accept: { row, options in
-                            #if os(macOS)
-                            guard !locked else {return}
-                            page = .share
-                            host.start(options:options,device:row)
-                            #endif
-                        }
-                    case .settings: EmptyView()
+            ZStack {
+                // Keep auto-check mounted, without displaying an update button
+                // outside Settings or interrupting a remote session.
+                PreferencesPane(compact:false)
+                    .opacity(page == .settings ? 1 : 0)
+                    .accessibilityHidden(page != .settings)
+                    .allowsHitTesting(page == .settings)
+                    .disabled(page != .settings)
+                switch page {
+                case .home:
+                    ViewerPager(tabs:tabs,compact:false)
+                        .environmentObject(host)
+                        .environmentObject(tabs)
+                case .devices:
+                    DevicesPane(compact:false,locked:locked) { row,code in
+                        guard !locked, let viewer = tabs.items.first(where: { $0.id == tabs.selected })?.model else { return }
+                        page = .home
+                        viewer.connect(code,onlyRelay:connection.relayOnly,device:row)
+                    } accept: { row, options in
+                        guard !locked else {return}
+                        page = .home
+                        host.start(options:options,device:row)
                     }
-                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                case .settings: EmptyView()
+                }
             }
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .padding(.top,44)
         }
         .environmentObject(directory)
+        .environmentObject(connection)
         .alert("设备验证码",isPresented:Binding(
             get: {directory.prompt != nil}, set: {if !$0 {directory.prompt = nil}}
         ),presenting:directory.prompt) { item in
             if let submit = item.submit {
                 SecureField("8 位设备验证码",text:$enteredCode)
-                    #if os(iOS)
-                    .keyboardType(.numberPad)
-                    #endif
                 Button("连接") { submit(enteredCode) }.disabled(enteredCode.count != 8)
             }
             Button(item.submit == nil ? "关闭" : "取消",role:.cancel) {}
@@ -121,25 +78,22 @@ struct ClientWorkspace: View {
         }
         .task {
             await directory.watch {
-                #if os(macOS)
                 guard !locked, !directory.busy, let row = directory.rows.first(where: { $0.canAnswer }) else {return}
                 guard DeviceDirectory.localDesktop else {directory.reset();return}
                 directory.prompt = nil
-                page = .share
+                page = .home
                 host.start(device:row,automatic:true)
-                #endif
             }
         }
         .foregroundStyle(SparkStyle.ink)
-        .background(SparkStyle.canvas)
+        .background(.white)
+        .onAppear { bar.attach(to:host,directory:directory) }
         .onDisappear {
+            bar.detach()
             directory.reset()
             tabs.closeAll()
-            #if os(macOS)
             host.stop()
-            #endif
         }
-        #if os(macOS)
         // Locking the screen can precede both display sleep and user switching.
         // This must also cover an inactive tab with the capture loop suspended.
         .task(id:host.active || !directory.armed.isEmpty) {
@@ -162,71 +116,54 @@ struct ClientWorkspace: View {
             tabs.closeAll()
             host.stop()
         }
-        #endif
-    }
-
-    private func navigationLocked(_ target: Destination) -> Bool {
-        #if os(macOS)
-        if host.active && (target == .devices || target == .share) {return false}
-        #endif
-        return locked && page != target
     }
 
     private var sidebar: some View {
-        VStack(spacing:8) {
-            HStack {
-                if compact { SparkMark() } else { SparkBrand() }
-                if !compact { Spacer() }
-            }
-            .padding(.leading,compact ? 0 : 7)
-            .padding(.bottom,compact ? 15 : 32)
+        VStack(spacing:5) {
+            Image(systemName:"desktopcomputer")
+                .font(.system(size:27,weight:.medium))
+                .foregroundStyle(SparkStyle.blue)
+                .frame(width:62,height:62)
+                .background(.white,in:Circle())
+                .overlay(alignment:.bottomTrailing) {
+                    Circle().fill(account.state.retrying ? Color.orange : SparkStyle.green)
+                        .frame(width:13,height:13).overlay(Circle().stroke(.white,lineWidth:2))
+                        .padding(4)
+                }
+            Text(connection.displayName).lineLimit(1).truncationMode(.middle)
+                .font(.system(size:17,weight:.semibold)).padding(.top,6)
+            Text(account.state.retrying ? "正在重试" : account.state.authenticated ? "钉钉已登录" : "已连接服务")
+                .font(.system(size:13)).foregroundStyle(SparkStyle.muted)
+                .padding(.bottom,26)
+
             ForEach(Destination.allCases,id:\.self) { target in
-                if target == .settings { Spacer(minLength:12) }
                 let selected = page == target
                 Button { page = target } label: {
-                    let layout = compact ? AnyLayout(VStackLayout(spacing:5)) : AnyLayout(HStackLayout(spacing:13))
-                    layout {
-                        Image(systemName:target.symbol).font(.system(size:18,weight:.medium)).frame(width:22)
-                        Text(compact && target == .control ? "控制" : target.rawValue)
-                            .font(.system(size:compact ? 12 : 15,weight:selected ? .semibold : .medium))
-                        if !compact { Spacer() }
+                    HStack(spacing:13) {
+                        Image(systemName:target.symbol).font(.system(size:18,weight:.medium))
+                            .symbolVariant(selected ? .fill : .none).frame(width:22)
+                        Text(target.rawValue).font(.system(size:16,weight:selected ? .semibold : .medium))
+                        Spacer(minLength:0)
                         if target == .devices && directory.pending {
                             Circle().fill(.orange).frame(width:7,height:7).accessibilityLabel("有连接申请")
                         }
-                        #if os(macOS)
-                        if target == .share && host.active {
+                        if target == .home && host.active {
                             Circle().fill(SparkStyle.green).frame(width:7,height:7).accessibilityLabel("共享中")
                         }
-                        #endif
                     }
-                    .padding(.horizontal,compact ? 0 : 15)
-                    .frame(maxWidth:.infinity,minHeight:compact ? 60 : 46)
+                    .padding(.horizontal,15).frame(height:45)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(NavigationStyle(selected:selected))
-                .disabled(directory.busy || navigationLocked(target))
+                .disabled(directory.busy || (host.active && target == .settings))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            if !compact {
-                Divider().padding(.vertical,10)
-                HStack(spacing:10) {
-                    Image(systemName:account.state.retrying ? "wifi.exclamationmark" :
-                            account.state.authenticated ? "person.crop.circle.badge.checkmark" : "network")
-                        .font(.system(size:18)).foregroundStyle(account.state.retrying ? .orange : SparkStyle.green)
-                    VStack(alignment:.leading,spacing:4) {
-                        Text(account.state.retrying ? "正在重试" : account.state.authenticated ? "钉钉已登录" : "已连接服务").font(.system(size:13,weight:.semibold))
-                        Text(account.server.dropFirst(8)).font(.system(size:12)).foregroundStyle(SparkStyle.muted)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer(minLength:0)
-                }.padding(.horizontal,9)
-            }
+            Spacer(minLength:16)
+            SparkBrand(tint:SparkStyle.blue)
         }
-        .padding(.horizontal,compact ? 6 : 15)
-        .padding(.top,compact ? 16 : 24).padding(.bottom,compact ? 14 : 26)
-        .frame(width:compact ? 64 : 218)
-        .background(.white)
-        .overlay(alignment:.trailing) { SparkStyle.line.frame(width:1) }
+        .padding(.horizontal,14).padding(.top,56).padding(.bottom,24)
+        .frame(width:206)
+        .background(Color(red:0.938,green:0.955,blue:0.977))
     }
 }
 
@@ -236,23 +173,20 @@ private struct NavigationStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(selected ? SparkStyle.blue : SparkStyle.muted)
-            .background(selected || configuration.isPressed ? SparkStyle.rail : .clear,in:RoundedRectangle(cornerRadius:12))
+            .background(selected || configuration.isPressed ? SparkStyle.blue.opacity(0.08) : .clear,
+                        in:RoundedRectangle(cornerRadius:9))
             .opacity(enabled ? 1 : 0.52)
     }
 }
 
-struct FeatureCard<Content: View>: View {
+struct FeatureSection<Content: View>: View {
     let compact: Bool
     @ViewBuilder var content: () -> Content
     var body: some View {
         VStack(alignment:.leading,spacing:compact ? 15 : 20) {
             content()
         }
-        .padding(compact ? 16 : 30)
         .frame(maxWidth:.infinity,alignment:.leading)
-        .background(.white,in:RoundedRectangle(cornerRadius:20))
-        .overlay(RoundedRectangle(cornerRadius:20).stroke(SparkStyle.line.opacity(0.7)).allowsHitTesting(false))
-        .shadow(color:SparkStyle.ink.opacity(0.035),radius:16,y:6)
     }
 }
 
@@ -282,9 +216,9 @@ private struct PreferencesPane: View {
     var body: some View {
         ScrollView {
             VStack(spacing:16) {
-                FeatureCard(compact:compact) {
+                FeatureSection(compact:compact) {
                     PanelTitle(icon:"person.badge.shield.checkmark",title:"登录与服务",
-                               detail:account.state.authenticated ? "已通过钉钉验证" : "未要求企业登录")
+                               detail:account.state.authenticated ? "钉钉已登录" : account.state.retrying ? "正在重试" : "已连接服务")
                     if account.state.retrying {
                         Label(account.state.authenticated ? "续期暂未成功，正在重试" : "连接服务中断，正在重试",
                               systemImage:"wifi.exclamationmark").font(.callout).foregroundStyle(.orange)
@@ -294,15 +228,14 @@ private struct PreferencesPane: View {
                         Label("登录有效至 " + date.formatted(.dateTime.month().day().hour().minute()),
                               systemImage:"clock").font(.callout).foregroundStyle(SparkStyle.muted)
                     }
-                    Text(account.server).font(.callout.monospaced()).foregroundStyle(SparkStyle.muted)
-                        .textSelection(.enabled)
                     if account.state.authenticated || !account.fixed {
                         Button(account.state.authenticated ? "退出登录" : "切换服务器") { account.signOut() }
                             .buttonStyle(.bordered).disabled(account.busy)
                     }
                 }
-                FeatureCard(compact:compact) {
-                    PanelTitle(icon:"arrow.down.circle",title:"客户端更新",detail:"spark-sharkode")
+                Divider().padding(.vertical,8)
+                FeatureSection(compact:compact) {
+                    PanelTitle(icon:"arrow.down.circle",title:"客户端更新",detail:"版本 " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"))
                     UpdateControl(suggested:account.server,fixed:account.fixed)
                 }
             }.padding(compact ? 14 : 30).frame(maxWidth:730).frame(maxWidth:.infinity)

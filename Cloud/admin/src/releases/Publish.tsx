@@ -86,7 +86,7 @@ export function Publish({ busy, warning, error, close, publish, clearError, rele
           setProgress(undefined)
         }
       }}>
-        <p className="dialog-text">每个平台只提供最新版本。请勿上传私钥或私密文件。</p>
+        <p className="dialog-text">每个平台只保留一个在架版本。请勿上传私钥或私密文件。</p>
         <label htmlFor="manifest">签名清单 <small>JSON</small></label>
         <input type="file" id="manifest" required disabled={busy} accept=".json,application/json"
           onChange={e => {

@@ -142,6 +142,7 @@ func (l *Link) run() {
 	defer close(l.events)
 	defer l.invite.Store(nil)
 	wait, offline := l.invite.Load() != nil, false
+	connected := false
 	backoff := time.Second
 	limit := time.Now().Add(connectWindow)
 	if p := l.invite.Load(); p != nil {
@@ -175,6 +176,7 @@ func (l *Link) run() {
 					return
 				}
 				offline = false
+				connected = true
 				l.emit(&Event{Kind: "connected"})
 				started := time.Now()
 				err = c.serve()
@@ -189,7 +191,11 @@ func (l *Link) run() {
 			return
 		}
 		if errors.Is(err, expired) || errors.Is(err, badPacket) || errors.Is(err, loginRequired) {
-			l.emit(&Event{Kind: "ended", Body: err.Error()})
+			message := err.Error()
+			if connected && errors.Is(err, expired) {
+				message = "远程连接已结束"
+			}
+			l.emit(&Event{Kind: "ended", Body: message})
 			return
 		}
 		remaining := time.Until(limit)

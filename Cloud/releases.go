@@ -117,7 +117,7 @@ func (r *repository) commit(item release) error {
 }
 
 var (
-	conflict              = errors.New("版本已变更，不能用旧版本或同版本的不同内容覆盖")
+	conflict              = errors.New("该版本已在架，或与下架前的签名清单不一致")
 	staleRelease          = errors.New("发布记录已更新，请刷新")
 	releaseDirUnavailable = errors.New("发布目录不可写")
 )
@@ -162,12 +162,7 @@ func (r *repository) stagePackage(m update.Manifest, src io.Reader) (string, err
 // with its original signed manifest. Recheck after staging as well.
 func (r *repository) conflicts(m update.Manifest) bool {
 	old, ok := r.byTarget[m.Target]
-	if !ok {
-		return false
-	}
-	before, _ := update.Number(old.Manifest.Version)
-	after, _ := update.Number(m.Version)
-	return before > after || before == after && (old.Live || old.Manifest != m)
+	return ok && old.Manifest.Version == m.Version && (old.Live || old.Manifest != m)
 }
 
 func (r *repository) publish(ctx context.Context, m update.Manifest, tmp string) error {

@@ -1,0 +1,56 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'com.facebook.react'
+
+react {
+    entryFile = file("../../index.js")
+    autolinkLibrariesWithApp()
+}
+
+def preview = providers.gradleProperty("sparkDev").orNull == "true"
+def localSigning = providers.gradleProperty("sparkSigned").orNull == "true"
+def nativeDir = file("../../../Android")
+def bridge = file(preview ? "../../../build/dev/android/session.aar" : "../../../build/android/session.aar")
+
+android {
+    namespace "app.spark_sharkode.mobile"
+    compileSdk rootProject.ext.compileSdkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    ndkVersion rootProject.ext.ndkVersion
+    defaultConfig {
+        applicationId "app.spark_sharkode.mobile"
+        if (preview) applicationIdSuffix ".dev"
+        minSdk rootProject.ext.minSdkVersion
+        targetSdk rootProject.ext.targetSdkVersion
+        versionCode providers.gradleProperty("sparkCode").getOrElse("1000").toInteger()
+        versionName providers.gradleProperty("sparkVersion").getOrElse("0.1.0")
+        manifestPlaceholders = [sparkTitle: preview ? "Open Desktop Dev" : "Open Desktop"]
+        ndk { abiFilters "arm64-v8a" }
+    }
+    sourceSets.main {
+        manifest.srcFile new File(nativeDir, "AndroidManifest.xml")
+        java.srcDir new File(nativeDir, "src")
+        res.srcDir new File(nativeDir, "res")
+    }
+    // Keep the previous preview identity even with an isolated emulator ANDROID_USER_HOME.
+    if (localSigning) {
+        def priorKey = file("../../../build/dev/android/debug.keystore")
+        def userKey = new File(System.getProperty("user.home"), ".android/debug.keystore")
+        if (preview && priorKey.isFile()) signingConfigs.debug.storeFile = priorKey
+        else if (userKey.isFile()) signingConfigs.debug.storeFile = userKey
+    }
+    buildTypes {
+        // Both profiles bundle Hermes for offline use. Production signing is a separate CI step.
+        release {
+            if (localSigning) signingConfig signingConfigs.debug
+        }
+    }
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("com.facebook.react:hermes-android")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation(files(bridge))
+}

@@ -80,20 +80,18 @@ func (c client) get(ctx context.Context, server, suffix string, limit time.Durat
 	}
 	return resp, nil
 }
-func (c client) newer(m Manifest) (bool, error) {
+
+// Both callers verify the signed manifest before comparing versions.
+func (c client) available(m Manifest) (bool, error) {
 	if m.Target != c.target {
 		return false, errors.New("版本与设备平台不匹配")
 	}
-	here, e := Number(c.current)
-	if e != nil {
-		return false, e
+	if _, err := Number(c.current); err != nil {
+		return false, err
 	}
-	next, e := Number(m.Version)
-	if e != nil {
-		return false, e
-	}
-	return next > here, nil
+	return m.Version != c.current, nil
 }
+
 func (c client) check(ctx context.Context, server string) (Report, error) {
 	info := Report{Current: c.current, Target: c.target}
 	resp, err := c.get(ctx, server, "", 10*time.Second, 0)
@@ -114,7 +112,7 @@ func (c client) check(ctx context.Context, server string) (Report, error) {
 	if err != nil {
 		return info, err
 	}
-	ready, err := c.newer(m)
+	ready, err := c.available(m)
 	if ready {
 		info.Release = &m
 	}
@@ -122,7 +120,7 @@ func (c client) check(ctx context.Context, server string) (Report, error) {
 }
 
 // Stage in the destination directory. No executable content is launched, and
-// a truncated, unsigned or old package never reaches its final filename.
+// a truncated or unsigned package never reaches its final filename.
 func (c client) download(ctx context.Context, server string, m Manifest, directory string) (string, error) {
 	return c.save(ctx, server, m, directory, nil)
 }
@@ -131,8 +129,8 @@ func (c client) save(ctx context.Context, server string, m Manifest, directory s
 	if err := m.Verify(c.key); err != nil {
 		return "", err
 	}
-	if ready, e := c.newer(m); e != nil || !ready || m.Target == "ios" {
-		return "", errors.New("不允许下载旧版、其他平台或无安装包的版本")
+	if ready, e := c.available(m); e != nil || !ready || m.Target == "ios" {
+		return "", errors.New("当前版本无需下载，或此安装包不适用于本机")
 	}
 	if !filepath.IsAbs(directory) {
 		return "", errors.New("下载目录无效")

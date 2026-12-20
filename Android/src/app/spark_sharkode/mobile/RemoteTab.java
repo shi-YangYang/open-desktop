@@ -23,6 +23,8 @@ final class RemoteTab {
     String tabName(){return alias.isEmpty()?title:alias;}
     String tabDetail(){return alias.isEmpty()?title:alias+" · "+title;}
     final String device;
+    private String pairedRow;
+    boolean disconnectRequested;
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private final ThreadPoolExecutor writer = new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(32));
@@ -32,36 +34,32 @@ final class RemoteTab {
     // Separate from the picture revision: a pause must not stop frame ACKs.
     private volatile int inputRevision;
     private String pictureLabel="";
-    private HorizontalScrollView keys,actions;
-    private LinearLayout text,metrics;
-    private Button focus,focusMode,mouse,keyDrawer;
-    private boolean focused,compact,keysExpanded;
-    private static final String[] MODES={"点按","右键","双击","拖动","滚动","指针"};
+    private boolean pictureDirect;
+    final String id=UUID.randomUUID().toString();
+    private boolean focused,compact,canSound,canTune;
+    private String status="";
     private volatile int generation;
     private volatile PictureSource target=PictureSource.MAIN;
     private volatile boolean acceptingFrames;
     private volatile int revision;
     private PictureStage stage;
-    private TextView status;
     private final TrendPanel trend;
-    private EditText keyboard;
     final LinearLayout remote;
     private PictureSource[] choices={PictureSource.MAIN};
     private boolean online,resumeAfterList;
     private LinearLayout problem;
     private TextView reason;
-    private Button retry,source,quality,sound,external,pauseInput,zoom;
+    private Button retry;
     private final RemoteAudio audio=new RemoteAudio();
     private ClipboardSync clipboard;
     private FileSharing files;
     private final PictureSettings settings=new PictureSettings();
-    private AlertDialog chooser,sourcePicker;
+    private AlertDialog chooser;
+    private PicturePicker sourcePicker;
     private JSONObject current;
-    private int mode;
+    private final ScreenTouch fingers;
     private final LocalViewport viewport=new LocalViewport();
     private final RectF picture=viewport.picture;
-    private float startX,startY;
-    private String touchInstance;
     private int imageWidth,imageHeight;
     private boolean closed,visible,canSuspend;
 
@@ -74,46 +72,9 @@ final class RemoteTab {
         this.host=host;this.access=access;this.workspace=workspace;
         this.title=title;this.device=device;
         remote=column();remote.setVisibility(View.GONE);
-        remote.setPadding(dp(10),dp(8),dp(10),dp(8));
-        LinearLayout fixed=new LinearLayout(host);
-        actions=new HorizontalScrollView(host);
-        LinearLayout bar=new LinearLayout(host);
-        actions.addView(bar);
-        fixed.addView(actions,new LinearLayout.LayoutParams(0,-2,1));
-        focusMode=button("点按 ▾",v->chooseMouse());
-        bar.addView(focusMode);
-        keyDrawer=button("键盘",v->{
-            if(!compact||!visible||!online||readOnly||inputPaused||focused)return;
-            keysExpanded=!keysExpanded;
-            syncKeyboardLayout();
-        });
-        bar.addView(keyDrawer);
-        source=button("画面",v->choose());
-        source.setEnabled(false);
-        bar.addView(source);
-        quality=button("画质",v->settings.show(host,()->send("aux",settings.encode())));
-        quality.setVisibility(View.GONE);
-        bar.addView(quality);
-        pauseInput=button("暂停键鼠",v->toggleInputPause());
-        bar.addView(pauseInput);
-        zoom=button("缩放",v->chooseZoom());
-        zoom.setEnabled(false);bar.addView(zoom);
-        sound=button("声音",v->toggleSound());
-        sound.setVisibility(View.GONE);bar.addView(sound);
-        clipboard=new ClipboardSync(host,bar,this::auxiliary);
-        focus=button("专注",v->setFocus(!focused));
-        focus.setContentDescription("专注画面，收起设备标签和键盘");
-        fixed.addView(focus);
-        Button end=button("结束本次",v->disconnect("已结束本次远控"));
-        fixed.addView(end);
-        remote.addView(fixed);
-        metrics=new LinearLayout(host);
-        status=label("",12);status.setMaxLines(2);
-        metrics.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         trend=new TrendPanel(host);
-        metrics.addView(trend.button);
-        remote.addView(metrics);
-        files=new FileSharing(host,bar,remote);
+        clipboard=new ClipboardSync(host,this::auxiliary);
+        files=new FileSharing(host);
         stage=new PictureStage(host,()->{
             if(visible&&acceptingFrames)send("refresh","");
         });
@@ -132,32 +93,18 @@ final class RemoteTab {
         problem.addView(recovery);
         problem.setVisibility(View.GONE);
         stage.addView(problem,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
+        fingers=new ScreenTouch(stage,viewport,this::action,host::changed);
         stage.setOnTouchListener(this::touch);
         stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol&&b-t==ob-ot)return;
-            viewport.cancel();touchInstance=null;
+            fingers.reset();
             fit();
         });
-        remote.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        keys=new HorizontalScrollView(host);
-        LinearLayout row=new LinearLayout(host);
-        mouse=button("点按 ▾",v->chooseMouse());
-        row.addView(mouse);
-        external=button("外接键盘",v->{
-            if(stage.hasFocus()){releaseKeyboard();return;}
-            if(!canInput())return;
-            keyboard.clearFocus();
-            host.getSystemService(android.view.inputmethod.InputMethodManager.class)
-                    .hideSoftInputFromWindow(stage.getWindowToken(),0);
-            stage.setFocusableInTouchMode(true);
-            stage.requestFocus();
-        });
+        LinearLayout.LayoutParams screen=new LinearLayout.LayoutParams(-2,-2);
+        screen.gravity=Gravity.CENTER_HORIZONTAL;
+        remote.addView(stage,screen);
         stage.setFocusable(false);
-        stage.setOnFocusChangeListener((v,on)->{
-            external.setText(on?"停止转发":"外接键盘");
-            external.setSelected(on);
-            if(!on)releaseKeyboard();
-        });
+        stage.setOnFocusChangeListener((v,on)->host.changed());
         stage.setOnKeyListener((v,code,event)->{
             if(!canInput()||!host.hasWindowFocus())return false;
             String chord=HardwareKeys.chord(event);
@@ -165,88 +112,74 @@ final class RemoteTab {
             if(event.getAction()==KeyEvent.ACTION_DOWN)action("manualKey",chord);
             return true;
         });
-        row.addView(external);
-        for(String key:new String[]{"Esc","Tab","←","↑","↓","→","⌫","↩","space","⌘|c","⌘|v","⌘|z","⌘|a","⌘|x","⌘|s","⌘|f","⌘|⇧|z","Home","End","PageUp","PageDown","Del","Insert","⌥|Tab","⌃|⇧|Esc","inputSource","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","⌥|F4","Win|d","F13","F14","F15","F16","F17","F18","F19","F20","F21","F22","F23","F24"}){
-            row.addView(button(key.equals("space")?"空格":key.replace('|','+'),v->action("manualKey",key)));
-        }
-        keys.addView(row);remote.addView(keys);
-        text=new LinearLayout(host);
-        keyboard=host.input("在当前焦点输入文字");
-        keyboard.setEnabled(false);
-        text.addView(keyboard,new LinearLayout.LayoutParams(0,-2,1));
-        text.addView(button("输入",v->{
-            String value=keyboard.getText().toString();
-            if(value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>4096){
-                message("请将文字分段输入。");return;
-            }
-            if(!value.isEmpty()&&action("manualText",value))keyboard.setText("");
-        }));
-        remote.addView(text);
-        ClientStyle style=new ClientStyle(host);
-        for(LinearLayout tools:new LinearLayout[]{bar,fixed,row,recovery,text}){
-            for(int n=0;n<tools.getChildCount();n++){
-                View child=tools.getChildAt(n);
-                if(child instanceof Button)style.sessionButton((Button)child,child==end);
-            }
-        }
-        style.field(keyboard);
-        keyboard.setHintTextColor(ClientStyle.MUTED);
         adjustKeyboard(host.getResources().getConfiguration());
-        updateInput();
     }
 
-    private void chooseMouse(){
-        if(!canInput())return;
-        chooser=new AlertDialog.Builder(host).setTitle("鼠标模式")
-            .setSingleChoiceItems(MODES,mode,(d,i)->{
-                mode=i;mouse.setText(MODES[i]+" ▾");focusMode.setText(mouse.getText());d.dismiss();
-            }).show();
+    JSONObject snapshot() throws JSONException {
+        JSONObject state=new JSONObject()
+            .put("id",id).put("title",tabName()).put("status",status)
+            .put("online",online).put("frame",current!=null).put("readOnly",readOnly)
+            .put("paused",inputPaused).put("focused",focused).put("rightClick",fingers.rightClick())
+            .put("metrics",trend.metrics).put("detail",true).put("warning",trend.warning)
+            .put("sound",canSound).put("playing",audio.enabled()).put("quality",canTune)
+            .put("zoom",viewport.scale()).put("clipboard",clipboard.title())
+            .put("hardware",stage.hasFocus());
+        files.describe(state);
+        return state;
     }
 
-    // Avoid spending two 48dp rows on shortcuts on a short landscape screen.
+    void command(String tool,String value){
+        if(closed||!visible)return;
+        if(!tool.equals("rightClick")&&fingers.rightClick())fingers.reset();
+        switch(tool){
+        case "end":disconnect("");return;
+        case "focus":setFocus(!focused);break;
+        case "stats":if(!trend.metrics.isEmpty())trend.show();break;
+        case "pause":toggleInputPause();break;
+        case "rightClick":
+            fingers.setRightClick(canInput()&&"on".equals(value));
+            break;
+        case "source":choose();break;
+        case "zoom":chooseZoom();break;
+        case "fit":setZoom(1);break;
+        case "quality":
+            if(online&&canTune)settings.show(host,()->send("aux",settings.encode()));
+            break;
+        case "sound":if(canSound)toggleSound();break;
+        case "clipboard":if(online)clipboard.toggle();break;
+        case "file":case "accept":case "save":case "cancel":
+            if(online)files.command(tool,value);
+            break;
+        case "hardware":
+            if(stage.hasFocus())releaseKeyboard();
+            else if(canInput()){
+                host.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(stage.getWindowToken(),0);
+                stage.setFocusableInTouchMode(true);
+                stage.requestFocus();
+            }
+            break;
+        case "key":if(!value.isEmpty()&&value.length()<=32)action("manualKey",value);break;
+        case "text":
+            if(value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>4096)
+                message("请将文字分段输入。");
+            else if(!value.isEmpty())action("manualText",value);
+            break;
+        }
+        host.changed();
+    }
+
     void adjustKeyboard(android.content.res.Configuration layout){
-        boolean next=layout.screenWidthDp>layout.screenHeightDp&&layout.screenHeightDp<480;
-        if(compact==next)return;
-        compact=next;
-        keysExpanded=false;
-        syncKeyboardLayout();
-    }
-    private boolean showKeyboard(){return !focused&&(!compact||keysExpanded);}
-    private void closeIme(){
-        keyboard.clearFocus();
-        host.getSystemService(android.view.inputmethod.InputMethodManager.class)
-            .hideSoftInputFromWindow(stage.getWindowToken(),0);
-    }
-    private void syncKeyboardLayout(){
-        touchInstance=null;
-        viewport.cancel();
-        releaseKeyboard();
-        if(!showKeyboard()&&keyboard.hasFocus())closeIme();
-        actions.scrollTo(0,0);
+        compact=layout.screenWidthDp>layout.screenHeightDp&&layout.screenHeightDp<480;
         updateInput();
     }
-    boolean focused(){return focused;}
-    boolean leaveFocus(){
-        if(!focused)return false;
-        setFocus(false);
-        return true;
-    }
+    private void leaveFocus(){setFocus(false);}
     private void setFocus(boolean value){
         if(focused==value||(value&&(!online||!visible)))return;
         focused=value;
-        touchInstance=null;viewport.cancel();
         releaseKeyboard();
-        if(focused)closeIme();
-        remote.setPadding(focused?0:dp(10),focused?0:dp(8),focused?0:dp(10),focused?0:dp(8));
-        metrics.setVisibility(focused?View.GONE:View.VISIBLE);
-        focus.setText(focused?"还原":"专注");
-        focus.setSelected(focused);
-        focus.setContentDescription(focused?"退出专注画面":"专注画面，收起设备标签和键盘");
-        actions.scrollTo(0,0);
         updateInput();
-        host.focusChanged(this);
     }
-
     private boolean canInput(){
         return visible&&online&&!closed&&!readOnly&&!inputPaused&&current!=null;
     }
@@ -254,42 +187,32 @@ final class RemoteTab {
         if(!visible||!online||closed||readOnly)return;
         inputRevision++;
         inputPaused=!inputPaused;
-        touchInstance=null;
-        viewport.cancel();
         releaseKeyboard();
-        if(inputPaused){
-            keyboard.setText("");
-            closeIme();
-        }
         updateInput();
     }
     private void updateInput(){
-        pauseInput.setVisibility(online&&!readOnly?View.VISIBLE:View.GONE);
-        pauseInput.setText(inputPaused?"恢复键鼠":"暂停键鼠");
-        pauseInput.setSelected(inputPaused);
-        focus.setEnabled(online);
-        boolean control=online&&!readOnly&&!inputPaused;
-        keyDrawer.setVisibility(compact&&!focused&&control?View.VISIBLE:View.GONE);
-        keyDrawer.setText(keysExpanded?"收起键盘":"键盘");
-        keyDrawer.setSelected(keysExpanded);
-        focusMode.setVisibility(focused||compact&&!keysExpanded&&control?View.VISIBLE:View.GONE);
-        focusMode.setEnabled(!readOnly&&!inputPaused);
-        focusMode.setText(readOnly?"仅查看":inputPaused?"已暂停":mouse.getText());
-        int show=control&&showKeyboard()?View.VISIBLE:View.GONE;
-        keys.setVisibility(show);
-        text.setVisibility(show);
-        keyboard.setEnabled(canInput()&&showKeyboard());
+        stage.reserveControls(dp(focused?61:compact?110:250));
         if(current!=null)showPictureStatus();
+        host.changed();
+    }
+    private void status(String label){
+        if(label.equals(status))return;
+        status=label;
+        host.changed();
     }
     private void showPictureStatus(){
-        String label=(readOnly?"仅查看 · ":inputPaused?"键鼠已暂停 · ":"")+pictureLabel
-            +(viewport.scale()>1?" · "+Math.round(viewport.scale()*100)+"%":"");
-        if(!label.contentEquals(status.getText()))status.setText(label);
+        status((readOnly?"仅查看 · ":inputPaused?"键鼠已暂停 · ":"")+pictureLabel
+            +(viewport.scale()>1?" · "+Math.round(viewport.scale()*100)+"%":""));
     }
 
+    boolean matchesRow(String id){
+        return id.equals(device)||id.equals(pairedRow);
+    }
     void open(String text,String name,boolean only){
         int epoch=++generation;
-        status.setText(device.isEmpty()?"正在配对…":"正在等待电脑响应，最多 45 秒…");
+        // New pairings have no saved device yet. Keep only the row ID for local UI feedback.
+        if(!name.isEmpty())pairedRow=android.net.Uri.parse(text).getQueryParameter("device");
+        status(device.isEmpty()?"正在配对…":"正在等待电脑响应，最多 45 秒…");
         reader.execute(()->read(epoch,text,only,device,name));
     }
     void foreground(boolean show){
@@ -298,7 +221,6 @@ final class RemoteTab {
         if(!show){
             leaveFocus();
             clearFrame();
-            keyboard.setText("");
             settings.dismiss();
             clipboard.pause();
             if(audio.enabled())toggleSound();
@@ -310,7 +232,7 @@ final class RemoteTab {
         }
         remote.setVisibility(show?View.VISIBLE:View.GONE);
         if(show&&online){
-            status.setText("正在确认原画面…");
+            status("正在确认原画面…");
             resumeAfterList=true;
             if(!send("list",""))pausePicture("网络繁忙，请稍后重试。");
         }
@@ -354,43 +276,47 @@ final class RemoteTab {
                 if(kind.equals("ended")){ending=body;break;}
                 if(decoder.active()&&(!acceptingFrames||stage.output()==null)){decoder.close();pending.clear();}
                 if(kind.equals("connected")){
-                    final Link currentLink=channel;
-                    boolean remember=binding;
-                    binding=false;
                     ui(epoch,()->{
                         readOnly=restricted;
                         connected();
                         updateInput();
-                        if(remember)workspace.devices.bind(currentLink,name);
                     });
                 }else if(kind.equals("offline")){
                     decoder.close();pending.clear();
-                    ui(epoch,()->{offline();status.setText(body);});
+                    ui(epoch,()->{offline();status(body);});
                 }else if(kind.equals("stats")){
                     JSONObject sample=new JSONObject(body);
                     ui(epoch,()->{
-                        if(visible&&online&&current!=null)trend.record(sample);
+                        if(online)trend.record(sample,visible&&current!=null);
                     });
                 }else if(kind.equals("aux")){
                     JSONObject ext=new JSONObject(body);
                     String op=ext.optString("type");
-                    if("hello".equals(op))ui(epoch,()->{
-                        canSuspend=ext.optBoolean("suspend");
-                        if(canSuspend&&!visible)send("suspend","");
-                    });
+                    if("hello".equals(op)){
+                        // Older hosts omit the hint; the relay still requires both peers to bind.
+                        boolean remember=binding&&ext.optBoolean("bindDevice",true);
+                        binding=false;
+                        final Link currentLink=channel;
+                        ui(epoch,()->{
+                            if(remember)workspace.devices.bind(currentLink,name);
+                            canSuspend=ext.optBoolean("suspend");
+                            if(canSuspend&&!visible)send("suspend","");
+                        });
+                    }
                     if(filesAllowed&&"share".equals(op))ui(epoch,()->files.configure(link,ext.optBoolean("files")));
                     if(filesAllowed&&"file".equals(op))ui(epoch,()->files.receive(body));
                     if(clipAllowed&&("hello".equals(op)||"clipState".equals(op)||"clipText".equals(op)))
                         ui(epoch,()->clipboard.receive(ext));
-                    if(audioAllowed&&"hello".equals(op)&&ext.optBoolean("sound"))ui(epoch,()->sound.setVisibility(View.VISIBLE));
+                    if(audioAllowed&&"hello".equals(op)&&ext.optBoolean("sound"))ui(epoch,()->{canSound=true;host.changed();});
                     if("audio".equals(op))audio.play(ext.optString("data"));
                     if("sound".equals(op)&&!ext.optBoolean("enabled"))ui(epoch,()->{
-                        audio.stop();sound.setText("声音");
-                        if(ext.optBoolean("revoked"))sound.setVisibility(View.GONE);
+                        audio.stop();
+                        if(ext.optBoolean("revoked"))canSound=false;
                         if(ext.has("error"))message(ext.optString("error"));
+                        host.changed();
                     });
                     if("hello".equals(op)&&ext.optBoolean("tune"))ui(epoch,()->{
-                        quality.setVisibility(View.VISIBLE);
+                        canTune=true;host.changed();
                         if(settings.changed)send("aux",settings.encode());
                     });
                     if("tuned".equals(op))ui(epoch,()->{
@@ -437,7 +363,7 @@ final class RemoteTab {
                                 if(version!=revision||!visible)return;
                                 clearFrame();
                                 acceptingFrames=true;
-                                status.setText("正在恢复解码…");
+                                status("正在恢复解码…");
                             });
                             channel.send("refresh","",null);
                         }
@@ -450,7 +376,7 @@ final class RemoteTab {
             if(channel!=null)channel.close();
             decoder.close();
             String reason=ending;
-            ui(epoch,()->disconnect(reason));
+            ui(epoch,()->disconnect(disconnectRequested?"":reason));
         }
     }
 
@@ -463,11 +389,18 @@ final class RemoteTab {
         stage.show(image);
         trend.submitted();
         boolean resize=w!=imageWidth||h!=imageHeight;
+        if(resize||current!=null&&!current.optString("instance").equals(next.frame.optString("instance")))
+            fingers.reset();
         current=next.frame;imageWidth=w;imageHeight=h;
-        if(showKeyboard()&&canInput()&&!keyboard.isEnabled())keyboard.setEnabled(true);
-        if(resize){touchInstance=null;viewport.cancel();fit();zoom.setEnabled(true);}
-        pictureLabel=(next.direct?"直连":"中转")+" · "+w+" × "+h;
-        showPictureStatus();
+        if(resize){
+            stage.frameSize(w,h);
+            fit();host.changed();
+        }
+        if(resize||pictureDirect!=next.direct){
+            pictureDirect=next.direct;
+            pictureLabel=(pictureDirect?"直连":"中转")+" · "+w+" × "+h;
+            showPictureStatus();
+        }
         send("shown",current.optString("id"));
     }
     private void fit(){
@@ -480,19 +413,22 @@ final class RemoteTab {
         if(current==null||!visible)return;
         float[] levels={1,1.25f,1.5f,2,3,4};
         String[] titles={"适应窗口","1.25×","1.5×","2×","3×","4×"};
-        chooser=new AlertDialog.Builder(host).setTitle("本地缩放 · 双指缩放或平移").setItems(titles,(d,i)->{
-            if(current==null||!visible)return;
-            viewport.zoom(levels[i]);
-            touchInstance=null;
-            fit();showPictureStatus();
-        }).show();
+        chooser=new AlertDialog.Builder(host).setTitle("画面缩放")
+            .setItems(titles,(d,i)->setZoom(levels[i])).show();
+    }
+    private void setZoom(float scale){
+        if(current==null||!visible)return;
+        fingers.reset();
+        viewport.zoom(scale);
+        fit();showPictureStatus();
     }
     private void connected(){
+        trend.connected();
         online=true;
-        source.setEnabled(true);
+        host.changed();
         if(!visible){send("list","spark-desktop/2");return;}
         resumeAfterList=target!=PictureSource.MAIN;
-        if(resumeAfterList)status.setText("正在确认原画面…");
+        if(resumeAfterList)status("正在确认原画面…");
         else select(PictureSource.MAIN);
         send("list","spark-desktop/2");
     }
@@ -502,21 +438,19 @@ final class RemoteTab {
         if(enable&&!audio.start()){message("无法播放系统声音");return;}
         if(!enable)audio.stop();
         if(!send("aux","{\"type\":\"sound\",\"enabled\":"+enable+"}"))audio.stop();
-        sound.setText(audio.enabled()?"静音":"声音");
+        host.changed();
     }
     private void offline(){
         canSuspend=false;
         files.reset();
         clipboard.reset();
-        audio.stop();sound.setText("声音");sound.setVisibility(View.GONE);
-        quality.setVisibility(View.GONE);
+        audio.stop();canSound=false;
+        canTune=false;
         settings.dismiss();
         if(chooser!=null){chooser.dismiss();chooser=null;}
         closePicker();
         online=false;resumeAfterList=false;
-        keyboard.setText("");
         leaveFocus();
-        source.setEnabled(false);
         problem.setVisibility(View.GONE);
         choices=new PictureSource[]{PictureSource.MAIN};
         clearFrame();
@@ -524,17 +458,16 @@ final class RemoteTab {
     }
     private void listed(PictureSource[] items){
         if(!online)return;
-        closePicker();
         choices=items;
+        if(sourcePicker!=null)sourcePicker.update(items);
         if(!target.in(choices))pausePicture("原窗口已关闭或发生变化，请重新选择画面。");
         else if(resumeAfterList)select(target);
         else if(problem.getVisibility()==View.VISIBLE)retry.setVisibility(View.VISIBLE);
     }
     private void pausePicture(String detail){
-        keyboard.setText("");
         clearFrame();
         resumeAfterList=false;
-        status.setText("画面已暂停");
+        status("画面已暂停");
         reason.setText(detail.isEmpty()?"请选择可用的显示器或窗口。":detail);
         retry.setVisibility(target.in(choices)?View.VISIBLE:View.GONE);
         problem.setVisibility(View.VISIBLE);
@@ -545,23 +478,23 @@ final class RemoteTab {
         clearFrame();
         if(!next.same(target)){
             viewport.zoom(1);
-            keyboard.setText("");
         }
         target=next;
         resumeAfterList=false;
         acceptingFrames=true;
         problem.setVisibility(View.GONE);
-        status.setText("正在获取画面…");
+        status("正在获取画面…");
         if(!send("select",target.id))pausePicture("网络繁忙，请稍后重试。");
     }
     private void closePicker(){
-        if(sourcePicker!=null){sourcePicker.dismiss();sourcePicker=null;}
+        if(sourcePicker!=null){sourcePicker.dialog.dismiss();sourcePicker=null;}
     }
     private void choose(){
         if(!online||!visible||sourcePicker!=null)return;
         releaseKeyboard();
-        sourcePicker=PicturePicker.show(host,choices,target,this::select,()->send("list",""));
-        sourcePicker.setOnDismissListener(d->{if(d==sourcePicker)sourcePicker=null;});
+        PicturePicker picker=new PicturePicker(host,choices,target,this::select,()->send("list",""));
+        sourcePicker=picker;
+        picker.dialog.setOnDismissListener(d->{if(sourcePicker==picker)sourcePicker=null;});
     }
     private boolean auxiliary(String body){return online&&send("aux",body);}
     private boolean send(String kind,String body){
@@ -600,39 +533,13 @@ final class RemoteTab {
 
     private boolean touch(View v,MotionEvent e){
         if(current==null||!visible||picture.isEmpty())return false;
-        if(viewport.local(e,readOnly||inputPaused)){
-            touchInstance=null;
-            if(e.getActionMasked()==MotionEvent.ACTION_MOVE){fit();showPictureStatus();}
-            return true;
-        }
-        if(!canInput())return false;
-        float x=Math.max(0,Math.min(1,(e.getX()-picture.left)/picture.width()));
-        float y=Math.max(0,Math.min(1,(e.getY()-picture.top)/picture.height()));
-        if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
-            touchInstance=null;
-            // A second finger can still start a local pinch from a black bar.
-            if(!picture.contains(e.getX(),e.getY()))return true;
-            startX=x;startY=y;touchInstance=current.optString("instance");return true;
-        }
-        if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){touchInstance=null;return true;}
-        if(!current.optString("instance").equals(touchInstance))return true;
-        if(mode==5&&e.getActionMasked()==MotionEvent.ACTION_MOVE)action("pointerMove",x,y);
-        if(e.getActionMasked()==MotionEvent.ACTION_UP){
-            switch(mode){
-            case 0:action("click",x,y);break;
-            case 1:action("secondaryClick",x,y);break;
-            case 2:action("padDouble",x,y);break;
-            case 3:action("padDrag",startX,startY,x,y);break;
-            case 4:action("scrollPixels",startX,startY,Math.round((y-startY)*10000));break;
-            case 5:action("pointerMove",x,y);break;
-            }
-            touchInstance=null;
-        }
+        if(fingers.handle(e,canInput())){fit();showPictureStatus();}
         return true;
     }
 
     private void message(String note){if(visible)Toast.makeText(host,note,Toast.LENGTH_SHORT).show();}
     void releaseKeyboard(){
+        fingers.reset();
         stage.setFocusableInTouchMode(false);
         stage.setFocusable(false);
     }
@@ -640,9 +547,8 @@ final class RemoteTab {
         releaseKeyboard();
         trend.reset();
         acceptingFrames=false;
-        revision++;current=null;picture.setEmpty();touchInstance=null;
-        viewport.cancel();zoom.setEnabled(false);
-        keyboard.setEnabled(false);
+        revision++;current=null;picture.setEmpty();
+        host.changed();
         stage.clear();
         imageWidth=imageHeight=0;
     }

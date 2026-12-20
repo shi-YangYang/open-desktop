@@ -67,13 +67,14 @@ func fail(w http.ResponseWriter, status int, message string) {
 }
 
 func (a *console) routes(mux *http.ServeMux) {
+	mux.Handle("GET /myadmin/{$}", http.RedirectHandler("/myadmin", http.StatusPermanentRedirect))
 	for _, asset := range []struct {
 		path, contentType string
 		body              adminAsset
 	}{
-		{"/admin/{$}", "text/html", adminHTML},
-		{"/admin/app.js", "text/javascript", adminScript},
-		{"/admin/style.css", "text/css", adminStyle},
+		{"/myadmin", "text/html", adminHTML},
+		{"/myadmin/app.js", "text/javascript", adminScript},
+		{"/myadmin/style.css", "text/css", adminStyle},
 	} {
 		mux.HandleFunc("GET "+asset.path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", asset.contentType+"; charset=utf-8")

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Desktop</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" class="symbols" aria-hidden="true">
+  <symbol id="home-icon" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="devices-icon" viewBox="0 0 24 24"><rect x="2" y="4" width="15" height="12" rx="2"/><path d="M6 20h5m-2 0v-4"/><rect x="13" y="9" width="9" height="12" rx="2" fill="var(--rail)"/><path d="M17 18h1"/></symbol>
+  <symbol id="options" viewBox="0 0 24 24"><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/><path d="M3 7h2.5m5 0H21M3 17h10.5m5 0H21"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><rect x="2.4" y="3.5" width="19.2" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 .3l4-4a4.2 4.2 0 1 0-6-6l-2 2M14 11a4 4 0 0 0-6-.3l-4 4a4.2 4.2 0 1 0 6 6l2-2"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><path d="m9 4 1-2h4l1 2 2 1 2-.3 2.3 3.6L20 10v4l1.3 1.7-2.3 3.6-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2.3-3.6L4 14v-4L2.7 8.3 5 4.7 7 5z"/><circle cx="12" cy="12" r="3.6"/></symbol>
+  <symbol id="badge" viewBox="0 0 24 24"><path d="m12 2 9 4v5q0 7-9 11-9-4-9-11V6zM8 12l3 3 5-6"/></symbol>
+  <symbol id="unlink" viewBox="0 0 24 24"><path d="m8 8-4 4a5 5 0 1 0 7 7l3-3m2-2 4-4a5 5 0 1 0-7-7l-3 3M3 3l18 18"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v11m-5-5 5 5 5-5"/></symbol>
+</svg>
+<div id="root"></div>
+<template id="file-template">
+          <div class="file-panel">
+            <div class="tools">
+              <input type="file" hidden>
+              <button class="light choose">发送文件</button>
+              <small>逐个确认接收 · 校验后保存</small>
+              <button class="accept" hidden>接收</button>
+              <button class="save" hidden>保存到本机</button>
+              <button class="text reject" hidden>取消</button>
+            </div>
+            <progress max="1" value="0" hidden></progress>
+            <p role="status"></p>
+          </div>
+        </template>
+<template id="viewer-template">
+          <article class="viewer">
+            <dialog class="tab-editor" aria-label="标签备注">
+              <form>
+                <label>标签备注<input placeholder="如：办公室主机" maxlength="32" autocomplete="off" autofocus></label>
+                <small>仅本次连接可见。留空恢复为「<bdi></bdi>」。</small>
+                <div class="tools">
+                  <button class="light" type="button">取消</button>
+                  <button>保存</button>
+                </div>
+              </form>
+            </dialog>
+            <dialog class="source-picker" aria-label="查找画面">
+              <div class="head"><h2>查找画面</h2><button class="light">关闭</button></div>
+              <div class="tools">
+                <input type="search" maxlength="128" placeholder="应用或窗口标题" aria-label="搜索画面" autocomplete="off" autofocus>
+                <select aria-label="画面类型">
+                  <option value="">全部</option><option value="display">显示器</option><option value="window">窗口</option>
+                </select>
+              </div>
+              <small role="status"></small>
+              <div class="source-list"></div>
+            </dialog>
+            <div class="tools">
+              <select class="targets" aria-label="共享画面" disabled></select>
+              <button class="light find-source" aria-haspopup="dialog" title="按应用或窗口标题查找画面" hidden>查找</button>
+              <button class="light reload" disabled>刷新</button>
+              <button class="light sound" hidden>收听声音</button>
+              <button class="light clip" hidden>开启剪贴板</button>
+              <button class="light tune" hidden aria-expanded="false">画质</button>
+              <button class="light keys" aria-expanded="false">键盘</button>
+              <button class="end" title="保留心跳续期">结束本次</button>
+            </div>
+            <form class="tools quality" hidden>
+              <div class="presets" role="group" aria-label="快捷选择，保留当前编码">
+                <small>快捷选择</small>
+                <button type="button" data-quality="auto" data-edge="0" data-fps="0">自动</button>
+                <button type="button" data-quality="smooth" data-edge="1280" data-fps="30">省流 · 1280 / 30</button>
+                <button type="button" data-quality="auto" data-edge="1920" data-fps="60">平衡 · 1920 / 60</button>
+                <button type="button" data-quality="hd" data-edge="2560" data-fps="24">阅读 · 2560 / 24</button>
+              </div>
+              <select aria-label="画质" name="quality"><option value="auto">自动画质</option><option value="smooth">流畅</option><option value="hd">高清</option><option value="original">原画</option></select>
+              <select aria-label="帧率上限" name="fps"><option value="0">自动帧率</option><option>10</option><option>15</option><option>24</option><option>30</option><option>60</option></select>
+              <select aria-label="分辨率长边上限" name="edge"><option value="0">自动分辨率</option><option value="960">长边 960</option><option value="1280">长边 1280</option><option value="1600">长边 1600</option><option value="1920">长边 1920</option><option value="2560">长边 2560</option><option value="3840">长边 3840</option></select>
+              <select aria-label="编码" name="codec"><option value="auto">自动编码</option><option value="jpeg">兼容 JPEG</option></select>
+              <button>应用</button>
+              <small>快捷选择保留当前编码，点击应用生效。长边和帧率是上限，阅读档可能增加流量。</small>
+            </form>
+            <div class="keyboard" hidden>
+              <div class="tools shortcuts"></div>
+              <form class="tools type-text">
+                <input aria-label="发送文字" placeholder="中文或组合输入，回车发送" maxlength="1024" autocomplete="off">
+                <button class="light">输入</button>
+              </form>
+              <small>点击画面捕获按键，失焦即释放。系统保留组合键请使用上方按钮。</small>
+            </div>
+            <div class="screen">
+              <div class="stage">
+                <canvas tabindex="0" hidden aria-label="远程画面，点击后可操作键鼠"></canvas>
+                <p role="status">正在建立安全连接…</p>
+              </div>
+              <div class="view-controls" role="group" aria-label="本地画面">
+                <button class="zoom-out" aria-label="缩小画面" disabled>−</button>
+                <button class="zoom-reset" title="还原至适应窗口" disabled>适应</button>
+                <button class="zoom-in" aria-label="放大画面" disabled>＋</button>
+                <small class="view-hint"></small>
+                <small class="input-state" hidden role="status"></small>
+                <button class="pause-input" aria-pressed="false" title="只暂停本标签的键鼠和文字输入，不中断画面" hidden>暂停键鼠</button>
+                <button class="focus-view" aria-pressed="false" title="在当前窗口收起侧栏，保留工具和设备标签" hidden>专注</button>
+                <button class="full">全屏</button>
+              </div>
+            </div>
+            <div class="viewer-status">
+              <small class="transport"></small>
+              <button class="text stats" title="查看最近 60 秒网络详情" aria-haspopup="dialog" hidden></button>
+            </div>
+            <dialog class="trend" aria-label="网络详情">
+              <div class="head"><h2>网络详情</h2><button class="light">关闭</button></div>
+              <div class="range"><strong></strong><small class="scale"></small></div>
+              <svg viewBox="0 0 304 72" aria-hidden="true"><path></path></svg>
+              <small class="sample-count"></small>
+              <dl>
+                <div><dt>延迟 P95</dt><dd class="p95"></dd></div>
+                <div><dt>平均上报帧率</dt><dd class="avg-fps"></dd></div>
+                <div><dt>平均接收</dt><dd class="avg-speed"></dd></div>
+              </dl>
+              <p class="usage" hidden></p>
+              <p>延迟是操作通道的往返时间，不是画面延迟。静止时帧率可降低。接收量只计画面和附加通道，不等于计费流量。</p>
+            </dialog>
+          </article>
+        </template>
+<script src="encoder.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

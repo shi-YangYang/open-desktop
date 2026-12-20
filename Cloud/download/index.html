@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>下载客户端 · Open Desktop</title>
+  <link rel="icon" href="/open-desktop.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/download/style.css">
+</head>
+<body>
+  <svg width="0" height="0" class="symbols" aria-hidden="true">
+    <symbol id="windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 4.7 10.5 3.5V11H2Zm10-1.5L22 2v9h-10ZM2 13h8.5v7.5L2 19.3Zm10 0h10v9l-10-1.3Z"/></symbol>
+    <symbol id="mac" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="14" rx="2"/><path d="M3 14h18M10 18l-.5 3m4.5-3 .5 3M7 21h10"/></symbol>
+    <symbol id="linux" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+    <symbol id="android" viewBox="0 0 24 24"><path d="m5 4 2.8 4.2M19 4l-2.8 4.2M2 17a10 10 0 0 1 20 0zM8 13h.1m7.9 0h.1"/></symbol>
+    <symbol id="ios" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 5h4m-3 14h2"/></symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="open" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap hero">
+      <div class="wordmark"><img src="/open-desktop.svg" width="38" height="38" alt="">Open Desktop</div>
+      <h1>下载客户端</h1>
+      <p>用电脑、手机或平板，连接你的远程桌面。</p>
+      <div class="scene" aria-hidden="true">
+        <div class="monitor"></div><div class="phone"></div>
+        <svg class="pointer" viewBox="0 0 36 39"><path d="M3 2 33 16 20 19 31 31 25 36 14 23 10 35Z"/></svg>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    {{if .}}
+    <ul aria-label="可下载的客户端">
+      {{range .}}
+      <li>
+        <span class="icon"><svg aria-hidden="true"><use href="#{{.Icon}}"/></svg></span>
+        <h2>{{.Name}} <small>{{.Platform}}</small></h2>
+        <span class="info">v{{.Version}}<span>{{.Detail}}</span></span>
+        {{if eq .Icon "ios"}}
+        <a href="{{.URL}}" aria-label="前往 {{.Detail}} 下载 {{.Name}} 版">前往下载<svg aria-hidden="true"><use href="#open"/></svg></a>
+        {{else}}
+        <a href="{{.URL}}" download aria-label="下载 {{.Name}} {{.Platform}} 版"><svg aria-hidden="true"><use href="#save"/></svg>下载</a>
+        {{end}}
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <div class="empty">
+      <span class="icon"><svg aria-hidden="true"><use href="#save"/></svg></span>
+      <p>暂无可下载的版本</p>
+    </div>
+    {{end}}
+  </main>
+</body>
+</html>

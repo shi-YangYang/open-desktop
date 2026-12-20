@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { Clock3, Plus, RefreshCw } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { activePage, views } from './navigation'
@@ -7,7 +7,7 @@ import { AccessDialog, Devices } from '../enterprise/Devices'
 import { Audit } from '../enterprise/Audit'
 import type { AccessChange, Command, LoginChange, Removal } from '../model'
 import type { Dashboard, useAdmin } from '../useAdmin'
-import { Button, Message, Spinner, Status } from '@ui'
+import { Button, message, Message, Spinner, Status } from '@ui'
 import { Metrics } from '../overview/Metrics'
 import { SessionMix } from '../overview/SessionMix'
 import { TrafficChart } from '../overview/TrafficChart'
@@ -24,17 +24,10 @@ const time = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: fal
 
 export function Workspace({ screen, view, submit, reload, refreshing, busy, error, clearError }: WorkspaceProps) {
   const [dialog, setDialog] = useState<Panel>()
-  const [notice, setNotice] = useState('')
 
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
   }, [view])
-
-  useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(''), 3200)
-    return () => window.clearTimeout(timer)
-  }, [notice])
 
   const { data, samples, syncError } = screen
   const overview = view === 'overview'
@@ -42,14 +35,13 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
 
   function show(panel?: Panel) {
     clearError()
-    setNotice('')
     setDialog(panel)
   }
 
   async function apply(action: Exclude<Command, { kind: 'login' | 'logout' }>) {
     if (await submit(action)) {
       setDialog(undefined)
-      setNotice(notices[action.kind])
+      message.success(notices[action.kind])
     }
   }
 
@@ -68,6 +60,7 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
           </div>
           <div className="toolbar">
             <small><Clock3 aria-hidden size={14} />更新于 {time.format(new Date(data.now))}</small>
+            {syncError && <Message type="warning">{syncError}</Message>}
             <Button
               id="reload" className="icon-button" aria-label="刷新" title="刷新"
               onClick={reload} busy={refreshing}
@@ -81,12 +74,6 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
             )}
           </div>
         </header>
-        {syncError && (
-          <div className="sync-error">
-            <Message type="warning">{syncError}</Message>
-            <Button busy={refreshing} onClick={reload}>重试</Button>
-          </div>
-        )}
         {!dialog && warning && <Message type="warning">{warning}</Message>}
         {!dialog && <Message type="error">{error}</Message>}
         {overview && <>
@@ -113,7 +100,6 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
         {view === 'releases' && <Releases data={data} withdraw={show} />}
         {(overview || view === 'sessions') && <Sessions sessions={data.sessions} recent={overview} onEnd={id => show({ kind: 'end', id })} />}
       </main>
-      {notice && <div className="toast"><Message type="success">{notice}</Message></div>}
       {dialog && (dialog.kind === 'publish'
         ? <Publish {...dialogProps} releases={data.releases} clearError={clearError} publish={apply} />
         : dialog.kind === 'dingtalk'

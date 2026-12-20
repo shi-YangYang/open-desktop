@@ -45,8 +45,6 @@
 .toolbar small, .section-head small { display: flex; align-items: center; gap: 6px; }
 .toolbar small { margin-right: 4px; font-size: var(--sm); }
 .section-head { padding: 18px var(--pad); }
-.sync-error { display: flex; align-items: center; gap: var(--tight); }
-.sync-error > .message { flex: 1; }
 
 @media (min-width: 1081px) and (max-width: 1240px) {
   .console { grid-template-columns: 212px minmax(0, 1fr); }

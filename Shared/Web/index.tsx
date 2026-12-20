@@ -1,6 +1,9 @@
 import { LoaderCircle, X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import * as beUI from './beui'
+import { Message } from './messages'
+
+export { message, Message, Messages, invalidMessage } from './messages'
 
 type ButtonProps = beUI.ButtonProps & {
   variant?: 'primary' | 'outline' | 'ghost' | 'danger' | 'remove'
@@ -23,16 +26,6 @@ export function Button({ variant = 'outline', busy, disabled, className = '', ch
 
 export function Spinner() {
   return <LoaderCircle aria-hidden size={17} className="spinner" />
-}
-
-interface MessageProps {
-  type: 'success' | 'warning' | 'error'
-  children: string
-}
-
-export function Message({ type, children }: MessageProps) {
-  if (!children) return null
-  return <beUI.Alert variant={type === 'error' ? 'destructive' : type}>{children}</beUI.Alert>
 }
 
 export function Status({ tone, children }: { tone: beUI.BadgeStatus; children: string }) {

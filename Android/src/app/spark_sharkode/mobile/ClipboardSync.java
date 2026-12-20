@@ -5,9 +5,6 @@ import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.os.PersistableBundle;
-import android.view.View;
-import android.widget.Button;
-import android.widget.LinearLayout;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import org.json.JSONObject;
@@ -19,21 +16,20 @@ final class ClipboardSync {
     private final Main host;
     private final java.util.function.Predicate<String> send;
     private final ClipboardManager board;
-    private final Button button;
     private final ClipboardManager.OnPrimaryClipChangedListener watcher=this::changed;
     private boolean available,requested,enabled;
     private String last;
     private AlertDialog confirm;
 
-    ClipboardSync(Main host,LinearLayout bar,java.util.function.Predicate<String> send) {
+    ClipboardSync(Main host,java.util.function.Predicate<String> send) {
         this.send=send;
         this.host=host;
         board=host.getSystemService(ClipboardManager.class);
-        button=host.button("剪贴板",v->toggle());
-        button.setVisibility(View.GONE);
-        bar.addView(button);
     }
-    private void toggle(){
+    String title(){
+        return !available?"":enabled?"关闭同步":requested?"取消同步":"剪贴板";
+    }
+    void toggle(){
         if(enabled||requested){
             stop();
             send.test("{\"type\":\"clipState\",\"enabled\":false}");
@@ -46,14 +42,14 @@ final class ClipboardSync {
             .setPositiveButton("开启",(d,id)->{
                 if(available&&send.test("{\"type\":\"clipState\",\"enabled\":true}")){
                     requested=true;
-                    button.setText("取消同步");
+                    host.changed();
                 }
             }).show();
     }
     private void stop(){
         if(enabled)board.removePrimaryClipChangedListener(watcher);
         enabled=false;requested=false;last=null;
-        button.setText("剪贴板");
+        host.changed();
         if(confirm!=null){confirm.dismiss();confirm=null;}
     }
     void pause(){
@@ -61,7 +57,7 @@ final class ClipboardSync {
         stop();
     }
     void reset(){
-        stop();available=false;button.setVisibility(View.GONE);
+        stop();available=false;
     }
     private static boolean valid(String s){
         return s!=null&&!s.isEmpty()&&s.indexOf(0)<0&&s.getBytes(StandardCharsets.UTF_8).length<=16384
@@ -71,13 +67,13 @@ final class ClipboardSync {
         String op=msg.optString("type");
         if(op.equals("hello")){
             available=board!=null&&msg.optBoolean("clipboard");
-            if(available)button.setVisibility(View.VISIBLE);
+            if(available)host.changed();
             else reset();
         }else if(available&&op.equals("clipState")){
             if(msg.optBoolean("revoked")){reset();return;}
             if(!requested||!msg.optBoolean("enabled")){stop();return;}
             if(!enabled){
-                enabled=true;button.setText("关闭同步");
+                enabled=true;host.changed();
                 board.addPrimaryClipChangedListener(watcher);
             }
         }else if(enabled&&host.hasWindowFocus()&&op.equals("clipText")){
@@ -85,7 +81,7 @@ final class ClipboardSync {
             if(valid(text)){
                 try{
                     last=text;
-                    board.setPrimaryClip(ClipData.newPlainText("spark-sharkode",text));
+                    board.setPrimaryClip(ClipData.newPlainText("Open Desktop",text));
                 }catch(SecurityException denied){stop();}
             }
         }
