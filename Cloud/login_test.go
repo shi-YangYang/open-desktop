@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -293,29 +294,33 @@ func TestLoginFlow(t *testing.T) {
 }
 
 func TestLoginExpiry(t *testing.T) {
-	c := newLoginTest(t)
-	c.enable()
-	stale := c.authorize("granted")
-	c.g.mu.Lock()
-	c.g.login.leases[digest(stale)].expires = time.Now().Add(-time.Second)
-	c.g.mu.Unlock()
-	c.call("POST", "/v1/auth/heartbeat", "", stale, "", nil, 401)
-	c.call("POST", "/v1/enroll/start", "", c.owner, stale, nil, 403)
-	login := c.authorize("granted")
-	c.call("POST", "/v1/enroll/start", "", c.owner, login, nil, 200)
-	c.g.mu.Lock()
-	var done chan struct{}
-	for _, p := range c.g.devices {
-		done = p.done
-	}
-	l := c.g.login.leases[digest(login)]
-	l.expires = time.Now()
-	l.timer.Reset(time.Millisecond)
-	c.g.mu.Unlock()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("unattended lease did not close the session")
-	}
-	c.call("POST", "/v1/auth/heartbeat", "", login, "", nil, 401)
+	synctest.Test(t, func(t *testing.T) {
+		c := newLoginTest(t)
+		c.enable()
+		stale := c.authorize("granted")
+		c.g.mu.Lock()
+		c.g.login.leases[digest(stale)].expires = time.Now().Add(-time.Second)
+		c.g.mu.Unlock()
+		c.call("POST", "/v1/auth/heartbeat", "", stale, "", nil, 401)
+		c.call("POST", "/v1/enroll/start", "", c.owner, stale, nil, 403)
+		login := c.authorize("granted")
+		c.call("POST", "/v1/enroll/start", "", c.owner, login, nil, 200)
+		c.g.mu.Lock()
+		var done chan struct{}
+		for _, p := range c.g.devices {
+			done = p.done
+		}
+		l := c.g.login.leases[digest(login)]
+		l.expires = time.Now()
+		l.timer.Reset(time.Millisecond)
+		c.g.mu.Unlock()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("unattended lease did not close the session")
+		}
+		// The expiry timer closes done before it finishes writing the audit log.
+		synctest.Wait()
+		c.call("POST", "/v1/auth/heartbeat", "", login, "", nil, 401)
+	})
 }
