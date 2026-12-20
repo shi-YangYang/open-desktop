@@ -1,5 +1,5 @@
 [Unit]
-Description=Renew Spark Sharkode IP certificate
+Description=Renew Open Desktop IP certificate
 After=network-online.target nginx.service
 Wants=network-online.target
 

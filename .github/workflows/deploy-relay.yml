@@ -1,0 +1,46 @@
+name: Deploy relay
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    environment: relay-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build the embedded admin console and check the relay
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:admin
+          git diff --exit-code -- Cloud/admin/dist
+          go mod verify
+          go test -race ./Cloud/... ./Update
+          bash Tools/deploy/package.sh
+      - name: Update relay, STUN, downloads and admin console
+        env:
+          SPARK_SHARKODE_PUBLIC_URL: ${{ vars.SPARK_SHARKODE_PUBLIC_URL }}
+          RELAY_SSH_USER: ${{ vars.RELAY_SSH_USER }}
+          RELAY_SSH_PORT: ${{ vars.RELAY_SSH_PORT }}
+          RELAY_SSH_KEY: ${{ secrets.RELAY_SSH_KEY }}
+          RELAY_KNOWN_HOSTS: ${{ secrets.RELAY_KNOWN_HOSTS }}
+        run: bash Tools/deploy/publish.sh
