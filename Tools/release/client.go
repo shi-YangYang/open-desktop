@@ -139,7 +139,7 @@ func clientBuild(target string, args []string) error {
 	if *helper != "" && target != "windows" {
 		return errors.New("仅 Windows 支持指定采集程序")
 	}
-	binary := update.Product
+	binary := update.ClientName
 	switch target {
 	case "macos":
 		if runtime.GOOS != "darwin" || arch != "arm64" {

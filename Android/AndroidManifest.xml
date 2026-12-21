@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <queries>
+        <package android:name="com.alibaba.android.rimet"/>
+    </queries>
     <application android:name=".MainApplication" android:label="${sparkTitle}" android:icon="@mipmap/ic_launcher"
         android:theme="@style/SparkTheme"
         android:usesCleartextTraffic="false" android:allowBackup="false">
@@ -25,8 +28,12 @@
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="app.spark-sharkode.mobile" android:host="dingtalk" android:path="/return"/>
+                <data android:scheme="app.opendesktop.mobile" android:host="dingtalk" android:path="/return"/>
             </intent-filter>
         </activity>
+        <!-- DingTalk addresses {applicationId}.ddauth.DDAuthActivity explicitly.
+             Reuse the singleTask owner of the in-memory login attempt. -->
+        <activity-alias android:name="${applicationId}.ddauth.DDAuthActivity"
+            android:targetActivity=".Main" android:exported="true"/>
     </application>
 </manifest>

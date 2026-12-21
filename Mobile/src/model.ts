@@ -46,6 +46,7 @@ export type AppState = {
   phase: string;
   signedIn: boolean;
   viaDingTalk?: boolean;
+  missingReturn?: boolean;
   fixed: boolean;
   busy: boolean;
   offline: boolean;

@@ -1,0 +1,72 @@
+package app.opendesktop.mobile;
+
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.text.Layout;
+import android.view.View;
+import android.widget.*;
+
+final class ClientStyle {
+    static final int INK=0xff16243b,MUTED=0xff5e6e89,BLUE=0xff006df0,TINT=0xffeaf3ff,
+        CANVAS=0xfff5f8fd,LINE=0xffdfe6f3;
+    final Main host;
+    ClientStyle(Main host){this.host=host;}
+
+    GradientDrawable rounded(int color,int radius,boolean outline){
+        GradientDrawable shape=new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(host.dp(radius));
+        if(outline)shape.setStroke(Math.max(1,host.dp(1)),LINE);
+        return shape;
+    }
+
+    TextView title(String value,int size){
+        TextView view=host.label(value,size);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setTextColor(INK);
+        return view;
+    }
+
+    TextView detail(String value){
+        TextView view=host.label(value,14);
+        view.setTextColor(MUTED);
+        view.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        view.setLineSpacing(host.dp(2),1);
+        return view;
+    }
+
+    void append(LinearLayout parent,View item,int top){
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=host.dp(top);
+        parent.addView(item,params);
+    }
+
+    void field(EditText input){
+        input.setBackground(rounded(Color.WHITE,11,true));
+        input.setPadding(host.dp(12),host.dp(10),host.dp(12),host.dp(10));
+        input.setTextSize(15);
+        input.setMinHeight(host.dp(48));
+        input.setHintTextColor(0xff8491a7);
+        input.setTextColor(INK);
+    }
+
+    static void whenEdited(EditText input,Runnable update){
+        input.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(android.text.Editable s){update.run();}
+        });
+    }
+
+    void button(Button button,boolean primary){
+        button.setTextColor(primary?Color.WHITE:BLUE);
+        button.setTextSize(15);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setStateListAnimator(null);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x26002a99),
+            rounded(primary?BLUE:TINT,12,false),null));
+        button.setMinHeight(host.dp(48));
+        button.setPadding(host.dp(8),host.dp(8),host.dp(8),host.dp(8));
+    }
+}

@@ -1,5 +1,5 @@
 // The dynamic loader runs before Tauri can display a missing-library error.
-// The .deb installs this small preflight at /usr/bin/spark-sharkode. exec
+// The .deb installs this small preflight at /usr/bin/open-desktop. exec
 // replaces it with the real client, leaving no launcher or Go sidecar running.
 package main
 
@@ -15,7 +15,7 @@ import (
 func main() {
 	path, err := os.Executable()
 	if err == nil {
-		exe := filepath.Join(filepath.Dir(path), "../lib/spark-sharkode/spark-sharkode")
+		exe := filepath.Join(filepath.Dir(path), "../lib/open-desktop/open-desktop")
 		check := exec.Command("/usr/bin/ldd", exe)
 		check.Env = append(os.Environ(), "LC_ALL=C")
 		data, failure := check.CombinedOutput()

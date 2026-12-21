@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"spark-sharkode/internal/dinglogin"
 )
 
 const (
@@ -28,6 +30,7 @@ type Account struct {
 	store                   LoginStore // protected by op; credential I/O must not block status reads
 	phase, server, reason   string
 	proof, returnURL, token string
+	android                 *dinglogin.AndroidLogin
 	ctx                     context.Context
 	cancel                  context.CancelFunc
 	expires                 time.Time
@@ -43,12 +46,13 @@ func BundledRelay() string { return bundledRelay }
 func NewAccount() *Account { return &Account{phase: "server", server: bundledRelay} }
 
 type loginReply struct {
-	Enabled  *bool  `json:"enabled"`
-	URL      string `json:"url"`
-	Proof    string `json:"proof"`
-	ReturnTo string `json:"returnTo"`
-	Token    string `json:"token"`
-	TTL      int64  `json:"ttlMs"`
+	Android  *dinglogin.AndroidLogin `json:"android"`
+	Enabled  *bool                   `json:"enabled"`
+	URL      string                  `json:"url"`
+	Proof    string                  `json:"proof"`
+	ReturnTo string                  `json:"returnTo"`
+	Token    string                  `json:"token"`
+	TTL      int64                   `json:"ttlMs"`
 }
 
 func (reply loginReply) deadline(sent time.Time) (time.Time, error) {
@@ -96,11 +100,22 @@ func authCall(ctx context.Context, server, path, token string, body any) (loginR
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
+	case 400:
+		if start, ok := body.(dinglogin.Start); ok && start.Android {
+			return result, sdkUnavailable
+		}
+	case 422:
+		if path == "dingtalk/android" {
+			return result, wrongEnterprise
+		}
 	case 204:
 		if path == "logout" {
 			return result, nil
 		}
 	case 401, 403, 410:
+		if path == "dingtalk/android" && resp.StatusCode == 403 {
+			return result, authorizationDenied
+		}
 		return result, loginExpired
 	case 409:
 		return result, policyChanged
@@ -141,6 +156,7 @@ func (a *Account) reset(reason string) {
 	}
 	a.phase, a.reason = "server", reason
 	a.proof, a.returnURL, a.token = "", "", ""
+	a.android = nil
 	a.cancel, a.ctx = nil, nil
 	a.expires = time.Time{}
 	a.retrying = false
@@ -184,16 +200,20 @@ func (a *Account) snapshot(browser string, preferApp bool, err error) string {
 	}
 	// Both launch URLs are one-shot native output. The proof stays in Account.
 	var app string
-	if preferApp && browser != "" {
+	if preferApp && browser != "" && !androidApp {
 		app = "dingtalk://dingtalkclient/page/link?url=" + url.QueryEscape(browser)
 		if !nativeMobile {
 			app += "&pc_slide=true"
 		}
 	}
-	b, _ := json.Marshal(map[string]any{
+	view := map[string]any{
 		"phase": a.phase, "server": a.server, "authenticated": a.token != "",
 		"url": browser, "dingTalkURL": app, "error": message, "retrying": a.retrying, "expiresAt": expiresAt,
-	})
+	}
+	if preferApp && a.android != nil {
+		view["android"] = a.android
+	}
+	b, _ := json.Marshal(view)
 	return string(b)
 }
 
@@ -273,7 +293,7 @@ func (a *Account) perform(op, input string) (string, error) {
 		if op == "browser" {
 			// DingTalk may have consumed the first URL. Revoke that attempt and
 			// bind a fresh one to the browser instead of reusing a stale state.
-			return a.startLogin(server)
+			return a.startLogin(server, false)
 		}
 		if op == "logout" && phase == "ready" && bundledRelay != "" {
 			return "", a.connect(context.Background(), bundledRelay, false)
@@ -286,7 +306,11 @@ func (a *Account) perform(op, input string) (string, error) {
 	case op == "connect" && phase == "server":
 		return "", a.connect(ctx, input, true)
 	case op == "login" && phase == "login":
-		return a.startLogin(server)
+		return a.startLogin(server, androidApp)
+	case op == "browser" && androidApp && phase == "login":
+		return a.startLogin(server, false)
+	case op == "androidReturn" && androidApp && phase == "authorizing":
+		return "", a.finishAndroid(input)
 	case op == "return" && nativeMobile && phase == "authorizing":
 		return "", a.finishLogin(input)
 	default:
@@ -299,6 +323,7 @@ func (a *Account) enter(token string, deadline time.Time) {
 		a.cancel()
 	}
 	a.phase, a.token, a.proof, a.returnURL, a.reason = "ready", token, "", "", ""
+	a.android = nil
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.expires = deadline
 	a.retrying = false

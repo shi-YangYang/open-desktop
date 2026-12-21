@@ -29,10 +29,10 @@ gradle=Mobile/android
   "-PsparkVersion=$(go run ./Tools/release version)"
 artifact="$gradle/app/build/outputs/apk/release/app-$suffix.apk"
 if [[ "$signed" == true ]]; then
-  apk="$out/spark-sharkode.apk"
+  apk="$out/open-desktop.apk"
   "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$artifact"
 else
-  apk="$out/spark-sharkode-unsigned.apk"
+  apk="$out/open-desktop-unsigned.apk"
 fi
 cp "$artifact" "$apk"
 echo "$apk"

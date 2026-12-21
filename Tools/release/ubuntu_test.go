@@ -16,7 +16,7 @@ func TestUbuntuReleaseTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(t.TempDir())
-	for _, name := range []string{"Ubuntu/control", "Ubuntu/spark-sharkode.desktop", "Shared/Web/open-desktop.svg"} {
+	for _, name := range []string{"Ubuntu/control", "Ubuntu/open-desktop.desktop", "Shared/Web/open-desktop.svg"} {
 		body, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
@@ -37,10 +37,10 @@ func TestUbuntuReleaseTarget(t *testing.T) {
 	}
 	pack := func() string {
 		t.Helper()
-		if err := os.WriteFile(update.Product, exe, 0755); err != nil {
+		if err := os.WriteFile(update.ClientName, exe, 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := ubuntuPackage(update.Product, "launcher"); err != nil {
+		if err := ubuntuPackage(update.ClientName, "launcher"); err != nil {
 			t.Fatal(err)
 		}
 		return update.Manifest{Target: target, Version: update.Version}.Filename()

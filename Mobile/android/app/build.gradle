@@ -13,12 +13,12 @@ def nativeDir = file("../../../Android")
 def bridge = file(preview ? "../../../build/dev/android/session.aar" : "../../../build/android/session.aar")
 
 android {
-    namespace "app.spark_sharkode.mobile"
+    namespace "app.opendesktop.mobile"
     compileSdk rootProject.ext.compileSdkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     ndkVersion rootProject.ext.ndkVersion
     defaultConfig {
-        applicationId "app.spark_sharkode.mobile"
+        applicationId "app.opendesktop.mobile"
         if (preview) applicationIdSuffix ".dev"
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
@@ -51,6 +51,7 @@ android {
 dependencies {
     implementation("com.facebook.react:react-android")
     implementation("com.facebook.react:hermes-android")
+    implementation("com.alibaba.android:ddopenauth:1.5.0.11")
     implementation("com.google.zxing:core:3.5.3")
     implementation(files(bridge))
 }

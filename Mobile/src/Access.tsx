@@ -16,6 +16,7 @@ export function Access({state}: {state: AppState}) {
   const [value, set] = useState('');
   const server = state.phase === 'server';
   const waiting = state.phase === 'authorizing';
+  const interrupted = waiting && state.missingReturn;
   const editable = server && !state.fixed;
   const valid = !editable || !!value.trim();
   const label = server ? state.fixed ? '重新连接' : '继续' : '使用钉钉登录';
@@ -30,10 +31,11 @@ export function Access({state}: {state: AppState}) {
     <View style={s.box}>
       <Mark size={55}/>
       <Text style={[ui.heading, {marginBottom:10}]}>
-        {state.offline ? '网络未连接' : waiting ? '等待钉钉授权' : server ? '连接服务' : '钉钉登录'}
+        {state.offline ? '网络未连接' : interrupted ? '未收到登录结果' :
+          waiting ? '等待钉钉授权' : server ? '连接服务' : '钉钉登录'}
       </Text>
       {state.offline && <Text style={s.hint}>网络恢复后自动重试</Text>}
-      {waiting && <ActivityIndicator accessibilityLabel="等待授权" color={blue}/>}
+      {waiting && !interrupted && <ActivityIndicator accessibilityLabel="等待授权" color={blue}/>}
       {editable && <TextInput
         style={[ui.textInput, s.entry]} autoCapitalize="none" autoCorrect={false} secureTextEntry
         placeholderTextColor={muted} placeholder={hint} accessibilityLabel={hint} maxLength={2048}
@@ -41,12 +43,14 @@ export function Access({state}: {state: AppState}) {
         importantForAutofill="no" autoComplete="off"/>}
       <Notice text={state.error}/>
       <View style={s.actions}>
-        {waiting && state.viaDingTalk &&
+        {interrupted && <Primary title={state.viaDingTalk ? '改用浏览器登录' : '重新用浏览器登录'}
+          busy={state.busy} onPress={() => send('browserLogin')}/>}
+        {waiting && !interrupted && state.viaDingTalk &&
           <Tap label="改用浏览器登录" disabled={state.busy} onPress={() => send('browserLogin')}>
             <Text style={ui.link}>改用浏览器登录</Text>
           </Tap>}
         {waiting ? <Tap label="取消登录" disabled={state.busy} onPress={() => send('cancelLogin')}>
-          <Text style={state.viaDingTalk ? {color:muted} : ui.link}>取消登录</Text>
+          <Text style={state.viaDingTalk || interrupted ? {color:muted} : ui.link}>取消登录</Text>
         </Tap> : <Primary title={label} busy={state.busy} onPress={submit} disabled={!valid}/>}
         {editable && state.canScan && <Tap label="扫码连接" onPress={() => send('scan')}>
           <ScanLine size={20} color={blue}/><Text style={ui.link}>扫码连接</Text>

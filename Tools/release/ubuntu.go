@@ -66,7 +66,7 @@ func ubuntuPackage(exe, launcher string) error {
 	if err != nil {
 		return err
 	}
-	desktop, err := os.ReadFile("Ubuntu/spark-sharkode.desktop")
+	desktop, err := os.ReadFile("Ubuntu/open-desktop.desktop")
 	if err != nil {
 		return err
 	}
@@ -82,10 +82,10 @@ func ubuntuPackage(exe, launcher string) error {
 		return err
 	}
 	if err := debArchive(&deb, "data",
-		debFile{"usr/bin/spark-sharkode", 0755, stub},
-		debFile{"usr/lib/spark-sharkode/spark-sharkode", 0755, body},
-		debFile{"usr/share/applications/spark-sharkode.desktop", 0644, desktop},
-		debFile{"usr/share/icons/hicolor/scalable/apps/spark-sharkode.svg", 0644, icon},
+		debFile{"usr/bin/open-desktop", 0755, stub},
+		debFile{"usr/lib/open-desktop/open-desktop", 0755, body},
+		debFile{"usr/share/applications/open-desktop.desktop", 0644, desktop},
+		debFile{"usr/share/icons/hicolor/scalable/apps/open-desktop.svg", 0644, icon},
 	); err != nil {
 		return err
 	}

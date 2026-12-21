@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"spark-sharkode/internal/dinglogin"
 )
 
 const testCorp = "dingCompany01"
@@ -164,6 +166,61 @@ func (c *loginTest) authorize(code string) string {
 	return result.Token
 }
 
+func TestAndroidSDKLogin(t *testing.T) {
+	c := newLoginTest(t)
+	c.enable()
+	const start = "/v1/auth/dingtalk/start"
+	const finish = "/v1/auth/dingtalk/android"
+	type request struct {
+		Android    dinglogin.AndroidLogin
+		Proof, URL string
+	}
+	begin := func() request {
+		t.Helper()
+		var r request
+		w := c.call("POST", start, `{"android":true}`, "", "", nil, 200)
+		if json.Unmarshal(w.Body.Bytes(), &r) != nil || r.URL != "" || r.Android.ClientID != "mock-app" ||
+			len(r.Android.State) != 43 || len(r.Proof) != 43 || r.Proof == r.Android.State {
+			t.Fatal("invalid native login request")
+		}
+		return r
+	}
+	result := func(r request, code string) string {
+		body, _ := json.Marshal(dinglogin.AndroidResult{State: r.Android.State, AuthCode: code})
+		return string(body)
+	}
+	c.call("POST", start, `{"android":true,"mobile":true}`, "", "", nil, 400)
+	c.call("POST", start, `{"android":true,"port":54321}`, "", "", nil, 400)
+	a, b := begin(), begin()
+	// Neither a forwarded browser link nor the state from another device can complete this login.
+	c.call("GET", "/v1/auth/dingtalk/authorize?request="+a.Android.State, "", "", "", nil, 410)
+	body := result(a, "granted")
+	c.call("POST", finish, body, "", "", nil, 410)
+	c.call("POST", finish, body, b.Proof, "", nil, 410)
+	c.call("POST", finish, result(b, "wrong-enterprise"), b.Proof, "", nil, 422)
+	c.call("POST", finish, result(b, "granted"), b.Proof, "", nil, 410)
+	if len(c.g.login.leases) != 0 {
+		t.Fatal("a rejected callback granted access")
+	}
+	w := c.call("POST", finish, body, a.Proof, "", nil, 200)
+	var lease struct {
+		Token string
+		TTL   int64 `json:"ttlMs"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &lease) != nil || len(lease.Token) != 43 || lease.TTL != leaseWindow.Milliseconds() {
+		t.Fatal("missing native login")
+	}
+	c.call("POST", finish, body, a.Proof, "", nil, 410)
+	c.call("POST", "/v1/auth/heartbeat", "", lease.Token, "", nil, 200)
+	c.call("POST", "/v1/auth/logout", "", lease.Token, "", nil, 204)
+	pending := begin()
+	c.call("POST", "/v1/auth/logout", "", pending.Proof, "", nil, 204)
+	c.call("POST", finish, result(pending, "granted"), pending.Proof, "", nil, 410)
+	if len(c.g.login.leases) != 0 || len(c.g.login.pending) != 0 {
+		t.Fatal("logout left an active session or request")
+	}
+}
+
 func TestMobileLoginAndEnterpriseChange(t *testing.T) {
 	c := newLoginTest(t)
 	admin := c.call("POST", "/v1/admin/login", "", c.admin, "", nil, 204).Result().Cookies()[0]
@@ -173,6 +230,12 @@ func TestMobileLoginAndEnterpriseChange(t *testing.T) {
 	setCorp(testCorp)
 	const start = "/v1/auth/dingtalk/start"
 	const finish = "/v1/auth/dingtalk/finish"
+	modern := c.call("POST", start, `{"mobile":true,"openDesktop":true}`, "", "", nil, 200)
+	var app struct{ Proof, ReturnTo string }
+	if json.Unmarshal(modern.Body.Bytes(), &app) != nil || app.ReturnTo != "app.opendesktop.mobile://dingtalk/return" {
+		t.Fatal("wrong Open Desktop return scheme")
+	}
+	c.call("POST", "/v1/auth/logout", "", app.Proof, "", nil, 204)
 	for _, raw := range []string{"", `{"port":80}`, `{"mobile":true,"port":50000}`, `{"returnTo":"https://example.invalid"}`} {
 		c.call("POST", start, raw, "", "", nil, 400)
 	}

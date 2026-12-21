@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Open Desktop
+GenericName=Remote Desktop
+GenericName[zh_CN]=远程桌面
+Exec=/usr/bin/open-desktop
+Icon=open-desktop
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupWMClass=open-desktop

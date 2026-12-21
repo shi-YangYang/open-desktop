@@ -1,3 +1,3 @@
 module.exports = {
-  project: {android: {packageName: 'app.spark_sharkode.mobile'}},
+  project: {android: {packageName: 'app.opendesktop.mobile'}},
 };

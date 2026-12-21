@@ -78,10 +78,12 @@ func ValidDeb(path, target, version string) bool {
 				fields[k] = v
 			}
 		}
-		return fields["Package"] == Product && fields["Version"] == version && fields["Architecture"] == "amd64"
+		return (fields["Package"] == ClientName || fields["Package"] == Product) && fields["Version"] == version && fields["Architecture"] == "amd64"
 	}) {
 		return false
 	}
+	// Older signed .deb files have the original product name in every path.
+	name := fields["Package"]
 	validELF := func(tr *tar.Reader, h *tar.Header) bool {
 		var bin [64]byte
 		_, err := io.ReadFull(tr, bin[:])
@@ -90,7 +92,7 @@ func ValidDeb(path, target, version string) bool {
 	}
 	return archive("data", MaxPackage, func(tr *tar.Reader) bool {
 		h, err := tr.Next()
-		if err != nil || h.Name != "./usr/bin/"+Product || !validELF(tr, h) {
+		if err != nil || h.Name != "./usr/bin/"+name || !validELF(tr, h) {
 			return false
 		}
 		h, err = tr.Next()
@@ -99,9 +101,9 @@ func ValidDeb(path, target, version string) bool {
 		}
 		// Older packages installed a single ELF followed by the desktop file.
 		// Tauri installs a WebKit prerequisite launcher and a separate GUI.
-		if h.Name == "./usr/share/applications/"+Product+".desktop" {
+		if h.Name == "./usr/share/applications/"+name+".desktop" {
 			return h.Typeflag == tar.TypeReg
 		}
-		return h.Name == "./usr/lib/"+Product+"/"+Product && validELF(tr, h)
+		return h.Name == "./usr/lib/"+name+"/"+name && validELF(tr, h)
 	})
 }

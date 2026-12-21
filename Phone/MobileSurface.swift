@@ -20,7 +20,7 @@ struct MobileSurface: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIView {
-        context.coordinator.factory.rootViewFactory.view(withModuleName: "SparkSharkode")
+        context.coordinator.factory.rootViewFactory.view(withModuleName: "OpenDesktop")
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {}

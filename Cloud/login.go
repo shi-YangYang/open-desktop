@@ -32,6 +32,7 @@ type logins struct {
 
 type signIn struct {
 	launch, browser, state, ticket [32]byte
+	androidState                   [32]byte
 	deadline, authorizedUntil      time.Time
 	returnTo                       string
 }
@@ -52,13 +53,15 @@ func (g *gateway) loginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/auth/dingtalk/authorize", g.browserLogin)
 	mux.HandleFunc("GET "+callbackPath, g.callback)
 	mux.HandleFunc("POST /v1/auth/dingtalk/finish", g.finishLogin)
+	mux.HandleFunc("POST /v1/auth/dingtalk/android", g.finishAndroid)
 	mux.HandleFunc("POST /v1/auth/heartbeat", g.heartbeat)
 	mux.HandleFunc("POST /v1/auth/logout", g.logoutClient)
 }
 
 func (g *gateway) startLogin(w http.ResponseWriter, r *http.Request) {
 	var start dinglogin.Start
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&start) != nil || start.Endpoint() == "" {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&start) != nil ||
+		(start != (dinglogin.Start{Android: true}) && start.Endpoint() == "") {
 		fail(w, http.StatusBadRequest, "请更新客户端后重新登录")
 		return
 	}
@@ -81,6 +84,13 @@ func (g *gateway) startLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	launch, proof := secret(), secret()
+	if start.Android {
+		request := dinglogin.AndroidLogin{ClientID: a.provider.clientID, State: launch}
+		a.pending[digest(proof)] = &signIn{androidState: digest(launch), deadline: now.Add(loginWindow)}
+		g.mu.Unlock()
+		respond(w, map[string]any{"android": request, "proof": proof, "ttlMs": loginWindow.Milliseconds()})
+		return
+	}
 	origin := a.provider.origin
 	a.pending[digest(proof)] = &signIn{launch: digest(launch), returnTo: start.Endpoint(), deadline: now.Add(loginWindow)}
 	g.mu.Unlock()
@@ -127,7 +137,7 @@ var returnPage = template.Must(template.New("return").Parse(`<!doctype html>
 <main><h1>Open Desktop</h1><p>{{.Message}}</p><a href="{{.URL}}">返回 Open Desktop</a></main></html>`))
 
 func returnToClient(w http.ResponseWriter, r *http.Request, target, message string, status int) {
-	if status == http.StatusOK && !strings.HasPrefix(target, dinglogin.MobileURL) {
+	if status == http.StatusOK && strings.HasPrefix(target, "http://127.0.0.1:") {
 		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
 	}
@@ -227,6 +237,56 @@ func (g *gateway) finishLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "登录请求不匹配")
 		return
 	}
+	g.issueLogin(w, id, now)
+}
+
+// The SDK code is single-use. Claim the state before calling DingTalk, but
+// keep the attempt revocable by logout and enterprise changes during the call.
+func (g *gateway) finishAndroid(w http.ResponseWriter, r *http.Request) {
+	var in dinglogin.AndroidResult
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil ||
+		len(in.State) != 43 || in.AuthCode == "" || len(in.AuthCode) > 2048 {
+		fail(w, 400, "登录请求无效")
+		return
+	}
+	id := bearerID(r)
+	g.mu.Lock()
+	a := &g.login
+	item := a.pending[id]
+	if item == nil || !time.Now().Before(item.deadline) || !matches(item.androidState, in.State) {
+		g.mu.Unlock()
+		fail(w, 410, "登录请求已失效，请重新登录")
+		return
+	}
+	item.androidState = [32]byte{}
+	provider, corp := a.provider, a.policy.CorpID
+	g.mu.Unlock()
+
+	until, err := provider.verify(r.Context(), in.AuthCode, corp)
+	g.mu.Lock()
+	now := time.Now()
+	if a.pending[id] != item || !now.Before(item.deadline) {
+		g.mu.Unlock()
+		fail(w, 410, "登录已过期，请重新授权")
+		return
+	}
+	if err != nil || !now.Before(until) {
+		delete(a.pending, id)
+		g.mu.Unlock()
+		if errors.Is(err, errWrongEnterprise) {
+			fail(w, 422, errWrongEnterprise.Error())
+		} else {
+			fail(w, 403, "钉钉授权未完成，请重新登录")
+		}
+		return
+	}
+	g.issueLogin(w, id, now)
+}
+
+// Called with g.mu held after confirming the corresponding return channel.
+// Consumes the attempt and releases the lock before writing the response.
+func (g *gateway) issueLogin(w http.ResponseWriter, id [32]byte, now time.Time) {
+	a := &g.login
 	delete(a.pending, id)
 	if len(a.leases) >= 512 {
 		g.mu.Unlock()

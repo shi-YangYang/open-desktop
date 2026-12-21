@@ -124,11 +124,11 @@ async function main(mode) {
       if (!appleSilicon) throw new Error('macOS 客户端仅支持 Apple 芯片，请在 Mac 上使用 arm64 版 Node.js')
       buildFrontend(run, 'panel', buildEnv)
       run('bash', ['Tools/build-mac.sh', ...flags])
-      if (!buildOnly) await launch(`${out}/spark-sharkode.app/Contents/MacOS/spark-sharkode`)
+      if (!buildOnly) await launch(`${out}/open-desktop.app/Contents/MacOS/open-desktop`)
       return
     case 'windows': {
       buildFrontend(run, 'panel', buildEnv)
-      const file = `${out}/spark-sharkode.exe`
+      const file = `${out}/open-desktop.exe`
       run('go', ['run', './Tools/release', 'windows', ...flags])
       if (!windows || buildOnly) console.log(`仅构建：${file}（在 Windows x64 上运行）`)
       else await launch(file)
@@ -137,7 +137,7 @@ async function main(mode) {
     case 'ubuntu': {
       buildFrontend(run, 'panel', buildEnv)
       run('go', ['run', './Tools/release', 'ubuntu', ...flags])
-      const file = prod ? `${out}/ubuntu/amd64/spark-sharkode` : `${out}/spark-sharkode`
+      const file = prod ? `${out}/ubuntu/amd64/open-desktop` : `${out}/open-desktop`
       if (!ubuntuX64 || buildOnly) console.log(`仅构建：${file}（在 Ubuntu x64 上运行）`)
       else await launch(file)
       return

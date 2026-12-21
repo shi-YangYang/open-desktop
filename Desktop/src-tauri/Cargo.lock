@@ -2922,7 +2922,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spark-sharkode"
+name = "open-desktop"
 version = "0.1.0"
 dependencies = [
  "gtk",

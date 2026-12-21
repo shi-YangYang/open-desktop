@@ -57,7 +57,7 @@ type Bridge struct {
 func Start() (*Bridge, error) {
 	var script bytes.Buffer
 	script.WriteString("import os\nos.set_inheritable(3, False)\n")
-	script.WriteString("from gi.repository import GLib\nGLib.set_prgname('spark-sharkode')\nGLib.set_application_name('Open Desktop')\n")
+	script.WriteString("from gi.repository import GLib\nGLib.set_prgname('open-desktop')\nGLib.set_application_name('Open Desktop')\n")
 	for _, name := range []string{"indicator.py", "input.py", "video.py", "portal.py", "main.py"} {
 		data, err := source.ReadFile(name)
 		if err != nil {

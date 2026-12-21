@@ -20,6 +20,7 @@ import (
 )
 
 const (
+	ClientName        = "open-desktop"
 	Product           = "spark-sharkode" // Stable identifier for existing signed manifests and installed clients.
 	MaxPackage  int64 = 256 << 20
 	MaxManifest       = 16 << 10

@@ -3,7 +3,7 @@ require_relative '../node_modules/react-native/scripts/react_native_pods'
 platform :ios, '17.0'
 prepare_react_native_project!
 
-target 'spark-sharkode' do
+target 'open-desktop' do
   config = use_native_modules!
   use_react_native!(
     :path => config[:reactNativePath],

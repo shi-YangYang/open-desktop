@@ -31,7 +31,7 @@
     "name": "SparkMobileSpec",
     "type": "modules",
     "jsSrcsDir": "specs",
-    "android": { "javaPackageName": "app.spark_sharkode.mobile" },
+    "android": { "javaPackageName": "app.opendesktop.mobile" },
     "ios": { "modulesProvider": { "SparkMobile": "SparkMobile" } }
   }
 }

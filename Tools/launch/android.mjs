@@ -34,10 +34,10 @@ export function android({ run, buildEnv, out, prod, device, buildOnly }) {
       throw new Error('该设备不支持 arm64-v8a，请选择 ARM64 设备')
     }
   }
-  const apk = `${out}/spark-sharkode.apk`
+  const apk = `${out}/open-desktop.apk`
   run('bash', ['Android/build-preview.sh', prod ? '--unsigned' : '--dev'], { env })
   if (prod) {
-    const unsigned = `${out}/spark-sharkode-unsigned.apk`
+    const unsigned = `${out}/open-desktop-unsigned.apk`
     if (!sign) return console.log(`仅构建（未签名）：${unsigned}`)
     const signing = { ...env }
     for (const name of ['ANDROID_KEYSTORE_PATH', 'ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']) {
@@ -49,9 +49,9 @@ export function android({ run, buildEnv, out, prod, device, buildOnly }) {
   if (buildOnly) return
   console.log(`安装${prod ? '生产版' : '开发版'}到 ${serial}`)
   console.log(adb('-s', serial, 'install', '-r', ...(prod ? [] : ['-t']), apk))
-  const pkg = prod ? 'app.spark_sharkode.mobile' : 'app.spark_sharkode.mobile.dev'
+  const pkg = prod ? 'app.opendesktop.mobile' : 'app.opendesktop.mobile.dev'
   const result = adb('-s', serial, 'shell', 'am', 'start', '-W',
-    '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-n', `${pkg}/app.spark_sharkode.mobile.Main`)
+    '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-n', `${pkg}/app.opendesktop.mobile.Main`)
   if (!/^Status: ok\s*$/m.test(result)) throw new Error(result || 'Android 未返回成功启动状态')
   console.log(result)
 }

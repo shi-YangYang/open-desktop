@@ -133,7 +133,7 @@ jobs:
         run: |
           CC="$SPARK_GO_CC" go test ./Desktop/core
           go run ./Tools/release windows
-          mv build/spark-sharkode.exe "build/packages/$TARGET.exe"
+          mv build/open-desktop.exe "build/packages/$TARGET.exe"
       - name: Check native WebView2 startup and shutdown on the CI relay setting
         if: matrix.target == 'windows-amd64' && !inputs.release
         shell: pwsh
@@ -166,8 +166,8 @@ jobs:
           test "$(dpkg-deb -f "$pkg" Architecture)" = "$arch"
           test "$(dpkg-deb -f "$pkg" Version)" = "$VERSION"
           dpkg-deb -x "$pkg" build/unpacked
-          cmp "build/ubuntu/$arch/launcher" build/unpacked/usr/bin/spark-sharkode
-          cmp "build/ubuntu/$arch/spark-sharkode" build/unpacked/usr/lib/spark-sharkode/spark-sharkode
+          cmp "build/ubuntu/$arch/launcher" build/unpacked/usr/bin/open-desktop
+          cmp "build/ubuntu/$arch/open-desktop" build/unpacked/usr/lib/open-desktop/open-desktop
           mv "$pkg" "build/packages/$TARGET.deb"
       - name: Build and verify macOS disk image
         if: matrix.target == 'darwin-arm64'
@@ -175,10 +175,10 @@ jobs:
           test "darwin-$(go env GOARCH)" = "$TARGET"
           go test ./Desktop/core
           bash Tools/build-mac-dmg.sh
-          test "$(lipo -archs build/spark-sharkode.app/Contents/MacOS/spark-sharkode)" = arm64
-          codesign --verify --strict build/spark-sharkode.app
-          hdiutil verify build/spark-sharkode.dmg
-          mv build/spark-sharkode.dmg "build/packages/$TARGET.dmg"
+          test "$(lipo -archs build/open-desktop.app/Contents/MacOS/open-desktop)" = arm64
+          codesign --verify --strict build/open-desktop.app
+          hdiutil verify build/open-desktop.dmg
+          mv build/open-desktop.dmg "build/packages/$TARGET.dmg"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.target == 'android-arm64'
         with:
@@ -200,9 +200,9 @@ jobs:
           bash Mobile/prepare.sh
           npm --prefix Mobile run typecheck
           bash Android/build-preview.sh --unsigned
-          apk=build/spark-sharkode-unsigned.apk
+          apk=build/open-desktop-unsigned.apk
           info=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | sed -n '1p')
-          [[ "$info" == "package: name='app.spark_sharkode.mobile' versionCode='$VERSION_CODE' versionName='$VERSION'"* ]]
+          [[ "$info" == "package: name='app.opendesktop.mobile' versionCode='$VERSION_CODE' versionName='$VERSION'"* ]]
           mv "$apk" "build/packages/$TARGET.unsigned.apk"
       - name: Stage one installer for the signing job
         if: inputs.release

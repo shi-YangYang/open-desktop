@@ -16,4 +16,4 @@ npm --prefix Mobile run bundle:ios
 )
 xcodegen generate --spec Mobile/ios/project.yml
 (cd Mobile/ios && pod install)
-echo 'Open Mobile/ios/spark-sharkode.xcworkspace to select a signing team and device.'
+echo 'Open Mobile/ios/open-desktop.xcworkspace to select a signing team and device.'

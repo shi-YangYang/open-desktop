@@ -14,7 +14,7 @@ export function ios({ run, prod, buildOnly, device }) {
   if (!prod) {
     run('bash', ['Tools/build-ios.sh', '--dev'])
     if (!buildOnly) {
-      run('open', ['Mobile/ios/spark-sharkode.xcworkspace'])
+      run('open', ['Mobile/ios/open-desktop.xcworkspace'])
       console.log('在 Xcode 选择签名团队和 iPhone，按 ⌘R 运行。')
     }
     return
@@ -28,13 +28,13 @@ export function ios({ run, prod, buildOnly, device }) {
   run('bash', ['Tools/build-ios.sh'])
   const derived = resolve('build/ios/DerivedData')
   run('xcodebuild', [
-    '-workspace', 'Mobile/ios/spark-sharkode.xcworkspace', '-scheme', 'spark-sharkode',
+    '-workspace', 'Mobile/ios/open-desktop.xcworkspace', '-scheme', 'open-desktop',
     '-configuration', 'Release', '-derivedDataPath', derived,
     '-destination', buildOnly ? 'generic/platform=iOS' : `platform=iOS,id=${id}`,
     buildOnly ? 'CODE_SIGNING_ALLOWED=NO' : `DEVELOPMENT_TEAM=${team}`, 'build',
   ])
-  const app = `${derived}/Build/Products/Release-iphoneos/spark-sharkode.app`
+  const app = `${derived}/Build/Products/Release-iphoneos/open-desktop.app`
   if (buildOnly) return console.log(`仅构建（未签名）：${app}`)
   run('xcrun', ['devicectl', 'device', 'install', 'app', '--device', id, app])
-  run('xcrun', ['devicectl', 'device', 'process', 'launch', '--device', id, 'app.spark-sharkode.mobile'])
+  run('xcrun', ['devicectl', 'device', 'process', 'launch', '--device', id, 'app.opendesktop.mobile'])
 }

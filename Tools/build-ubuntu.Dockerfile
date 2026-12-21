@@ -24,6 +24,6 @@ RUN --mount=type=cache,id=spark-sharkode-crates,target=/usr/local/cargo/registry
     --mount=type=cache,id=spark-sharkode-modules,target=/root/go/pkg/mod \
     --mount=type=cache,id=spark-sharkode-go-${TARGETARCH},target=/root/.cache/go-build \
     cargo build --locked --manifest-path Desktop/src-tauri/Cargo.toml --target-dir /app-target --profile "$PROFILE" && \
-    if [ "$PROFILE" = dev ]; then PROFILE=debug; fi && cp "/app-target/$PROFILE/spark-sharkode" /client
+    if [ "$PROFILE" = dev ]; then PROFILE=debug; fi && cp "/app-target/$PROFILE/open-desktop" /client
 FROM scratch
-COPY --from=builder /client /spark-sharkode
+COPY --from=builder /client /open-desktop

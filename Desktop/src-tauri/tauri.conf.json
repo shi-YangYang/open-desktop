@@ -1,7 +1,7 @@
 {
   "productName": "Open Desktop",
   "version": "0.1.0",
-  "identifier": "app.spark-sharkode.desktop",
+  "identifier": "app.opendesktop.desktop",
   "build": { "frontendDist": "../ui/dist" },
   "app": {
     "withGlobalTauri": true,
