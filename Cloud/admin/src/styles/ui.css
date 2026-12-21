@@ -19,6 +19,7 @@
   white-space: nowrap;
   transition: background-color .16s, color .16s, border-color .16s;
 }
+.button:focus-visible { outline-offset: 0; }
 .button:disabled { opacity: .57; }
 .button.primary { color: white; background: var(--primary); box-shadow: 0 2px 4px #2858d921; }
 .button.primary:enabled:hover { background: var(--primary-strong); }

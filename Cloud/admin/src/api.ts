@@ -101,7 +101,10 @@ export function send(action: Command) {
     case 'dingtalk':
       return request('dingtalk', {
         ...post, headers: { 'Content-Type': 'application/json', 'If-Match': action.revision },
-        body: JSON.stringify({ enabled: action.enabled, corpId: action.corpId }),
+        body: JSON.stringify({
+          enabled: action.enabled, corpId: action.corpId, clientId: action.clientId,
+          clientSecret: action.clientSecret, publicUrl: action.publicUrl,
+        }),
       })
     case 'access':
       return request('device-policy', {

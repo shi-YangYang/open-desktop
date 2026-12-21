@@ -23,6 +23,7 @@ type logins struct {
 	// serializes file replacement without blocking the relay on disk I/O.
 	write    sync.Mutex
 	path     string
+	revision string
 	provider dingProvider
 	policy   loginPolicy
 	pending  map[[32]byte]*signIn
@@ -75,12 +76,13 @@ func (g *gateway) startLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	launch, proof := secret(), secret()
+	origin := a.provider.origin
 	a.pending[digest(proof)] = &signIn{launch: digest(launch), deadline: now.Add(loginWindow)}
 	g.mu.Unlock()
 	// The proof stays in the native app. A forwarded browser URL alone cannot
 	// sign in a different computer: the browser displays a one-use confirmation.
 	respond(w, map[string]any{
-		"url":   a.provider.origin + "/v1/auth/dingtalk/authorize?request=" + launch,
+		"url":   origin + "/v1/auth/dingtalk/authorize?request=" + launch,
 		"proof": proof, "ttlMs": loginWindow.Milliseconds(),
 	})
 }
@@ -134,7 +136,7 @@ func (g *gateway) callback(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	corp := g.login.policy.CorpID
+	corp, provider := g.login.policy.CorpID, g.login.provider
 	g.mu.Unlock()
 	if attempt == nil {
 		http.Error(w, "登录请求已失效，请重新登录。", 403)
@@ -147,7 +149,7 @@ func (g *gateway) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	var until time.Time
 	if code != "" && len(code) <= 2048 && q.Get("error") == "" {
-		until, err = g.login.provider.verify(r.Context(), code, corp)
+		until, err = provider.verify(r.Context(), code, corp)
 	}
 	n, rngErr := rand.Int(rand.Reader, big.NewInt(100000000))
 	g.mu.Lock()

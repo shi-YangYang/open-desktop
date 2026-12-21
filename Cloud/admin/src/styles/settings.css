@@ -4,16 +4,27 @@
 .policy { max-width:840px; }
 .policy .section-head { flex-wrap:wrap; row-gap:var(--tight); }
 .policy .section-head small { font-variant-numeric:tabular-nums; }
-.policy-title, .policy-callback strong { display:flex; align-items:center; gap:var(--tight); color:var(--primary); }
+.policy-title { display:flex; align-items:center; gap:var(--tight); color:var(--primary); }
 .policy form { display:grid; gap:var(--pad); padding:var(--pad); border-top:var(--border); }
 .policy-actions { display:flex; align-items:center; justify-content:space-between; gap:var(--gap); }
 .policy small { display:block; margin-top:4px; }
-.policy-field, .policy-callback { min-width:0; display:grid; gap:var(--tight); }
-.policy-field input { padding:11px 14px; width:min(100%,440px); min-width:0; border:var(--border); border-radius:var(--small-radius); }
-.policy-callback { background:var(--hover); padding:16px; border-radius:var(--small-radius); }
+.policy-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--gap); }
+.policy-field, .policy-callback > div { min-width:0; display:grid; gap:var(--tight); }
+.policy-field, .policy .policy-row { margin:0; }
+.policy-field input { padding:11px 14px; width:100%; min-width:0; border:var(--border); border-radius:var(--small-radius); font-weight:400; }
+.policy-field input:focus { border-color:var(--primary); outline:2px solid #2858d92a; outline-offset:0; }
+.policy-callback { display:flex; align-items:center; justify-content:space-between; gap:var(--space); background:var(--hover); padding:16px; border-radius:var(--small-radius); }
 .policy-callback code { overflow-wrap:anywhere; font:var(--sm)/1.5 var(--mono); user-select:all; }
+.policy-callback .button { flex:none; color:var(--primary); padding:6px 11px; min-height:34px; }
 .policy-actions { flex-wrap:wrap; border-top:var(--border); padding-top:var(--gap); }
+@media (max-width:680px) {
+  .policy-fields { grid-template-columns:minmax(0,1fr); }
+}
 @media (max-width:580px) {
+  .policy-callback { display:grid; grid-template-columns:minmax(0,1fr) auto; row-gap:var(--tight); }
+  .policy-callback > div { display:contents; }
+  .policy-callback .button { grid-area:1/2; }
+  .policy-callback :is(code,small) { grid-column:1/-1; }
   .policy-actions .button { width:100%; }
   .policy form { padding:var(--gap); gap:var(--gap); }
 }

@@ -49,6 +49,9 @@ export interface Session extends Traffic {
 export interface DingTalk {
   enabled: boolean
   corpId: string
+  clientId: string
+  hasClientSecret: boolean
+  publicUrl: string
   configured: boolean
   callback: string
   online: number
@@ -56,7 +59,12 @@ export interface DingTalk {
   revision: string
 }
 
-export type LoginChange = { kind: 'dingtalk' } & Pick<DingTalk, 'enabled' | 'corpId' | 'revision'>
+export interface LoginChange extends Pick<DingTalk, 'enabled' | 'corpId' | 'revision'> {
+  kind: 'dingtalk'
+  clientId?: string
+  clientSecret?: string
+  publicUrl?: string
+}
 
 export const permissions = {
   enabled: '允许连接', control: '键鼠控制', clipboard: '文本剪贴板',

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -95,7 +96,7 @@ func (c *loginTest) call(method, path, body, auth, login string, cookie *http.Co
 
 func (c *loginTest) enable() {
 	c.t.Helper()
-	if err := c.g.setLogin(loginPolicy{true, testCorp}, ""); err != nil {
+	if err := c.g.setLogin(loginPolicy{Enabled: true, CorpID: testCorp}, ""); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -183,6 +184,91 @@ func TestLoginPolicy(t *testing.T) {
 	}
 	if g.configureAdmin("", c.g.admin.releases.dir) == nil {
 		t.Fatal("corrupt login policy ignored")
+	}
+}
+
+func TestDingTalkApplicationSettings(t *testing.T) {
+	c := newLoginTest(t)
+	for _, name := range []string{"SPARK_SHARKODE_PUBLIC_URL", "SPARK_SHARKODE_DINGTALK_CLIENT_ID", "SPARK_SHARKODE_DINGTALK_CLIENT_SECRET"} {
+		t.Setenv(name, "")
+	}
+	dir := c.g.admin.releases.dir
+	if err := c.g.loadLogin(dir); err != nil {
+		t.Fatal(err)
+	}
+	c.g.login.provider.client.Transport = dingExchange{t}
+	session := c.call("POST", "/v1/admin/login", "", c.admin, "", nil, 204).Result().Cookies()[0]
+	const endpoint = "/v1/admin/dingtalk"
+	const setup = `{"enabled":false,"corpId":"dingCompany01","clientId":"mock-app","clientSecret":"mock-app-secret","publicUrl":"https://relay.example.invalid/"}`
+	c.call("POST", endpoint, setup, "", "", nil, 401)
+	c.call("POST", endpoint, setup, "", "", session, 204)
+	c.call("POST", "/v1/auth/dingtalk/start", "", "", "", nil, 409)
+	overview := c.call("GET", "/v1/admin/overview", "", "", "", session, 200)
+	if !strings.Contains(overview.Body.String(), `"hasClientSecret":true`) || strings.Contains(overview.Body.String(), `"clientSecret":`) {
+		t.Fatal("expected a secret-presence indicator only")
+	}
+	audit := c.call("GET", "/v1/admin/audit", "", "", "", session, 200)
+	if !strings.Contains(audit.Body.String(), "dingtalk-config") {
+		t.Fatal("preparing the application is not a login shutdown")
+	}
+	raw, err := os.ReadFile(c.g.login.path)
+	if err != nil || strings.Contains(string(raw), "mock-app") || strings.Contains(string(raw), "clientSecret") {
+		t.Fatal("missing or unprotected application settings")
+	}
+	const enable = `{"enabled":true,"corpId":"dingCompany01","clientId":"mock-app","clientSecret":""}`
+	c.call("POST", endpoint, enable, "", "", session, 204)
+	restarted := newGateway(secret())
+	if err := restarted.configureAdmin("", dir); err != nil {
+		t.Fatal(err)
+	}
+	p := restarted.login.provider
+	if !restarted.login.policy.Enabled || p.clientID != "mock-app" || p.clientSecret != "mock-app-secret" || p.callbackURL() != "https://relay.example.invalid"+callbackPath {
+		t.Fatal("application settings did not survive restart without environment defaults")
+	}
+	public := c.call("GET", "/v1/auth/policy", "", "", "", nil, 200)
+	if strings.TrimSpace(public.Body.String()) != `{"enabled":true}` {
+		t.Fatal("application details exposed to clients")
+	}
+	token := c.authorize("granted")
+	c.call("POST", "/v1/auth/dingtalk/start", "", "", "", nil, 200)
+	revision, scope := c.g.login.revision, c.g.login.policy.tag()
+	const rotate = `{"enabled":true,"corpId":"dingCompany01","clientSecret":"replacement-secret"}`
+	c.call("POST", endpoint, rotate, "", "", session, 204)
+	if len(c.g.login.pending) != 0 || c.g.login.revision == revision || c.g.login.policy.tag() != scope {
+		t.Fatal("credential changes must invalidate pending sign-ins and settings drafts, not enterprise bindings")
+	}
+	c.call("POST", "/v1/auth/heartbeat", "", token, "", nil, 401)
+	if err := c.g.setLogin(loginPolicy{}, revision); !errors.Is(err, changedPolicy) {
+		t.Fatal("old revision was accepted after credential rotation")
+	}
+	if err := os.Remove(filepath.Join(dir, "dingtalk-app.key")); err != nil {
+		t.Fatal(err)
+	}
+	if newGateway(secret()).configureAdmin("", dir) == nil {
+		t.Fatal("missing local key must not silently disable enterprise login")
+	}
+}
+
+func TestDingTalkApplicationValidation(t *testing.T) {
+	c := newLoginTest(t)
+	session := c.call("POST", "/v1/admin/login", "", c.admin, "", nil, 204).Result().Cookies()[0]
+	const endpoint = "/v1/admin/dingtalk"
+	const prefix = `{"enabled":true,"corpId":"dingCompany01",`
+	for _, field := range []string{
+		`"publicUrl":"http://relay.example.invalid"`, `"publicUrl":"https://relay.example.invalid/path"`,
+		`"publicUrl":"https://user@relay.example.invalid"`, `"publicUrl":"https://relay.example.invalid?key=value"`,
+		`"clientId":"bad id"`, `"clientSecret":"abc def"`,
+	} {
+		c.call("POST", endpoint, prefix+field+"}", "", "", session, 400)
+	}
+	c.call("POST", endpoint, prefix+`"clientId":"another-app"}`, "", "", session, 409)
+	c.enable()
+	old := c.g.login.provider
+	revision := c.g.login.revision
+	c.g.login.path = filepath.Join(c.g.login.path, "missing", "settings.json")
+	c.call("POST", endpoint, prefix+`"clientSecret":"replacement-secret"}`, "", "", session, 500)
+	if c.g.login.provider != old || c.g.login.revision != revision {
+		t.Fatal("write failure changed live credentials or revision")
 	}
 }
 

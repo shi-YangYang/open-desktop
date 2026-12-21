@@ -8,7 +8,8 @@ const actors: Record<string, string> = {
 
 const actions: Record<string, string> = {
   login: '后台登录', 'login-denied': '后台登录失败', logout: '后台退出', end: '强制结束会话',
-  'dingtalk-on': '启用或调整钉钉登录', 'dingtalk-off': '关闭钉钉登录', 'bound-only': '仅允许已绑定设备',
+  'dingtalk-on': '启用或调整钉钉登录', 'dingtalk-off': '关闭钉钉登录',
+  'dingtalk-config': '保存钉钉应用配置', 'bound-only': '仅允许已绑定设备',
   'invites-enabled': '允许一次性邀请', publish: '发布版本', withdraw: '下架版本', policy: '修改设备权限',
   revoke: '管理员解除绑定', invite: '创建邀请', claim: '接受邀请', stop: '主动断开',
   connected: '双方已接入', reconnected: '恢复连接', closed: '会话关闭', bind: '双方确认绑定',

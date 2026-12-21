@@ -14,13 +14,22 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"spark-sharkode/Update"
 )
 
-// The app credentials stay on the relay. Neither the login policy file nor
-// the admin API contains a DingTalk access token, AppKey or AppSecret.
+// Only app settings submitted by an administrator are persisted. Environment
+// defaults stay in the service environment. Never serialize the raw secret.
 type loginPolicy struct {
 	Enabled bool   `json:"enabled"`
 	CorpID  string `json:"corpId"`
+	app     dingApplication
+}
+
+type dingApplication struct {
+	ClientID     string `json:"clientId,omitempty"`
+	ClientSecret string `json:"clientSecret,omitempty"`
+	PublicURL    string `json:"publicUrl,omitempty"`
 }
 
 type dingProvider struct {
@@ -30,10 +39,29 @@ type dingProvider struct {
 
 const callbackPath = "/v1/auth/dingtalk/callback"
 
+func (d dingProvider) callbackURL() string {
+	origin, err := update.Server(d.origin)
+	if err != nil || origin != d.origin {
+		return ""
+	}
+	return origin + callbackPath
+}
+
 func (d dingProvider) ready() bool {
-	u, err := url.Parse(d.origin)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
-		d.origin == "https://"+u.Host && d.clientID != "" && d.clientSecret != ""
+	return d.callbackURL() != "" && d.clientID != "" && d.clientSecret != ""
+}
+
+func (d dingProvider) with(app dingApplication) dingProvider {
+	if app.ClientID != "" {
+		d.clientID = app.ClientID
+	}
+	if app.ClientSecret != "" {
+		d.clientSecret = app.ClientSecret
+	}
+	if app.PublicURL != "" {
+		d.origin = app.PublicURL
+	}
+	return d
 }
 
 func (d dingProvider) authorize(corpID, state string) string {
@@ -81,24 +109,65 @@ func (d dingProvider) verify(ctx context.Context, code, corpID string) (time.Tim
 
 var validCorpID = regexp.MustCompile(`^[a-zA-Z0-9_-]{4,128}$`)
 
-func parsePolicy(raw []byte) (loginPolicy, error) {
-	var input struct {
-		Enabled *bool  `json:"enabled"`
-		CorpID  string `json:"corpId"`
-	}
-	if json.Unmarshal(raw, &input) != nil || input.Enabled == nil {
+type loginFields struct {
+	Enabled *bool  `json:"enabled"`
+	CorpID  string `json:"corpId"`
+}
+
+func (f loginFields) policy() (loginPolicy, error) {
+	if f.Enabled == nil {
 		return loginPolicy{}, errors.New("请明确选择是否启用钉钉登录")
 	}
-	id := strings.TrimSpace(input.CorpID)
-	if (*input.Enabled || id != "") && !validCorpID.MatchString(id) {
+	id := strings.TrimSpace(f.CorpID)
+	if (*f.Enabled || id != "") && !validCorpID.MatchString(id) {
 		return loginPolicy{}, errors.New("请填写正确的企业 ID（CorpId）")
 	}
-	return loginPolicy{*input.Enabled, id}, nil
+	return loginPolicy{Enabled: *f.Enabled, CorpID: id}, nil
+}
+
+var (
+	validClientID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,256}$`)
+	validSecret   = regexp.MustCompile(`^[!-~]{1,512}$`)
+	missingApp    = errors.New("请填写 Client ID、Client Secret 和 HTTPS 访问地址")
+	missingSecret = errors.New("更换 Client ID 时，请填写对应的 Client Secret")
+)
+
+func parsePolicy(raw []byte) (loginPolicy, error) {
+	var input struct {
+		loginFields
+		dingApplication
+	}
+	if json.Unmarshal(raw, &input) != nil {
+		return loginPolicy{}, errors.New("登录设置格式不正确")
+	}
+	p, err := input.policy()
+	if err != nil {
+		return loginPolicy{}, err
+	}
+	app := input.dingApplication
+	app.ClientID = strings.TrimSpace(app.ClientID)
+	app.ClientSecret = strings.TrimSpace(app.ClientSecret)
+	if app.ClientID != "" && !validClientID.MatchString(app.ClientID) {
+		return loginPolicy{}, errors.New("请填写正确的 Client ID")
+	}
+	if app.ClientSecret != "" && !validSecret.MatchString(app.ClientSecret) {
+		return loginPolicy{}, errors.New("请填写正确的 Client Secret")
+	}
+	if app.PublicURL != "" {
+		origin, e := update.Server(app.PublicURL)
+		if e != nil || strings.ContainsAny(app.PublicURL, "?#") {
+			return loginPolicy{}, errors.New("请输入 HTTPS 访问地址，不含路径、账号或参数")
+		}
+		app.PublicURL = origin
+	}
+	p.app = app
+	return p, nil
 }
 
 func (g *gateway) loadLogin(dir string) error {
 	a := &g.login
 	a.path = filepath.Join(dir, "dingtalk-policy.json")
+	a.revision = fmt.Sprintf(`"%s"`, secret())
 	a.provider = dingProvider{
 		clientID:     strings.TrimSpace(os.Getenv("SPARK_SHARKODE_DINGTALK_CLIENT_ID")),
 		clientSecret: strings.TrimSpace(os.Getenv("SPARK_SHARKODE_DINGTALK_CLIENT_SECRET")),
@@ -112,12 +181,17 @@ func (g *gateway) loadLogin(dir string) error {
 	if err != nil {
 		return err
 	}
-	a.policy, err = parsePolicy(raw)
-	return err
+	p, err := readLoginFile(a.path, raw)
+	if err != nil {
+		return err
+	}
+	a.policy = p
+	a.provider = a.provider.with(p.app)
+	return nil
 }
 
-// Use a stable opaque tag for the policy only. Login activity must not
-// invalidate a settings dialog while an administrator reviews a change.
+// Device bindings follow the enterprise, not app credential rotations.
+// The separate admin revision changes on every settings edit, never on heartbeat.
 func (p loginPolicy) tag() string {
 	return fmt.Sprintf(`"%x"`, digest(fmt.Sprintf("%t:%s", p.Enabled, p.CorpID)))
 }
@@ -128,10 +202,6 @@ func (g *gateway) loginOverview() map[string]any {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	a := &g.login
-	callback := ""
-	if a.provider.ready() {
-		callback = a.provider.origin + callbackPath
-	}
 	now := time.Now()
 	valid, recent := 0, 0
 	for _, l := range a.leases {
@@ -143,14 +213,15 @@ func (g *gateway) loginOverview() map[string]any {
 			}
 		}
 	}
+	callback := a.provider.callbackURL()
 	return map[string]any{
-		"enabled": a.policy.Enabled, "corpId": a.policy.CorpID, "revision": a.policy.tag(),
+		"enabled": a.policy.Enabled, "corpId": a.policy.CorpID, "revision": a.revision,
 		"configured": a.provider.ready(), "callback": callback,
-		"online": valid, "recent": recent,
+		"publicUrl": strings.TrimSuffix(callback, callbackPath), "clientId": a.provider.clientID,
+		"hasClientSecret": a.provider.clientSecret != "",
+		"online":          valid, "recent": recent,
 	}
 }
-
-func writePolicy(file string, policy loginPolicy) error { return saveJSON(file, policy) }
 
 func saveJSON(file string, policy any) error {
 	f, err := os.CreateTemp(filepath.Dir(file), ".pending-*")
@@ -178,23 +249,45 @@ func (g *gateway) setLogin(policy loginPolicy, expected string) error {
 	a.write.Lock()
 	defer a.write.Unlock()
 	g.mu.Lock()
-	old := a.policy
+	old, provider, revision := a.policy, a.provider, a.revision
 	g.mu.Unlock()
 	// Check inside the same write lock as persistence. Older clients
 	// without If-Match retain the original request contract.
-	if expected != "" && expected != old.tag() {
+	if expected != "" && expected != revision {
 		return changedPolicy
 	}
-	if old == policy {
+	// Omitted fields retain the configured application, including when login
+	// is switched off. Never reuse one application's secret for a different ID.
+	edit := policy.app
+	if edit.ClientID != "" && edit.ClientID != provider.clientID && edit.ClientSecret == "" {
+		return missingSecret
+	}
+	next := provider.with(edit)
+	if (policy.Enabled || edit != (dingApplication{})) && !next.ready() {
+		return missingApp
+	}
+	changed := old.Enabled != policy.Enabled || old.CorpID != policy.CorpID || next != provider
+	if !changed && edit.ClientSecret == "" {
 		return nil
+	}
+	// An explicit credential save should survive removal of the original
+	// environment defaults, even if the operator re-entered the same values.
+	policy.app = old.app
+	if edit.ClientSecret != "" {
+		policy.app.ClientID = next.clientID
+		policy.app.ClientSecret = edit.ClientSecret
+	}
+	if edit.PublicURL != "" && (edit.ClientSecret != "" || edit.PublicURL != provider.origin) {
+		policy.app.PublicURL = edit.PublicURL
 	}
 	if err := writePolicy(a.path, policy); err != nil {
 		return err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	a.policy = policy
-	if !old.Enabled && !policy.Enabled {
+	a.policy, a.provider = policy, next
+	a.revision = fmt.Sprintf(`"%s"`, secret())
+	if !changed || !old.Enabled && !policy.Enabled {
 		return nil
 	}
 	for _, lease := range a.leases {
@@ -209,7 +302,7 @@ func (g *gateway) setLogin(policy loginPolicy, expected string) error {
 }
 
 func (a *console) changeLogin(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 	if err != nil {
 		fail(w, 400, "登录设置过长")
 		return
@@ -219,12 +312,11 @@ func (a *console) changeLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
-	if policy.Enabled && !a.owner.login.provider.ready() {
-		fail(w, 409, "请先在中转服务配置钉钉应用凭据和 HTTPS 访问地址")
-		return
-	}
 	if err := a.owner.setLogin(policy, r.Header.Get("If-Match")); errors.Is(err, changedPolicy) {
 		fail(w, http.StatusPreconditionFailed, err.Error())
+		return
+	} else if errors.Is(err, missingApp) || errors.Is(err, missingSecret) {
+		fail(w, http.StatusConflict, err.Error())
 		return
 	} else if err != nil {
 		fail(w, 500, "无法保存登录设置，原设置未改变")
@@ -233,6 +325,8 @@ func (a *console) changeLogin(w http.ResponseWriter, r *http.Request) {
 	action := "dingtalk-off"
 	if policy.Enabled {
 		action = "dingtalk-on"
+	} else if policy.app != (dingApplication{}) {
+		action = "dingtalk-config"
 	}
 	a.record(r, auditEvent{Action: action})
 	w.WriteHeader(http.StatusNoContent)

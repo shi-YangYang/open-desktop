@@ -95,7 +95,10 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
         )}
         {view === 'audit' && data.audit && <Audit log={data.audit} />}
         {view === 'settings' && (
-          <LoginPolicy key={data.dingtalk.revision} data={data.dingtalk} review={show} />
+          <LoginPolicy key={data.dingtalk.revision} data={data.dingtalk} review={action => {
+            if (action.enabled || data.dingtalk.enabled) show(action)
+            else void apply(action)
+          }} />
         )}
         {view === 'releases' && <Releases data={data} withdraw={show} />}
         {(overview || view === 'sessions') && <Sessions sessions={data.sessions} recent={overview} onEnd={id => show({ kind: 'end', id })} />}
@@ -103,7 +106,7 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
       {dialog && (dialog.kind === 'publish'
         ? <Publish {...dialogProps} releases={data.releases} clearError={clearError} publish={apply} />
         : dialog.kind === 'dingtalk'
-          ? <ConfirmLogin {...dialogProps} action={dialog}
+          ? <ConfirmLogin {...dialogProps} action={dialog} active={data.dingtalk.enabled}
               changed={dialog.revision !== data.dingtalk.revision} proceed={() => apply(dialog)} />
           : dialog.kind === 'end' || dialog.kind === 'withdraw'
             ? <Confirm {...dialogProps} action={dialog} proceed={() => apply(dialog)} />
