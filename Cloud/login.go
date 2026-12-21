@@ -1,15 +1,15 @@
 package main
 
 import (
-	"crypto/rand"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"html/template"
-	"math/big"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"spark-sharkode/internal/dinglogin"
 )
 
 const (
@@ -31,9 +31,9 @@ type logins struct {
 }
 
 type signIn struct {
-	launch, browser, state, pin [32]byte
-	deadline, authorizedUntil   time.Time
-	attempts                    int
+	launch, browser, state, ticket [32]byte
+	deadline, authorizedUntil      time.Time
+	returnTo                       string
 }
 
 type lease struct {
@@ -57,6 +57,11 @@ func (g *gateway) loginRoutes(mux *http.ServeMux) {
 }
 
 func (g *gateway) startLogin(w http.ResponseWriter, r *http.Request) {
+	var start dinglogin.Start
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&start) != nil || start.Endpoint() == "" {
+		fail(w, http.StatusBadRequest, "请更新客户端后重新登录")
+		return
+	}
 	g.mu.Lock()
 	a := &g.login
 	if !a.policy.Enabled || !a.provider.ready() {
@@ -77,13 +82,13 @@ func (g *gateway) startLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	launch, proof := secret(), secret()
 	origin := a.provider.origin
-	a.pending[digest(proof)] = &signIn{launch: digest(launch), deadline: now.Add(loginWindow)}
+	a.pending[digest(proof)] = &signIn{launch: digest(launch), returnTo: start.Endpoint(), deadline: now.Add(loginWindow)}
 	g.mu.Unlock()
-	// The proof stays in the native app. A forwarded browser URL alone cannot
-	// sign in a different computer: the browser displays a one-use confirmation.
+	// The native proof never enters the browser. A forwarded URL alone
+	// cannot complete the login on either device.
 	respond(w, map[string]any{
 		"url":   origin + "/v1/auth/dingtalk/authorize?request=" + launch,
-		"proof": proof, "ttlMs": loginWindow.Milliseconds(),
+		"proof": proof, "ttlMs": loginWindow.Milliseconds(), "returnTo": start.Endpoint(),
 	})
 }
 
@@ -99,6 +104,7 @@ func (g *gateway) browserLogin(w http.ResponseWriter, r *http.Request) {
 		if matches(item.launch, id) && time.Now().Before(item.deadline) {
 			browser, state := secret(), secret()
 			item.launch = [32]byte{}
+			item.returnTo += "?state=" + id
 			item.browser, item.state = digest(browser), digest(state)
 			location := g.login.provider.authorize(g.login.policy.CorpID, state)
 			g.mu.Unlock()
@@ -111,11 +117,29 @@ func (g *gateway) browserLogin(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "登录链接已失效，请返回客户端重试。", 410)
 }
 
-var successPage = template.Must(template.New("complete").Parse(`<!doctype html>
+// For mobile browsers which suppress automatic app launches, the link can
+// reopen the app. The only destinations are the two fixed native endpoints.
+var returnPage = template.Must(template.New("return").Parse(`<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>钉钉验证 · Open Desktop</title>
-<style>body{font:16px/1.6 system-ui;margin:0;background:#f4f7fc;color:#192742}main{margin:12vh auto;padding:28px;max-width:360px}h1{font-size:23px}b{display:block;background:white;border:1px solid #d8e1f4;border-radius:16px;padding:18px;text-align:center;letter-spacing:.13em;font-size:32px;color:#1664ed;user-select:all}</style>
-<main>Open Desktop<h1>钉钉身份已确认</h1><b>{{.}}</b><p>请在发起登录后 5 分钟内，回到原客户端输入确认码。请勿转发。</p></main></html>`))
+<meta http-equiv="refresh" content="0;url={{.URL}}">
+<title>钉钉登录 · Open Desktop</title>
+<style>body{font:16px/1.6 system-ui;margin:12vh auto;padding:24px;max-width:360px;color:#192742}a{color:#1664ed}</style>
+<main><h1>Open Desktop</h1><p>{{.Message}}</p><a href="{{.URL}}">返回 Open Desktop</a></main></html>`))
+
+func returnToClient(w http.ResponseWriter, r *http.Request, target, message string, status int) {
+	if status == http.StatusOK && !strings.HasPrefix(target, dinglogin.MobileURL) {
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	// Constructed exclusively from dinglogin.Start, server-generated random
+	// values and fixed error IDs. No callback query value becomes a URL.
+	_ = returnPage.Execute(w, struct {
+		URL     template.URL
+		Message string
+	}{template.URL(target), message})
+}
 
 func (g *gateway) callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -151,24 +175,26 @@ func (g *gateway) callback(w http.ResponseWriter, r *http.Request) {
 	if code != "" && len(code) <= 2048 && q.Get("error") == "" {
 		until, err = provider.verify(r.Context(), code, corp)
 	}
-	n, rngErr := rand.Int(rand.Reader, big.NewInt(100000000))
 	g.mu.Lock()
 	if g.login.pending[id] != attempt || !time.Now().Before(attempt.deadline) {
 		g.mu.Unlock()
 		http.Error(w, "登录请求已失效，请返回客户端重试。", 410)
 		return
 	}
-	if err != nil || rngErr != nil || until.IsZero() {
+	if err != nil || until.IsZero() {
 		delete(g.login.pending, id)
 		g.mu.Unlock()
-		http.Error(w, "登录失败。请确认选择了指定企业，然后返回客户端重新登录。", 403)
+		reason, message := "denied", "钉钉授权未完成，请重新登录。"
+		if errors.Is(err, errWrongEnterprise) {
+			reason, message = "enterprise", errWrongEnterprise.Error()
+		}
+		returnToClient(w, r, attempt.returnTo+"&error="+reason, message, http.StatusForbidden)
 		return
 	}
-	pin := fmt.Sprintf("%08d", n)
-	attempt.pin, attempt.authorizedUntil = digest(pin), until
+	ticket := secret()
+	attempt.ticket, attempt.authorizedUntil = digest(ticket), until
 	g.mu.Unlock()
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = successPage.Execute(w, pin)
+	returnToClient(w, r, attempt.returnTo+"&ticket="+ticket, "钉钉授权成功，正在返回客户端。", http.StatusOK)
 }
 
 func bearerID(r *http.Request) [32]byte {
@@ -180,11 +206,9 @@ func bearerID(r *http.Request) [32]byte {
 }
 
 func (g *gateway) finishLogin(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		PIN string `json:"pin"`
-	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&in) != nil || len(in.PIN) != 8 {
-		fail(w, 400, "请输入 8 位登录确认码")
+	var in dinglogin.Finish
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&in) != nil || len(in.Ticket) != 43 {
+		fail(w, http.StatusBadRequest, "登录请求无效")
 		return
 	}
 	id := bearerID(r)
@@ -192,27 +216,15 @@ func (g *gateway) finishLogin(w http.ResponseWriter, r *http.Request) {
 	a := &g.login
 	item := a.pending[id]
 	now := time.Now()
-	if item != nil && now.Before(item.deadline) && item.authorizedUntil.IsZero() {
-		g.mu.Unlock()
-		fail(w, 400, "请先在浏览器完成钉钉授权")
-		return
-	}
-	if item == nil || !now.Before(item.deadline) || !now.Before(item.authorizedUntil) {
+	if item == nil || !now.Before(item.deadline) || (!item.authorizedUntil.IsZero() && !now.Before(item.authorizedUntil)) {
 		delete(a.pending, id)
 		g.mu.Unlock()
-		fail(w, 410, "本次确认已失效，请重新授权")
+		fail(w, http.StatusGone, "登录已过期，请重新授权")
 		return
 	}
-	if !matches(item.pin, in.PIN) {
-		item.attempts++
-		if item.attempts >= 5 {
-			delete(a.pending, id)
-			g.mu.Unlock()
-			fail(w, 410, "本次确认已失效，请重新授权")
-			return
-		}
+	if item.authorizedUntil.IsZero() || !matches(item.ticket, in.Ticket) {
 		g.mu.Unlock()
-		fail(w, 400, "确认码不正确")
+		fail(w, http.StatusForbidden, "登录请求不匹配")
 		return
 	}
 	delete(a.pending, id)

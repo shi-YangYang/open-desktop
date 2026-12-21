@@ -40,7 +40,7 @@ export function useSession() {
       const data = await command<Snapshot>('status', undefined, request.signal)
       if (request !== pending.current || changing.current) return
       setOffline(false)
-      // A sign-in error can occur only on the POST response, not on a later poll.
+      // Keep one-shot action errors until the next action or login transition.
       setAccount(last => last?.phase !== data.account.phase || data.account.phase === 'ready' || data.account.error
         ? data.account : last)
       setSnapshot(last => {

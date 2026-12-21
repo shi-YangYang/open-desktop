@@ -59,7 +59,7 @@ func (a *Account) restore(ctx context.Context, origin string) (string, time.Time
 	}
 	if isLoginToken(token) {
 		sent := time.Now()
-		reply, err := authCall(ctx, origin, "heartbeat", token, "")
+		reply, err := authCall(ctx, origin, "heartbeat", token, nil)
 		if err == nil {
 			deadline, e := reply.deadline(sent)
 			if e == nil {

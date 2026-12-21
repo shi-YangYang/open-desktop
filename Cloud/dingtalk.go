@@ -73,6 +73,8 @@ func (d dingProvider) authorize(corpID, state string) string {
 	return "https://login.dingtalk.com/oauth2/auth?" + strings.ReplaceAll(q.Encode(), "+", "%20")
 }
 
+var errWrongEnterprise = errors.New("企业不匹配，请使用管理员指定企业的钉钉账号登录。")
+
 // Verify the organization returned by DingTalk itself, never a client field
 // or the callback query. No third-party token is retained after sign-in.
 func (d dingProvider) verify(ctx context.Context, code, corpID string) (time.Time, error) {
@@ -100,11 +102,15 @@ func (d dingProvider) verify(ctx context.Context, code, corpID string) (time.Tim
 		ExpireIn    int64  `json:"expireIn"`
 	}
 	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 32<<10)).Decode(&reply) != nil ||
-		reply.CorpID != corpID || reply.AccessToken == "" || reply.ExpireIn <= 0 {
+		reply.AccessToken == "" || reply.ExpireIn <= 0 {
 		return time.Time{}, denied
 	}
-	// Only the pending browser confirmation is bound to provider expiry.
-	return time.Now().Add(time.Duration(min(reply.ExpireIn, int64(loginWindow/time.Second))) * time.Second), nil
+	if corpID == "" || reply.CorpID == "" || reply.CorpID != corpID {
+		return time.Time{}, errWrongEnterprise
+	}
+	// The browser handoff is single-use, short-lived, and never outlives
+	// either the provider token or the original pending login.
+	return time.Now().Add(time.Duration(min(reply.ExpireIn, 60)) * time.Second), nil
 }
 
 var validCorpID = regexp.MustCompile(`^[a-zA-Z0-9_-]{4,128}$`)

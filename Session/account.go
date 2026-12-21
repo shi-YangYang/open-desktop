@@ -14,25 +14,25 @@ import (
 )
 
 const (
-	renewEvery      = 5 * time.Minute
-	policyEvery     = 30 * time.Second
-	maxLoginTTL     = 24 * time.Hour
-	maxConfirmation = 5 * time.Minute
-	policyTTL       = 2 * time.Minute // guests must still recheck if enterprise login becomes required
+	renewEvery     = 5 * time.Minute
+	policyEvery    = 30 * time.Second
+	maxLoginTTL    = 24 * time.Hour
+	maxLoginWindow = 5 * time.Minute
+	policyTTL      = 2 * time.Minute // guests must still recheck if enterprise login becomes required
 )
 
 // Account belongs to one running app. Display snapshots contain no provider,
 // challenge or relay credentials. Only the native vault sees the login token.
 type Account struct {
-	op, mu                sync.Mutex
-	store                 LoginStore // protected by op; credential I/O must not block status reads
-	phase, server, reason string
-	proof, token          string
-	ctx                   context.Context
-	cancel                context.CancelFunc
-	expires               time.Time
-	retrying              bool
-	arms                  map[string]approval
+	op, mu                  sync.Mutex
+	store                   LoginStore // protected by op; credential I/O must not block status reads
+	phase, server, reason   string
+	proof, returnURL, token string
+	ctx                     context.Context
+	cancel                  context.CancelFunc
+	expires                 time.Time
+	retrying                bool
+	arms                    map[string]approval
 }
 
 // Set by the client build scripts, not by the end user's environment.
@@ -43,11 +43,12 @@ func BundledRelay() string { return bundledRelay }
 func NewAccount() *Account { return &Account{phase: "server", server: bundledRelay} }
 
 type loginReply struct {
-	Enabled *bool  `json:"enabled"`
-	URL     string `json:"url"`
-	Proof   string `json:"proof"`
-	Token   string `json:"token"`
-	TTL     int64  `json:"ttlMs"`
+	Enabled  *bool  `json:"enabled"`
+	URL      string `json:"url"`
+	Proof    string `json:"proof"`
+	ReturnTo string `json:"returnTo"`
+	Token    string `json:"token"`
+	TTL      int64  `json:"ttlMs"`
 }
 
 func (reply loginReply) deadline(sent time.Time) (time.Time, error) {
@@ -62,22 +63,22 @@ func (reply loginReply) deadline(sent time.Time) (time.Time, error) {
 }
 
 var loginRequired = errors.New("请先完成钉钉登录")
-var confirmationExpired = errors.New("本次确认已失效，请重新授权")
+var authorizationExpired = errors.New("登录已过期，请重新授权")
 var loginExpired = errors.New("登录已失效，请重新连接")
 var policyChanged = errors.New("钉钉登录配置已变更或不完整，请重新连接服务")
 var busy = errors.New("登录请求较多，请稍后再试")
 var unavailable = errors.New("无法验证中转服务，请检查 HTTPS 地址和网络")
 var invalidResponse = errors.New("中转服务未返回有效的登录信息，请检查服务版本")
 
-func authCall(ctx context.Context, server, path, token, pin string) (loginReply, error) {
+func authCall(ctx context.Context, server, path, token string, body any) (loginReply, error) {
 	var result loginReply
 	method := "POST"
 	if path == "policy" {
 		method = "GET"
 	}
 	var payload []byte
-	if pin != "" {
-		payload, _ = json.Marshal(map[string]string{"pin": pin})
+	if body != nil {
+		payload, _ = json.Marshal(body)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, server+"/v1/auth/"+path, bytes.NewReader(payload))
 	if err != nil {
@@ -101,10 +102,6 @@ func authCall(ctx context.Context, server, path, token, pin string) (loginReply,
 		}
 	case 401, 403, 410:
 		return result, loginExpired
-	case 400:
-		if path == "dingtalk/finish" {
-			return result, errors.New("请先在浏览器完成授权，再核对 8 位确认码")
-		}
 	case 409:
 		return result, policyChanged
 	case 429:
@@ -143,7 +140,7 @@ func (a *Account) reset(reason string) {
 		a.cancel()
 	}
 	a.phase, a.reason = "server", reason
-	a.proof, a.token = "", ""
+	a.proof, a.returnURL, a.token = "", "", ""
 	a.cancel, a.ctx = nil, nil
 	a.expires = time.Time{}
 	a.retrying = false
@@ -164,8 +161,8 @@ func (a *Account) checkExpiry() {
 	switch a.phase {
 	case "ready":
 		a.expireAccess()
-	case "confirm":
-		a.reset(confirmationExpired.Error())
+	case "authorizing":
+		a.reset(authorizationExpired.Error())
 		a.phase = "login"
 	}
 }
@@ -178,24 +175,20 @@ func (a *Account) snapshot(browser string, err error) string {
 	if err != nil {
 		message = err.Error()
 	}
-	var expiresAt, confirmExpiresAt int64
+	var expiresAt int64
 	if a.token != "" {
 		expiresAt = a.expires.Unix()
-	} else if a.phase == "confirm" {
-		confirmExpiresAt = a.expires.Unix()
-	} else {
+	} else if a.phase != "authorizing" {
 		browser = ""
 	}
 	b, _ := json.Marshal(map[string]any{
 		"phase": a.phase, "server": a.server, "authenticated": a.token != "",
 		"url": browser, "error": message, "retrying": a.retrying, "expiresAt": expiresAt,
-		"confirmExpiresAt": confirmExpiresAt,
 	})
 	return string(b)
 }
 
-// Action is also used by gomobile. The only client input to the login exchange
-// is the one-use browser confirmation, not a user ID or a claimed CorpId.
+// Native mobile apps deliver the browser return directly, never through JS.
 func (a *Account) Action(op, input string) string {
 	if op == "status" {
 		return a.snapshot("", nil)
@@ -217,7 +210,7 @@ func (a *Account) connect(ctx context.Context, input string, resume bool) error 
 	if bundledRelay != "" && origin != bundledRelay {
 		return errors.New("此客户端只能连接内置中转服务")
 	}
-	response, err := authCall(ctx, origin, "policy", "", "")
+	response, err := authCall(ctx, origin, "policy", "", nil)
 	if err != nil {
 		return err
 	}
@@ -248,15 +241,8 @@ func (a *Account) connect(ctx context.Context, input string, resume bool) error 
 
 func (a *Account) perform(op, input string) (string, error) {
 	a.mu.Lock()
-	if op == "confirm" && a.phase == "confirm" {
-		a.checkExpiry()
-		if a.phase != "confirm" {
-			a.mu.Unlock()
-			return "", confirmationExpired
-		}
-	}
 	phase, server, proof, token := a.phase, a.server, a.proof, a.token
-	if op == "logout" || (op == "cancel" && phase == "confirm") {
+	if op == "logout" || (op == "cancel" && phase == "authorizing") {
 		a.reset("")
 		if op == "cancel" {
 			a.phase = "login"
@@ -273,7 +259,7 @@ func (a *Account) perform(op, input string) (string, error) {
 		if token != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_, _ = authCall(ctx, server, "logout", token, "")
+			_, _ = authCall(ctx, server, "logout", token, nil)
 		}
 		if op == "logout" && phase == "ready" && bundledRelay != "" {
 			return "", a.connect(context.Background(), bundledRelay, false)
@@ -286,73 +272,19 @@ func (a *Account) perform(op, input string) (string, error) {
 	case op == "connect" && phase == "server":
 		return "", a.connect(ctx, input, true)
 	case op == "login" && phase == "login":
-		sent := time.Now()
-		result, err := authCall(ctx, server, "dingtalk/start", "", "")
-		if errors.Is(err, policyChanged) {
-			// A managed build has no server switch. Let the reconnect button
-			// fetch policy again rather than leaving this screen stuck on 409.
-			a.mu.Lock()
-			a.reset(err.Error())
-			a.mu.Unlock()
-		}
-		if err != nil {
-			return "", err
-		}
-		dest, err := url.Parse(result.URL)
-		if err != nil || dest.User != nil || dest.Scheme != "https" || "https://"+dest.Host != server ||
-			dest.Path != "/v1/auth/dingtalk/authorize" || dest.Fragment != "" || len(dest.Query().Get("request")) != 43 || len(result.Proof) != 43 {
-			return "", errors.New("授权地址与中转服务不一致，请检查 HTTPS 访问地址")
-		}
-		// Older relays did not report a TTL. The confirmation window starts
-		// with this request, never when the user comes back from the browser.
-		if result.TTL == 0 {
-			result.TTL = maxConfirmation.Milliseconds()
-		}
-		if result.TTL < 0 || result.TTL > maxConfirmation.Milliseconds() {
-			return "", invalidResponse
-		}
-		deadline := sent.Add(time.Duration(result.TTL) * time.Millisecond)
-		if !time.Now().Before(deadline) {
-			return "", confirmationExpired
-		}
-		a.mu.Lock()
-		a.proof, a.phase, a.reason, a.expires = result.Proof, "confirm", "", deadline
-		a.mu.Unlock()
-		return result.URL, nil
-	case op == "confirm" && phase == "confirm":
-		if len(input) != 8 || strings.Trim(input, "0123456789") != "" {
-			return "", errors.New("请输入浏览器显示的 8 位数字")
-		}
-		sent := time.Now()
-		result, err := authCall(ctx, server, "dingtalk/finish", proof, input)
-		if err != nil {
-			if errors.Is(err, loginExpired) {
-				a.mu.Lock()
-				a.reset(confirmationExpired.Error())
-				a.phase = "login"
-				a.mu.Unlock()
-				return "", confirmationExpired
-			}
-			return "", err
-		}
-		deadline, err := result.deadline(sent)
-		if err != nil || !isLoginToken(result.Token) {
-			return "", invalidResponse
-		}
-		if a.store != nil {
-			a.store.WriteLogin(loginKey(server), result.Token)
-		}
-		a.mu.Lock()
-		a.enter(result.Token, deadline)
-		a.mu.Unlock()
-		return "", nil
+		return a.startLogin(server)
+	case op == "return" && nativeMobile && phase == "authorizing":
+		return "", a.finishLogin(input)
 	default:
 		return "", errors.New("登录状态已变化，请重新操作")
 	}
 }
 
 func (a *Account) enter(token string, deadline time.Time) {
-	a.phase, a.token, a.proof, a.reason = "ready", token, "", ""
+	if a.cancel != nil {
+		a.cancel()
+	}
+	a.phase, a.token, a.proof, a.returnURL, a.reason = "ready", token, "", "", ""
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.expires = deadline
 	a.retrying = false
@@ -390,7 +322,7 @@ func (a *Account) watch(ctx context.Context, server, token string, deadline time
 		if token == "" {
 			op = "policy"
 		}
-		result, err := authCall(call, server, op, token, "")
+		result, err := authCall(call, server, op, token, nil)
 		cancel()
 		if ctx.Err() != nil {
 			return

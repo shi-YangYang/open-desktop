@@ -28,7 +28,7 @@ final class ClientAccess {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String phase = "server", invitation = "", server, message = "";
     private boolean busy, closed, authenticated, paused, retrying, checking;
-    private long confirmExpiresAt;
+    private String queuedReturn;
     private final Runnable poll = () -> run("status", "");
 
     ClientAccess(Main host) {
@@ -43,13 +43,20 @@ final class ClientAccess {
     boolean ready() { return "ready".equals(phase); }
     String server() { return server; }
     void logout() { run("logout", ""); }
-    void retryLogin() { if ("confirm".equals(phase)) run("cancel", ""); }
+    void cancelLogin() { if ("authorizing".equals(phase)) run("cancel", ""); }
+    void loginReturn(String url) {
+        if (closed || !phase.equals("authorizing")) return;
+        // A foreground status refresh may still be completing when Android
+        // delivers the new intent. The Go account validates the exact state.
+        if (busy && checking) queuedReturn = url;
+        else run("return", url);
+    }
     void error(String reason) { message = reason; host.changed(); }
 
     void describe(JSONObject state) throws JSONException {
         state.put("phase", phase).put("fixed", fixed).put("busy", busy && !checking)
             .put("offline", reconnect != null).put("retrying", retrying).put("signedIn", authenticated)
-            .put("confirmExpiresAt", confirmExpiresAt).put("error", message);
+            .put("error", message);
     }
 
     void submit(String value) {
@@ -58,16 +65,14 @@ final class ClientAccess {
         if (phase.equals("server")) {
             invitation = !fixed && text.startsWith("spark-sharkode://") ? text : "";
             run("connect", fixed ? bundled : text);
-        } else if (phase.equals("confirm")) {
-            if (text.matches("[0-9]{8}")) run("confirm", text);
-        } else run("login", "");
+        } else if (phase.equals("login")) run("login", "");
     }
 
     void scanned(String link) {
         if (!fixed && phase.equals("server") && Main.pairingLink(link)) submit(link);
     }
 
-    // A restored network may retry bootstrap, never a login code or a remote session.
+    // A restored network may retry bootstrap, never an authorization or a remote session.
     private boolean waitForNetwork() {
         if (network.getActiveNetwork() != null) return false;
         if (reconnect == null) {
@@ -97,7 +102,7 @@ final class ClientAccess {
         ui.removeCallbacks(poll);
         if (!checking) error("");
         work.execute(() -> {
-            String raw = account.action(action, input);
+            String raw = account.action(action.equals("noBrowser") ? "cancel" : action, input);
             ui.post(() -> apply(action, raw));
         });
     }
@@ -110,10 +115,9 @@ final class ClientAccess {
             JSONObject state = new JSONObject(raw);
             authenticated = state.optBoolean("authenticated");
             retrying = state.optBoolean("retrying");
-            confirmExpiresAt = state.optLong("confirmExpiresAt");
             phase = state.getString("phase");
             server = state.getString("server");
-            message = state.optString("error");
+            message = action.equals("noBrowser") ? "未找到浏览器，请安装后重新登录。" : state.optString("error");
             if (action.equals("logout")) {
                 settings.edit().remove("server").apply();
                 invitation = "";
@@ -126,7 +130,7 @@ final class ClientAccess {
                 String url = state.optString("url");
                 if (!url.isEmpty()) {
                     try { host.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-                    catch (ActivityNotFoundException missing) { message = "未找到浏览器，请安装浏览器后重新授权。"; }
+                    catch (ActivityNotFoundException missing) { run("noBrowser", ""); return; }
                 }
             }
         } catch (JSONException invalid) {
@@ -137,6 +141,11 @@ final class ClientAccess {
             host.signedIn(ready(), invitation);
             invitation = "";
         }
+        if (queuedReturn != null) {
+            String url = queuedReturn;
+            queuedReturn = null;
+            loginReturn(url);
+        }
         host.changed();
         scheduleStatus();
     }
@@ -144,11 +153,7 @@ final class ClientAccess {
     private void scheduleStatus() {
         ui.removeCallbacks(poll);
         if (paused || closed || busy) return;
-        if (ready()) ui.postDelayed(poll, 2000);
-        else if (phase.equals("confirm") && confirmExpiresAt > 0) {
-            long left = (confirmExpiresAt + 1) * 1000 - System.currentTimeMillis();
-            ui.postDelayed(poll, Math.max(500, Math.min(300000, left)));
-        }
+        if (ready() || phase.equals("authorizing")) ui.postDelayed(poll, 2000);
     }
     void pause() {
         paused = true;
@@ -157,11 +162,12 @@ final class ClientAccess {
     void resume() {
         paused = false;
         if (reconnect != null) run("connect", bundled);
-        else if (ready() && !busy) run("status", "");
+        else if (ready() || phase.equals("authorizing")) run("status", "");
         else scheduleStatus();
     }
     void close() {
         closed = true;
+        queuedReturn = null;
         invitation = "";
         stopWaiting();
         ui.removeCallbacksAndMessages(null);

@@ -15,39 +15,38 @@ export function Loading() {
 export function Access({state}: {state: AppState}) {
   const [value, set] = useState('');
   const server = state.phase === 'server';
-  const code = state.phase === 'confirm';
+  const waiting = state.phase === 'authorizing';
   const editable = server && !state.fixed;
-  const valid = code ? /^\d{8}$/.test(value) : !editable || !!value.trim();
-  const label = code ? '确认登录' : server ? state.fixed ? '重新连接' : '继续' : '使用钉钉登录';
-  const hint = code ? '8 位确认码' : '中转地址或配对链接';
-  const expiry = state.confirmExpiresAt ? new Date(state.confirmExpiresAt * 1000) : null;
+  const valid = !editable || !!value.trim();
+  const label = server ? state.fixed ? '重新连接' : '继续' : '使用钉钉登录';
+  const hint = '中转地址或配对链接';
   const submit = () => {
-    if (state.busy || !valid) return;
+    if (waiting || state.busy || !valid) return;
     send('login', {value:value.trim()});
-    if (code || value.startsWith('spark-sharkode://')) set('');
+    if (value.startsWith('spark-sharkode://')) set('');
   };
   if (server && state.fixed && state.busy) return <Loading/>;
   return <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
     <View style={s.box}>
       <Mark size={55}/>
       <Text style={[ui.heading, {marginBottom:10}]}>
-        {state.offline ? '网络未连接' : code ? '确认登录' : server ? '连接服务' : '钉钉登录'}
+        {state.offline ? '网络未连接' : waiting ? '等待钉钉授权' : server ? '连接服务' : '钉钉登录'}
       </Text>
       {state.offline && <Text style={s.hint}>网络恢复后自动重试</Text>}
-      {code && <Text style={s.hint}>输入钉钉授权后浏览器显示的确认码{expiry ? `，有效至 ${expiry.toTimeString().slice(0, 8)}` : ''}</Text>}
-      {(code || editable) && <TextInput
-        style={[ui.textInput, s.entry]} autoCapitalize="none" autoCorrect={false}
-        secureTextEntry keyboardType={code ? 'number-pad' : 'default'}
-        placeholderTextColor={muted} placeholder={hint} accessibilityLabel={hint} maxLength={code ? 8 : 2048}
+      {waiting && <ActivityIndicator accessibilityLabel="等待授权" color={blue}/>}
+      {editable && <TextInput
+        style={[ui.textInput, s.entry]} autoCapitalize="none" autoCorrect={false} secureTextEntry
+        placeholderTextColor={muted} placeholder={hint} accessibilityLabel={hint} maxLength={2048}
         value={value} onChangeText={set} editable={!state.busy} onSubmitEditing={submit}
         importantForAutofill="no" autoComplete="off"/>}
       <Notice text={state.error}/>
       <View style={s.actions}>
-        <Primary title={label} busy={state.busy} onPress={submit} disabled={!valid}/>
+        {waiting ? <Tap label="取消登录" disabled={state.busy} onPress={() => send('cancelLogin')}>
+          <Text style={ui.link}>取消登录</Text>
+        </Tap> : <Primary title={label} busy={state.busy} onPress={submit} disabled={!valid}/>}
         {editable && state.canScan && <Tap label="扫码连接" onPress={() => send('scan')}>
           <ScanLine size={20} color={blue}/><Text style={ui.link}>扫码连接</Text>
         </Tap>}
-        {code && <Tap label="重新授权" onPress={() => send('retryLogin')}><Text style={ui.link}>重新授权</Text></Tap>}
         {!server && !state.fixed && <Tap label="切换服务器" onPress={() => send('logout')}>
           <Text style={{color:ink}}>切换服务器</Text>
         </Tap>}

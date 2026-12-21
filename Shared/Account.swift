@@ -8,7 +8,6 @@ final class AccessModel: ObservableObject {
         var authenticated = false
         var retrying = false
         var expiresAt: Int64 = 0
-        var confirmExpiresAt: Int64 = 0
         var url = ""
         var error = ""
     }
@@ -29,7 +28,7 @@ final class AccessModel: ObservableObject {
     var ready: Bool { state.phase == "ready" }
     var server: String { state.server }
     var needsRefresh: Bool {
-        ready || (state.phase == "confirm" && Date().timeIntervalSince1970 >= Double(state.confirmExpiresAt))
+        ready || state.phase == "authorizing"
     }
 
     func start() async {
@@ -120,13 +119,11 @@ struct AccessGate<Content: View>: View {
 private struct LoginPage: View {
     @ObservedObject var account: AccessModel
     @Environment(\.openURL) private var openURL
-    @State private var code = ""
     @State private var scanning = false
     private var step: String { account.state.phase }
     private var empty: Bool {
         switch step {
         case "server": return !account.fixed && account.address.trimmingCharacters(in:.whitespaces).isEmpty
-        case "confirm": return code.count != 8
         default: return false
         }
     }
@@ -168,10 +165,10 @@ private struct LoginPage: View {
 
     private var form: some View {
         VStack(alignment:.leading,spacing:16) {
-            Text(step == "server" ? "连接服务" : step == "login" ? "钉钉登录" : "确认登录")
+            Text(step == "server" ? "连接服务" : step == "login" ? "钉钉登录" : "等待钉钉授权")
                 .font(.system(size:26,weight:.bold)).foregroundStyle(SparkStyle.ink)
             Text(step == "server" ? (account.fixed ? "连接远程桌面服务" : "输入中转地址，或粘贴电脑端的配对链接。") :
-                    step == "login" ? "请使用所属企业的钉钉账号登录。" : "在浏览器完成钉钉授权，输入页面显示的 8 位确认码。")
+                    step == "login" ? "请使用所属企业的钉钉账号登录。" : "请在浏览器完成钉钉授权，成功后将自动登录。")
                 .font(.system(size:14)).foregroundStyle(SparkStyle.muted).fixedSize(horizontal:false,vertical:true)
             if step == "server" && !account.fixed {
                 TextField("HTTPS 中转地址",text:$account.address)
@@ -187,40 +184,27 @@ private struct LoginPage: View {
                 if !account.invitation.isEmpty {
                     Label("已读取配对链接",systemImage:"checkmark.circle.fill").foregroundStyle(SparkStyle.green)
                 }
-            } else if step == "confirm" {
-                if account.state.confirmExpiresAt > 0 {
-                    let deadline = Date(timeIntervalSince1970: Double(account.state.confirmExpiresAt))
-                    Label("请在 \(deadline.formatted(date: .omitted, time: .standard)) 前确认",systemImage:"clock")
-                        .font(.callout.monospacedDigit()).foregroundStyle(SparkStyle.muted)
-                }
-                TextField("8 位确认码",text:$code)
-                    .textContentType(.oneTimeCode)
-                    #if os(iOS)
-                    .keyboardType(.numberPad)
-                    #endif
-                    .sparkInput().onSubmit(submit)
+            } else if step == "authorizing" {
+                ProgressView().accessibilityLabel("等待授权")
             }
             if !account.message.isEmpty {
                 Text(account.message).font(.callout).foregroundStyle(Color.red).fixedSize(horizontal:false,vertical:true)
             }
-            Button(action:submit) {
-                if account.busy { ProgressView().controlSize(.small).tint(.white) }
-                else {
-                    Label(step == "server" ? (account.fixed ? "重新连接" : "继续") : step == "login" ? "使用钉钉登录" : "确认登录",
-                          systemImage:step == "login" ? "arrow.up.right.square" : "arrow.right")
-                        .labelStyle(.titleAndIcon)
-                }
-            }.buttonStyle(SparkButtonStyle()).disabled(empty || account.busy)
-            if step == "confirm" || (step == "login" && !account.fixed) {
-                HStack {
-                    if step == "confirm" {
-                        Button("重新授权") {code = "";Task {await account.run("cancel")}}
+            if step == "authorizing" {
+                Button("取消登录") { Task { await account.run("cancel") } }
+                    .buttonStyle(.borderless)
+            } else {
+                Button(action:submit) {
+                    if account.busy { ProgressView().controlSize(.small).tint(.white) }
+                    else {
+                        Label(step == "server" ? (account.fixed ? "重新连接" : "继续") : "使用钉钉登录",
+                              systemImage:step == "login" ? "arrow.up.right.square" : "arrow.right")
+                            .labelStyle(.titleAndIcon)
                     }
-                    if !account.fixed {
-                        Spacer()
-                        Button("切换服务器") {code = "";account.signOut()}
-                    }
-                }.buttonStyle(.borderless)
+                }.buttonStyle(SparkButtonStyle()).disabled(empty || account.busy)
+            }
+            if step != "server" && !account.fixed {
+                Button("切换服务器") { account.signOut() }.buttonStyle(.borderless)
             }
             #if os(iOS)
             if step == "server" && !account.fixed && Scanner.supported {
@@ -228,17 +212,22 @@ private struct LoginPage: View {
             }
             #endif
         }.disabled(account.busy)
-            .onChange(of: step) { _, _ in code = "" }
     }
 
     private func submit() {
-        guard !empty, !account.busy else {return}
+        guard !empty, !account.busy, step != "authorizing" else {return}
         let action = step == "server" ? "connect" : step
-        let input = step == "server" ? account.address : code
-        code = ""
+        let input = step == "server" ? account.address : ""
         Task {
             if let url = await account.run(action,input) {
-                openURL(url) { ok in if !ok {account.message="无法打开浏览器，请重新授权。"} }
+                openURL(url) { ok in
+                    if !ok {
+                        Task { @MainActor in
+                            await account.run("cancel")
+                            account.message = "无法打开浏览器，请重新登录。"
+                        }
+                    }
+                }
             }
         }
     }

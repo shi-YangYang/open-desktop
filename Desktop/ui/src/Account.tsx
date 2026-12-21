@@ -1,18 +1,17 @@
-import { ArrowRight, KeyRound, Server, UserRoundCheck } from 'lucide-react'
-import { Button, invalidMessage, Message } from '@ui'
+import { ArrowRight, Server, UserRoundCheck } from 'lucide-react'
+import { Button, invalidMessage, Message, Spinner } from '@ui'
 import { Updates, type UpdateProps } from './Updates'
 
 export type Account = {
-  phase: 'server' | 'login' | 'confirm' | 'ready'
+  phase: 'server' | 'login' | 'authorizing' | 'ready'
   fixed: boolean
   server: string
   authenticated: boolean
   retrying: boolean
   expiresAt: number
-  confirmExpiresAt: number
   error: string
 }
-export type Action = (op: 'connect' | 'confirm' | 'login' | 'cancel' | 'logout', value?: string) => void
+export type Action = (op: 'connect' | 'login' | 'cancel' | 'logout', value?: string) => void
 type Access = { account: Account; action: Action; busy: boolean }
 
 const expiry = new Intl.DateTimeFormat('zh-CN', {
@@ -20,42 +19,35 @@ const expiry = new Intl.DateTimeFormat('zh-CN', {
 })
 
 export function Login({ account, action, busy }: Access) {
-  const { phase, fixed, server, confirmExpiresAt } = account
+  const { phase, fixed, server } = account
   const manual = phase === 'server' && !fixed
-  const deadline = confirmExpiresAt ? new Date(confirmExpiresAt * 1000).toLocaleTimeString('zh-CN', { hour12: false }) : ''
-  const Icon = phase === 'confirm' ? KeyRound : phase === 'login' ? UserRoundCheck : Server
-  const hint = phase === 'login' ? '使用所属企业的钉钉账号登录。' :
-    phase === 'confirm' ? `请输入浏览器显示的 8 位确认码。${deadline ? `请在 ${deadline} 前确认。` : ''}` :
+  const waiting = phase === 'authorizing'
+  const Icon = phase === 'server' ? Server : UserRoundCheck
+  const hint = waiting ? '请在浏览器完成钉钉授权，成功后将自动登录。' :
+    phase === 'login' ? '使用所属企业的钉钉账号登录。' :
     manual ? '输入 HTTPS 中转地址，连接你的远程桌面。' : '连接远程桌面服务'
 
   return (
     <form id="access" className="access-form" onSubmit={event => {
       event.preventDefault()
-      const form = event.currentTarget
-      const data = new FormData(form)
-      if (phase === 'server') action('connect', manual ? String(data.get('server')).trim() : server)
-      if (phase === 'login') action('login')
-      if (phase === 'confirm') {
-        action('confirm', String(data.get('pin')).trim())
-        form.reset()
-      }
+      if (phase === 'server') {
+        const data = new FormData(event.currentTarget)
+        action('connect', manual ? String(data.get('server')).trim() : server)
+      } else if (phase === 'login') action('login')
     }}>
-      <div className="access-icon"><Icon size={27} aria-hidden /></div>
-      <h1>{phase === 'login' ? '钉钉登录' : phase === 'confirm' ? '确认登录' : '连接服务'}</h1>
-      <p>{hint}</p>
+      <div className="access-icon">{waiting ? <Spinner /> : <Icon size={27} aria-hidden />}</div>
+      <h1>{phase === 'server' ? '连接服务' : waiting ? '等待钉钉授权' : '钉钉登录'}</h1>
+      <p role="status">{hint}</p>
       {manual && <label htmlFor="origin">中转服务器</label>}
       {manual && <input id="origin" name="server" aria-label="中转服务器" type="url" defaultValue={server}
         onInvalid={invalidMessage('请输入有效的 HTTPS 中转地址。')} placeholder="HTTPS 中转地址" autoComplete="off" required />}
-      {phase === 'confirm' && <label htmlFor="pin">登录确认码</label>}
-      {phase === 'confirm' && <input id="pin" name="pin" aria-label="登录确认码" inputMode="numeric"
-        autoComplete="one-time-code" onInvalid={invalidMessage('请输入 8 位确认码。')} placeholder="8 位确认码" pattern="[0-9]{8}" maxLength={8} required />}
-      <Button type="submit" variant="primary" id="continue" busy={busy}>
-        {phase === 'login' ? '使用钉钉登录' : phase === 'confirm' ? '确认登录' : fixed ? '重新连接' : '继续'}
-        {!busy && <ArrowRight aria-hidden size={18} />}
-      </Button>
-      {phase === 'confirm' && <Button disabled={busy} onClick={() => action('cancel')}>重新授权</Button>}
+      {waiting ? <Button type="button" busy={busy} onClick={() => action('cancel')}>取消登录</Button> :
+        <Button type="submit" variant="primary" id="continue" busy={busy}>
+          {phase === 'login' ? '使用钉钉登录' : fixed ? '重新连接' : '继续'}
+          {!busy && <ArrowRight aria-hidden size={18} />}
+        </Button>}
       {!fixed && phase !== 'server' &&
-        <Button variant="ghost" disabled={busy} onClick={() => action('logout')}>切换服务器</Button>}
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => action('logout')}>切换服务器</Button>}
       <Message type="error">{busy ? '' : account.error}</Message>
     </form>
   )

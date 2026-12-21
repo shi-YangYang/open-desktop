@@ -52,7 +52,6 @@ export type AppState = {
   error?: string;
   message?: string;
   canScan: boolean;
-  confirmExpiresAt?: number;
   devices: Device[];
   stale: boolean;
   name: string;
@@ -67,7 +66,7 @@ export type AppState = {
 type Intent = {
   ready: void;
   login: {value: string};
-  retryLogin: void;
+  cancelLogin: void;
   logout: void;
   scan: void;
   connect: {link: string; name: string; relayOnly: boolean};

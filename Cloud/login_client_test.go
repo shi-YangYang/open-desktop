@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -52,18 +51,36 @@ func TestClientLoginPairing(t *testing.T) {
 		if _, err := a.OpenHost(srv.URL, c.owner); err == nil {
 			t.Fatal("unauthenticated start")
 		}
-		browser, err := url.Parse(check(a, "login", "", "confirm"))
+		browser, err := url.Parse(check(a, "login", "", "authorizing"))
 		if err != nil {
 			t.Fatal("browser URL")
 		}
 		redirect := c.call("GET", browser.RequestURI(), "", "", "", nil, 302)
 		dst, _ := url.Parse(redirect.Header().Get("Location"))
-		page := c.call("GET", callbackPath+"?state="+dst.Query().Get("state")+"&authCode=granted", "", "", "", redirect.Result().Cookies()[0], 200)
-		code := regexp.MustCompile(`<b>([0-9]{8})</b>`).FindStringSubmatch(page.Body.String())
-		if code == nil {
-			t.Fatal("browser confirmation missing")
+		page := c.call("GET", callbackPath+"?state="+dst.Query().Get("state")+"&authCode=granted", "", "", "", redirect.Result().Cookies()[0], 303)
+		location := page.Header().Get("Location")
+		if !strings.HasPrefix(location, "http://127.0.0.1:") {
+			t.Fatal("invalid desktop return")
 		}
-		check(a, "confirm", code[1], "ready")
+		check(a, "status", "", "authorizing")
+		client := http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 5 * time.Second}
+		for _, item := range []struct {
+			url  string
+			code int
+		}{
+			{strings.Replace(location, "state=", "state=stale-", 1), 403},
+			{location, 200},
+		} {
+			resp, err := client.Get(item.url)
+			if err != nil {
+				t.Fatal("loopback callback failed")
+			}
+			resp.Body.Close()
+			if resp.StatusCode != item.code {
+				t.Fatal("unexpected login result", resp.StatusCode)
+			}
+		}
+		check(a, "status", "", "ready")
 	}
 	host, viewer := session.NewAccount(), session.NewAccount()
 	check(host, "connect", srv.URL, "ready")
@@ -83,7 +100,7 @@ func TestClientLoginPairing(t *testing.T) {
 	viewer.SetLoginStore(store)
 	signIn(viewer)
 	if len(store) != 1 {
-		t.Fatal("confirmed login not saved")
+		t.Fatal("automatic login not saved")
 	}
 	viewer.Close()
 	viewer = session.NewAccount()
@@ -116,5 +133,5 @@ func TestClientLoginPairing(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("viewer logout left a live room")
 	}
-	t.Log("disabled → sign-in required → two confirmed clients connected → logout revoked both roles")
+	t.Log("disabled → sign-in required → two auto-authorized clients connected → logout revoked both roles")
 }

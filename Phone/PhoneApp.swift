@@ -28,6 +28,11 @@ private struct MobileWorkspace: View {
         .onReceive(NotificationCenter.default.publisher(for: .init("SparkMobileCommand"))) {
             client.receive($0)
         }
+        .onOpenURL { url in
+            if client.account.state.phase == "authorizing" {
+                Task { await client.account.run("return", url.absoluteString) }
+            }
+        }
         .task { await client.account.start() }
         .task(id: client.ready && scene == .active) {
             if client.ready && scene == .active { await client.directory.watch {} }

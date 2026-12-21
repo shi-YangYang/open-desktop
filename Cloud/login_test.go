@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,9 +29,12 @@ func (m dingExchange) RoundTrip(r *http.Request) (*http.Response, error) {
 		m.t.Error("unexpected DingTalk exchange")
 		return nil, io.ErrUnexpectedEOF
 	}
-	org := testCorp
-	if form["code"] != "granted" {
-		org = "dingOther"
+	org := "dingOther"
+	switch form["code"] {
+	case "granted":
+		org = testCorp
+	case "missing-enterprise":
+		org = ""
 	}
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"expireIn":7200,"accessToken":"private-provider-value","corpId":"` + org + `"}`))}, nil
 }
@@ -104,7 +108,7 @@ func (c *loginTest) enable() {
 // Exercise a complete browser round trip against a local, controlled provider.
 func (c *loginTest) authorize(code string) string {
 	c.t.Helper()
-	w := c.call("POST", "/v1/auth/dingtalk/start", "", "", "", nil, 200)
+	w := c.call("POST", "/v1/auth/dingtalk/start", `{"port":54321}`, "", "", nil, 200)
 	var start struct {
 		URL, Proof string
 		TTL        int64 `json:"ttlMs"`
@@ -126,19 +130,27 @@ func (c *loginTest) authorize(code string) string {
 		next.Query().Get("redirect_uri") != "https://relay.example.invalid"+callbackPath {
 		c.t.Fatal("bad OAuth redirect")
 	}
-	path := callbackPath + "?state=" + next.Query().Get("state") + "&authCode=" + code
+	// Only the provider response counts; the callback query cannot assert membership.
+	path := callbackPath + "?state=" + next.Query().Get("state") + "&authCode=" + code + "&corpId=" + testCorp
 	c.call("GET", path, "", "", "", nil, 403)
 	if code != "granted" {
-		c.call("GET", path, "", "", "", browser, 403)
+		page := c.call("GET", path, "", "", "", browser, 403)
+		if !strings.Contains(page.Body.String(), "企业不匹配") || strings.Contains(page.Body.String(), "ticket=") {
+			c.t.Fatal("unexpected enterprise denial")
+		}
+		c.call("POST", "/v1/auth/dingtalk/finish", `{"ticket":"`+secret()+`"}`, start.Proof, "", nil, 410)
 		return ""
 	}
-	w = c.call("GET", path, "", "", "", browser, 200)
+	w = c.call("GET", path, "", "", "", browser, 303)
 	c.call("GET", path, "", "", "", browser, 403)
-	pin := regexp.MustCompile(`<b>([0-9]{8})</b>`).FindStringSubmatch(w.Body.String())
-	if pin == nil {
-		c.t.Fatal("missing confirmation code")
+	back, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || back.Scheme != "http" || back.Host != "127.0.0.1:54321" || back.Path != "/dingtalk/return" ||
+		back.Query().Get("state") != u.Query().Get("request") || len(back.Query().Get("ticket")) != 43 ||
+		strings.Contains(back.String(), start.Proof) || strings.Contains(w.Body.String(), "确认码") {
+		c.t.Fatal("invalid browser handoff")
 	}
-	body := `{"pin":"` + pin[1] + `"}`
+	body := `{"ticket":"` + back.Query().Get("ticket") + `"}`
+	c.call("POST", "/v1/auth/dingtalk/finish", `{"ticket":"`+secret()+`"}`, start.Proof, "", nil, 403)
 	c.call("POST", "/v1/auth/dingtalk/finish", body, secret(), "", nil, 410)
 	w = c.call("POST", "/v1/auth/dingtalk/finish", body, start.Proof, "", nil, 200)
 	c.call("POST", "/v1/auth/dingtalk/finish", body, start.Proof, "", nil, 410)
@@ -150,6 +162,82 @@ func (c *loginTest) authorize(code string) string {
 		c.t.Fatal("invalid lease")
 	}
 	return result.Token
+}
+
+func TestMobileLoginAndEnterpriseChange(t *testing.T) {
+	c := newLoginTest(t)
+	admin := c.call("POST", "/v1/admin/login", "", c.admin, "", nil, 204).Result().Cookies()[0]
+	setCorp := func(id string) {
+		c.call("POST", "/v1/admin/dingtalk", `{"enabled":true,"corpId":"`+id+`"}`, "", "", admin, 204)
+	}
+	setCorp(testCorp)
+	const start = "/v1/auth/dingtalk/start"
+	const finish = "/v1/auth/dingtalk/finish"
+	for _, raw := range []string{"", `{"port":80}`, `{"mobile":true,"port":50000}`, `{"returnTo":"https://example.invalid"}`} {
+		c.call("POST", start, raw, "", "", nil, 400)
+	}
+	begin := func(wantCorp string) (string, string, *http.Cookie) {
+		t.Helper()
+		var info struct{ URL, Proof, ReturnTo string }
+		res := c.call("POST", start, `{"mobile":true}`, "", "", nil, 200)
+		if json.Unmarshal(res.Body.Bytes(), &info) != nil || info.ReturnTo != "app.spark-sharkode.mobile://dingtalk/return" {
+			t.Fatal("wrong mobile route")
+		}
+		u, _ := url.Parse(info.URL)
+		page := c.call("GET", u.RequestURI(), "", "", "", nil, 302)
+		loc, _ := url.Parse(page.Header().Get("Location"))
+		if loc.Query().Get("corpId") != wantCorp {
+			t.Fatal("wrong admin CorpId in OAuth request")
+		}
+		c.call("POST", finish, `{"ticket":"`+secret()+`"}`, info.Proof, "", nil, 403)
+		return info.Proof, callbackPath + "?code=granted&state=" + loc.Query().Get("state"), page.Result().Cookies()[0]
+	}
+	receive := func() (string, string) {
+		t.Helper()
+		proof, path, cookie := begin(testCorp)
+		page := c.call("GET", path, "", "", "", cookie, 200)
+		anchor := regexp.MustCompile(`<a href="([^"]+)"`).FindStringSubmatch(page.Body.String())
+		if anchor == nil || strings.Contains(page.Body.String(), proof) || strings.Contains(page.Body.String(), "确认码") {
+			t.Fatal("mobile return link missing or unsafe")
+		}
+		urlString := html.UnescapeString(anchor[1])
+		target, err := url.Parse(urlString)
+		if err != nil || !strings.HasPrefix(urlString, "app.spark-sharkode.mobile://dingtalk/return?state=") ||
+			!strings.Contains(html.UnescapeString(page.Body.String()), "0;url="+urlString) ||
+			len(target.Query().Get("ticket")) != 43 {
+			t.Fatal("mobile return path or refresh is invalid")
+		}
+		return proof, `{"ticket":"` + target.Query().Get("ticket") + `"}`
+	}
+	// A completed browser approval is not itself an application login.
+	// Once its short handoff expires the user must authorize again.
+	proof, body := receive()
+	pending := c.g.login.pending[digest(proof)]
+	if pending == nil || time.Until(pending.authorizedUntil) > time.Minute {
+		t.Fatal("missing or overlong handoff")
+	}
+	pending.authorizedUntil = time.Now().Add(-time.Second)
+	c.call("POST", finish, body, proof, "", nil, 410)
+	if len(c.g.login.leases) != 0 || len(c.g.login.pending) != 0 {
+		t.Fatal("expired approval must not create or retain a login")
+	}
+	proof, body = receive()
+	var result struct{ Token string }
+	ready := c.call("POST", finish, body, proof, "", nil, 200)
+	if json.Unmarshal(ready.Body.Bytes(), &result) != nil || result.Token == "" {
+		t.Fatal("no lease")
+	}
+	proof, body = receive()
+	_, inFlight, cookie := begin(testCorp)
+	setCorp("dingCompany02")
+	c.call("POST", finish, body, proof, "", nil, 410)
+	c.call("GET", inFlight, "", "", "", cookie, 403)
+	c.call("POST", "/v1/auth/heartbeat", "", result.Token, "", nil, 401)
+	_, mismatch, cookie := begin("dingCompany02")
+	c.call("GET", mismatch+"&corpId=dingCompany02", "", "", "", cookie, 403)
+	if len(c.g.login.leases) != 0 || len(c.g.login.pending) != 0 {
+		t.Fatal("old enterprise still authorized")
+	}
 }
 
 func TestLoginPolicy(t *testing.T) {
@@ -202,7 +290,7 @@ func TestDingTalkApplicationSettings(t *testing.T) {
 	const setup = `{"enabled":false,"corpId":"dingCompany01","clientId":"mock-app","clientSecret":"mock-app-secret","publicUrl":"https://relay.example.invalid/"}`
 	c.call("POST", endpoint, setup, "", "", nil, 401)
 	c.call("POST", endpoint, setup, "", "", session, 204)
-	c.call("POST", "/v1/auth/dingtalk/start", "", "", "", nil, 409)
+	c.call("POST", "/v1/auth/dingtalk/start", `{"port":54321}`, "", "", nil, 409)
 	overview := c.call("GET", "/v1/admin/overview", "", "", "", session, 200)
 	if !strings.Contains(overview.Body.String(), `"hasClientSecret":true`) || strings.Contains(overview.Body.String(), `"clientSecret":`) {
 		t.Fatal("expected a secret-presence indicator only")
@@ -226,7 +314,7 @@ func TestDingTalkApplicationSettings(t *testing.T) {
 		t.Fatal("application details exposed to clients")
 	}
 	token := c.authorize("granted")
-	c.call("POST", "/v1/auth/dingtalk/start", "", "", "", nil, 200)
+	c.call("POST", "/v1/auth/dingtalk/start", `{"port":54321}`, "", "", nil, 200)
 	revision, scope := c.g.login.revision, c.g.login.policy.tag()
 	const rotate = `{"enabled":true,"corpId":"dingCompany01","clientSecret":"replacement-secret"}`
 	c.call("POST", endpoint, rotate, "", "", session, 204)
@@ -322,6 +410,7 @@ func TestLoginFlow(t *testing.T) {
 	c := newLoginTest(t)
 	c.enable()
 	c.authorize("wrong-enterprise")
+	c.authorize("missing-enterprise")
 	if len(c.g.login.leases) != 0 {
 		t.Fatal("wrong enterprise accepted")
 	}

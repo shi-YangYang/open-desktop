@@ -15,11 +15,17 @@
         <service android:name=".PausedSession" android:exported="false"
             android:foregroundServiceType="shortService"/>
         <activity android:name=".PairScanner" android:exported="false"/>
-        <activity android:name=".Main" android:enableOnBackInvokedCallback="false" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize"
+        <activity android:name=".Main" android:enableOnBackInvokedCallback="false" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="app.spark-sharkode.mobile" android:host="dingtalk" android:path="/return"/>
             </intent-filter>
         </activity>
     </application>

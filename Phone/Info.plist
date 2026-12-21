@@ -8,6 +8,10 @@
 <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
 <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>app.spark-sharkode.mobile.dingtalk</string>
+<key>CFBundleURLSchemes</key><array><string>app.spark-sharkode.mobile</string></array>
+</dict></array>
 <key>UILaunchScreen</key><dict/>
 <key>NSCameraUsageDescription</key><string>扫描电脑端生成的一次性配对码。</string>
 <key>NSLocalNetworkUsageDescription</key><string>与已配对的电脑建立局域网直连。</string>

@@ -11,6 +11,8 @@ import (
 	"testing/iotest"
 	"testing/synctest"
 	"time"
+
+	"spark-sharkode/internal/dinglogin"
 )
 
 type heartbeatStub func(*http.Request) *http.Response
@@ -144,46 +146,29 @@ func TestLivePolicySwitch(t *testing.T) {
 	})
 }
 
-func TestConfirmationDeadline(t *testing.T) {
-	for _, tt := range []struct {
-		name, field, op string
-		window          time.Duration
-	}{
-		{"shorter", `,"ttlMs":90000`, "status", 90 * time.Second},
-		{"legacy", "", "confirm", 5 * time.Minute},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				before := httpClient
-				defer func() { httpClient = before }()
-				a := NewAccount()
-				defer a.Close()
-				a.server, a.phase = "https://fixture.invalid", "login"
-				began := time.Now()
-				httpClient = &http.Client{Transport: heartbeatStub(func(r *http.Request) *http.Response {
-					if r.URL.Path != "/v1/auth/dingtalk/start" {
-						t.Fatal("stale confirmation reached the network")
-					}
-					time.Sleep(2 * time.Second)
-					data := fmt.Sprintf(`{"url":"%s/v1/auth/dingtalk/authorize?request=%s","proof":%q%s}`, a.server, strings.Repeat("x", 43), strings.Repeat("y", 43), tt.field)
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}
-				})}
-				var view struct {
-					Phase, URL, Error           string
-					ConfirmExpiresAt, ExpiresAt int64
-				}
-				if json.Unmarshal([]byte(a.Action("login", "")), &view) != nil || view.Phase != "confirm" || view.URL == "" || view.ExpiresAt != 0 || view.ConfirmExpiresAt != began.Add(tt.window).Unix() {
-					t.Fatal("wrong display deadline")
-				}
-				time.Sleep(tt.window - 2*time.Second - time.Millisecond)
-				if a.Action("status", "") == "" || a.phase != "confirm" {
-					t.Fatal("request ended early")
-				}
-				time.Sleep(time.Millisecond)
-				if json.Unmarshal([]byte(a.Action(tt.op, "")), &view) != nil || view.Phase != "login" || view.URL != "" || view.ConfirmExpiresAt != 0 || view.Error != confirmationExpired.Error() || a.proof != "" {
-					t.Fatal("expired confirmation must return to the login page")
-				}
-			})
-		})
+func TestLoginReturnDeadline(t *testing.T) {
+	before := httpClient
+	defer func() { httpClient = before }()
+	a := NewAccount()
+	defer a.Close()
+	a.server, a.phase = "https://fixture.invalid", "login"
+	httpClient = &http.Client{Transport: heartbeatStub(func(r *http.Request) *http.Response {
+		var start dinglogin.Start
+		if r.URL.Path != "/v1/auth/dingtalk/start" || json.NewDecoder(r.Body).Decode(&start) != nil || start.Port < 1024 {
+			t.Fatal("expected a desktop browser launch")
+		}
+		id := encoding.EncodeToString(make([]byte, 32))
+		data := fmt.Sprintf(`{"url":"%s/v1/auth/dingtalk/authorize?request=%s","proof":%q,"ttlMs":90000,"returnTo":%q}`, a.server, id, id, start.Endpoint())
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}
+	})}
+	var view struct{ Phase, URL, Error string }
+	beforeStart := time.Now()
+	if json.Unmarshal([]byte(a.Action("login", "")), &view) != nil || view.Phase != "authorizing" || view.URL == "" || a.expires.Before(beforeStart.Add(90*time.Second)) || a.expires.After(time.Now().Add(90*time.Second)) {
+		t.Fatal("wrong authorization window")
+	}
+	pending := a.ctx
+	a.expires = time.Now().Add(-time.Second)
+	if json.Unmarshal([]byte(a.Action("status", "")), &view) != nil || view.Phase != "login" || view.URL != "" || view.Error != authorizationExpired.Error() || a.proof != "" || a.returnURL != "" || pending.Err() == nil {
+		t.Fatal("expired login must release the callback and return to login")
 	}
 }

@@ -119,8 +119,7 @@ final class PhoneClient: ObservableObject {
         var data: [String:Any] = [
             "phase":phase, "fixed":account.fixed, "busy":account.busy,
             "offline":false, "signedIn":account.state.authenticated, "retrying":account.state.retrying,
-            "error":account.message, "canScan":Scanner.supported,
-            "confirmExpiresAt":account.state.confirmExpiresAt
+            "error":account.message, "canScan":Scanner.supported
         ]
         if account.ready {
             data["tabs"] = sessionList.map { ["id":$0.id, "title":$0.label] }
@@ -178,7 +177,7 @@ final class PhoneClient: ObservableObject {
         if op == "logout", sessionList.isEmpty { account.signOut(); return }
         if !account.ready {
             if op == "login" { login(value) }
-            if op == "retryLogin" && account.state.phase == "confirm" {
+            if op == "cancelLogin" && account.state.phase == "authorizing" {
                 Task { await account.run("cancel") }
             }
             return
@@ -229,10 +228,13 @@ final class PhoneClient: ObservableObject {
                     account.address = account.fixed ? account.bundled : input
                 }
                 url = await account.run("connect",account.address)
-            case "confirm": url = await account.run("confirm",input)
-            default: url = await account.run("login")
+            case "login": url = await account.run("login")
+            default: return
             }
-            if let url { UIApplication.shared.open(url) }
+            if let url, !(await UIApplication.shared.open(url)) {
+                await account.run("cancel")
+                account.message = "无法打开浏览器，请重新登录。"
+            }
         }
     }
 

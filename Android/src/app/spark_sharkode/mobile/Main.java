@@ -70,8 +70,17 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         EditText v=new EditText(this);v.setHint(hint);v.setSingleLine();v.setSaveEnabled(false);return v;
     }
 
+    // A browser return can only complete a request from this running app.
+    // Do not pass it to the React bridge or persist it as a navigation intent.
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        if(Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData()!=null)
+            access.loginReturn(intent.getDataString());
+    }
+
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        if(Intent.ACTION_VIEW.equals(getIntent().getAction()))getIntent().setData(null);
         canScan=PairScanner.available();
         root=column();
         root.setBackgroundColor(ClientStyle.CANVAS);
@@ -142,7 +151,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         }
         if(!access.ready()){
             if(op.equals("login"))access.submit(value);
-            if(op.equals("retryLogin"))access.retryLogin();
+            if(op.equals("cancelLogin"))access.cancelLogin();
             return;
         }
         if(op.equals("tab")||op.equals("rename")){
