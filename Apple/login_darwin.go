@@ -4,6 +4,7 @@ package main
 
 /*
 #cgo LDFLAGS: -framework Security -framework Foundation
+#cgo ios LDFLAGS: -framework LocalAuthentication
 #include <stdlib.h>
 char *sparkReadLogin(const char *key);
 void sparkWriteLogin(const char *key, const char *value);

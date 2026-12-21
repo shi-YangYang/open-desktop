@@ -18,12 +18,11 @@ type LoginStore struct{}
 func secret(op, key, value string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	args := []string{op}
-	if op == "store" {
-		args = append(args, "--label=Open Desktop")
+	script, err := source.ReadFile("vault.py")
+	if err != nil {
+		return ""
 	}
-	args = append(args, "application", "spark-sharkode", "origin", key)
-	cmd := exec.CommandContext(ctx, "/usr/bin/secret-tool", args...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", string(script), op, key)
 	cmd.Stdin = strings.NewReader(value)
 	b, err := cmd.Output()
 	if err != nil {

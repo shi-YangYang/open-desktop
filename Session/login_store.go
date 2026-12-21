@@ -9,7 +9,7 @@ import (
 
 // LoginStore is implemented by the OS credential store, never the web panel.
 // The key is scoped to an HTTPS origin. An empty value removes that login.
-// An unavailable vault must behave as an empty one, with no plaintext fallback.
+// Never prompt to unlock a vault. If unavailable, return empty without a plaintext fallback.
 type LoginStore interface {
 	ReadLogin(key string) string
 	WriteLogin(key, value string)
