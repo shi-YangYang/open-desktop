@@ -8,7 +8,7 @@ function status(row: Device, stale: boolean) {
   if (stale) return '状态更新中…';
   if (!row.enabled) return '已停用';
   if (!row.online && !row.connected) return '离线';
-  return [row.connected ? '已连接' : '在线', !row.control && '仅查看', row.canReturn && '免验证码']
+  return [row.connected ? '已连接' : '在线', !row.control && '仅查看']
     .filter(Boolean).join(' · ');
 }
 
