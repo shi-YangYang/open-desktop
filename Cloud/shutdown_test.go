@@ -20,7 +20,7 @@ func TestRelayShutdown(t *testing.T) {
 	defer srv.Close()
 	join := func(role, token string) *websocket.Conn {
 		path := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/preview/" + p.id + "/" + p.session + "/" + role
-		c, _, err := websocket.DefaultDialer.Dial(path, http.Header{"Authorization": {"Bearer " + token}})
+		c, _, err := websocket.DefaultDialer.Dial(path, previewHeaders(token))
 		if err != nil {
 			t.Fatal(err)
 		}

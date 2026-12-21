@@ -165,7 +165,6 @@ private final class MacDriver {
                 }
                 continue
             }
-            let direct = budget.direct != 0
             let started = ContinuousClock.now
             // A transient VideoToolbox failure must not leave this session
             // on still images forever. Explicit JPEG stays in that mode.
@@ -173,13 +172,10 @@ private final class MacDriver {
             var samples: [(DesktopFrame,FrameContext)] = []
             if !jpeg {
                 do {
-                    samples = try await PeerCapture.$mediaTrack.withValue(direct) {
-                        try await PeerCapture.$relayBitrate.withValue(direct ? nil : PeerCapture.picture.bitrate(Int(budget.bitrate))) {
-                            try await PeerCapture.$compactVideo.withValue(!direct) {
-                                try await PeerCapture.$refreshVideo.withValue(budget.keyframe != 0) {
-                                    try await desktop.readingFrames(window:target,after:cursor,video:true)
-                                }
-                            }
+                    let rate = PeerCapture.picture.bitrate(Int(budget.bitrate))
+                    samples = try await PeerCapture.$relayBitrate.withValue(rate) {
+                        try await PeerCapture.$refreshVideo.withValue(budget.keyframe != 0) {
+                            try await desktop.readingFrames(window:target,after:cursor,video:true)
                         }
                     }
                 } catch {

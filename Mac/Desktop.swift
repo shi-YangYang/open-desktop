@@ -300,13 +300,11 @@ final class MacDesktop: DesktopIO {
 
     private func retireCapture() {
         captureRevision &+= 1
-        openingStream?.cancelOpening()
         openingStream = nil
         releaseReading?.cancel()
         releaseReading = nil
         streamDisplay = nil
         if let old = readingStream {
-            old.cancelOpening()
             let prior = stoppingReading
             stoppingReading = Task { await prior?.value; await old.stop() }
             readingStream = nil
@@ -406,7 +404,6 @@ final class MacDesktop: DesktopIO {
                 retireCapture()
                 return []
             }
-            if let error = stream.activationError { retireCapture(); throw error }
             if samples.isEmpty, after > 0, stream.expired(after:after) {
                 retireCapture()
                 return []
@@ -427,7 +424,6 @@ final class MacDesktop: DesktopIO {
         keepReading()
         let samples = await stream.nextSamples(after:after)
         guard readingStream === stream, !Task.isCancelled else { throw CancellationError() }
-        if let error = stream.activationError { retireCapture(); throw error }
         let (bounds, title) = try stream.windowMetadata {
             try geometry(window.windowID, pid: app.processID)
         }

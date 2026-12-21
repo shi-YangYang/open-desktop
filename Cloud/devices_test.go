@@ -71,7 +71,7 @@ func pairWithReconnect(t *testing.T, reconnect bool) *deviceFixture {
 		t.Fatal(e)
 	}
 	defer host.Close()
-	viewer, e := f.viewer.OpenViewer(host.Invite(), true)
+	viewer, e := f.viewer.OpenViewer(host.Invite())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -118,7 +118,7 @@ func (f *deviceFixture) request() (string, chan answerResult, *session.DeviceCal
 
 func (f *deviceFixture) requestWithCode(code string) (string, chan answerResult, *session.DeviceCall) {
 	f.t.Helper()
-	call, e := f.viewer.RequestDeviceWithCode(f.device, true, code)
+	call, e := f.viewer.RequestDeviceWithCode(f.device, code)
 	if e != nil {
 		f.t.Fatal(e)
 	}
@@ -236,7 +236,7 @@ func TestRememberedDeviceApproval(t *testing.T) {
 	if entry == nil || entry.view(time.Now()).HostOnline {
 		t.Fatal("presence persisted across restart")
 	}
-	if _, e = f.host.RequestDevice(f.device, true); e == nil {
+	if _, e = f.host.RequestDevice(f.device); e == nil {
 		t.Fatal("role escalation")
 	}
 	req, done, _ := f.request()

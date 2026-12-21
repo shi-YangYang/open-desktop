@@ -146,7 +146,7 @@ func numberKey(private *ecdh.PrivateKey, public string, g grant, host bool) ([32
 
 // OpenNumber never takes a URL from the caller. Use only the selected account
 // origin, with the same login expiry and cancellation as an invitation.
-func (a *Account) OpenNumber(number, password string, relayOnly bool) (*Link, error) {
+func (a *Account) OpenNumber(number, password string) (*Link, error) {
 	number = strings.ReplaceAll(strings.TrimSpace(number), " ", "")
 	if !paircode.Number(number) {
 		return nil, errors.New("请输入 9 位设备代码")
@@ -180,5 +180,5 @@ func (a *Account) OpenNumber(number, password string, relayOnly bool) (*Link, er
 	if err != nil {
 		return nil, err
 	}
-	return access.protect(start(endpoint, reply.grant, key, "", relayOnly)), nil
+	return access.protect(start(endpoint, reply.grant, key, "")), nil
 }

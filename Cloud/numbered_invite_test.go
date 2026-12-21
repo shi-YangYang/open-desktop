@@ -67,16 +67,16 @@ func TestNumberedEnterprisePairing(t *testing.T) {
 	if err := host.ChangePassword(""); err != nil || host.ConnectionPassword() == old {
 		t.Fatal("rotation", err)
 	}
-	if _, err := f.viewer.OpenNumber(number, old, true); err == nil {
+	if _, err := f.viewer.OpenNumber(number, old); err == nil {
 		t.Fatal("previous password accepted")
 	}
 	if err := host.ChangePassword("0042"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.viewer.OpenNumber(number, "42", true); err == nil {
+	if _, err := f.viewer.OpenNumber(number, "42"); err == nil {
 		t.Fatal("lost leading zeroes")
 	}
-	viewer, err := f.viewer.OpenNumber(number[:3]+" "+number[3:6]+" "+number[6:], "0042", true)
+	viewer, err := f.viewer.OpenNumber(number[:3]+" "+number[3:6]+" "+number[6:], "0042")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,10 +89,10 @@ func TestNumberedEnterprisePairing(t *testing.T) {
 	if host.ChangePassword("0055") == nil {
 		t.Fatal("claimed room refreshed")
 	}
-	if _, err = f.viewer.OpenViewer(qr, true); err == nil {
+	if _, err = f.viewer.OpenViewer(qr); err == nil {
 		t.Fatal("reused QR")
 	}
-	if _, err = f.viewer.OpenNumber(number, "0042", true); err == nil {
+	if _, err = f.viewer.OpenNumber(number, "0042"); err == nil {
 		t.Fatal("reused password")
 	}
 	done := make(chan error, 1)
@@ -189,14 +189,14 @@ func TestGuestRegistrationAndQR(t *testing.T) {
 		}
 	}
 	pin := again.ConnectionPassword()
-	viewer, err := f.viewer.OpenViewer(again.Invite(), true)
+	viewer, err := f.viewer.OpenViewer(again.Invite())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer viewer.Close()
 	next(t, again, "connected")
 	next(t, viewer, "connected")
-	if _, err = f.viewer.OpenNumber(again.DeviceNumber(), pin, true); err == nil {
+	if _, err = f.viewer.OpenNumber(again.DeviceNumber(), pin); err == nil {
 		t.Fatal("claimed QR still allowed PIN")
 	}
 	t.Log("guest activation required once, registration persisted, QR consumed the same invitation")

@@ -21,7 +21,7 @@ export function Metrics({ data }: { data: Overview }) {
         <Value text={uptime(data)} />
       </div>
       <div className="card metric">
-        <dt title="仅统计本次服务启动后的中转流量，不含直连数据">本次中转流量 <span><ArrowDownUp size={19} aria-hidden /></span></dt>
+        <dt title="仅统计本次服务启动后的中转流量">本次中转流量 <span><ArrowDownUp size={19} aria-hidden /></span></dt>
         <Value text={bytes(data.toViewer + data.toHost)} />
       </div>
       <div className="card metric">

@@ -45,7 +45,7 @@ struct ClientWorkspace: View {
                     DevicesPane(compact:false,locked:locked) { row,code in
                         guard !locked, let viewer = tabs.items.first(where: { $0.id == tabs.selected })?.model else { return }
                         page = .home
-                        viewer.connect(code,onlyRelay:connection.relayOnly,device:row)
+                        viewer.connect(code,device:row)
                     } accept: { row, options in
                         guard !locked else {return}
                         page = .home

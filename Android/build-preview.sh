@@ -20,8 +20,7 @@ mkdir -p "$cache/bin"
 bash Mobile/prepare.sh
 GOBIN="$PWD/$cache/bin" go install golang.org/x/mobile/cmd/{gomobile,gobind}
 export PATH="$PWD/$cache/bin:$PATH"
-# The upstream Android interface enumerator (anet) needs access to net.zoneCache.
-gomobile bind -target=android/arm64 -androidapi 28 -ldflags="-checklinkname=0 -s -w $relay" \
+gomobile bind -target=android/arm64 -androidapi 28 -ldflags="-s -w $relay" \
   -o "$cache/session.aar" ./Session
 gradle=Mobile/android
 "$gradle/gradlew" -p "$gradle" :app:assembleRelease --console=plain \

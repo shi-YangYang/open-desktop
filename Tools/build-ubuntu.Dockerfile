@@ -14,7 +14,6 @@ COPY --from=rust /usr/local/cargo /usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo CARGO_NET_RETRY=6 PATH=/usr/local/go/bin:/usr/local/cargo/bin:$PATH
 WORKDIR /src
 COPY go.mod go.sum ./
-COPY Peer/pionice/go.mod Peer/pionice/go.sum ./Peer/pionice/
 RUN --mount=type=cache,id=spark-sharkode-modules,target=/root/go/pkg/mod go mod download
 COPY . .
 ARG PROFILE=release

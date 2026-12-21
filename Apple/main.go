@@ -9,7 +9,7 @@ package main
 typedef struct { char *value; char *error; } SparkUpdateResult;
 typedef struct { uintptr_t handle; char *error; } SparkResult;
 typedef struct { char *kind; char *body; void *data; int count; } SparkEvent;
-typedef struct { int direct; int bitrate; int wantsFrame; int keyframe; } SparkBudget;
+typedef struct { int bitrate; int wantsFrame; int keyframe; } SparkBudget;
 */
 import "C"
 import (
@@ -44,13 +44,13 @@ func SparkHost(address, key *C.char) C.SparkResult {
 }
 
 //export SparkNumberViewer
-func SparkNumberViewer(number, password *C.char, only C.int) C.SparkResult {
-	return result(account.OpenNumber(C.GoString(number), C.GoString(password), only != 0))
+func SparkNumberViewer(number, password *C.char) C.SparkResult {
+	return result(account.OpenNumber(C.GoString(number), C.GoString(password)))
 }
 
 //export SparkViewer
-func SparkViewer(link *C.char, only C.int) C.SparkResult {
-	return result(account.OpenViewer(C.GoString(link), only != 0))
+func SparkViewer(link *C.char) C.SparkResult {
+	return result(account.OpenViewer(C.GoString(link)))
 }
 
 func message(err error) *C.char {
@@ -116,8 +116,8 @@ func SparkAnswerDevice(id, request *C.char, automatic C.int) C.SparkResult {
 }
 
 //export SparkDeviceRequest
-func SparkDeviceRequest(id, code *C.char, only C.int) C.SparkResult {
-	c, err := account.RequestDeviceWithCode(C.GoString(id), only != 0, C.GoString(code))
+func SparkDeviceRequest(id, code *C.char) C.SparkResult {
+	c, err := account.RequestDeviceWithCode(C.GoString(id), C.GoString(code))
 	if err != nil {
 		return C.SparkResult{error: C.CString(err.Error())}
 	}
@@ -233,9 +233,6 @@ func SparkSend(n C.uintptr_t, kind, body *C.char, p unsafe.Pointer, count C.int)
 func SparkReadBudget(n C.uintptr_t) C.SparkBudget {
 	l := lookup(n)
 	v := C.SparkBudget{bitrate: C.int(l.Bitrate())}
-	if l.Direct() {
-		v.direct = 1
-	}
 	if l.WantsFrame() {
 		v.wantsFrame = 1
 	}

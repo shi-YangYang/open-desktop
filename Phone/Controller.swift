@@ -60,7 +60,7 @@ final class Viewer: ObservableObject {
         }
     }
 
-    func connect(_ text:String, onlyRelay:Bool, name:String = "", device:DeviceRow? = nil, number:String = "") {
+    func connect(_ text:String, name:String = "", device:DeviceRow? = nil, number:String = "") {
         guard !active else { return }
         #if os(macOS)
         tabLabel.begin(device?.name ?? "")
@@ -71,9 +71,9 @@ final class Viewer: ObservableObject {
         task = Task {
             do {
                 let link:Transport
-                if let device { link = try await Transport.request(device.id,onlyRelay:onlyRelay,code:text) }
-                else if !number.isEmpty { link = try await Transport.numbered(number,password:text,onlyRelay:onlyRelay) }
-                else { link = try await Transport.viewer(text,onlyRelay:onlyRelay) }
+                if let device { link = try await Transport.request(device.id,code:text) }
+                else if !number.isEmpty { link = try await Transport.numbered(number,password:text) }
+                else { link = try await Transport.viewer(text) }
                 var pendingName = name
                 guard !Task.isCancelled else {link.close();return}
                 socket = link
@@ -146,7 +146,7 @@ final class Viewer: ObservableObject {
                     case "receipt":
                         if let reason = try event.decode(Receipt.self).reason {error = reason}
                     case "problem": pausePicture(event.body)
-                    case "frame","directFrame":
+                    case "frame":
                         await display(event,from:link)
                     default: break
                     }
@@ -206,8 +206,7 @@ final class Viewer: ObservableObject {
                 #endif
                 image = picture
                 current = info
-                let route = event.kind == "directFrame" ? "直连" : "中转"
-                let label = "\(route) · \(picture.width) × \(picture.height)"
+                let label = "中转 · \(picture.width) × \(picture.height)"
                 if status != label {status = label}
                 try await link.send("shown",info.id.uuidString)
             } else {
@@ -431,7 +430,7 @@ struct Controller: View {
                 if !model.readOnly && !model.inputPaused && !focusPicture {inputBar.disabled(model.image == nil)}
             } else {
                 DesktopHome(link:$link,connect:connect) { row,code in
-                    model.connect(code,onlyRelay:connection.relayOnly,device:row)
+                    model.connect(code,device:row)
                 }
             }
             if !model.error.isEmpty {
@@ -467,7 +466,7 @@ struct Controller: View {
 
     private func connect() {
         guard connection.validName else {return}
-        model.connect(link,onlyRelay:connection.relayOnly,name:connection.displayName)
+        model.connect(link,name:connection.displayName)
         link = ""
     }
 

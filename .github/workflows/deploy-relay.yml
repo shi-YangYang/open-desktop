@@ -36,7 +36,7 @@ jobs:
           go mod verify
           go test -race ./Cloud/... ./Update
           bash Tools/deploy/package.sh
-      - name: Update relay, STUN, downloads and admin console
+      - name: Update relay, downloads and admin console
         env:
           SPARK_SHARKODE_PUBLIC_URL: ${{ vars.SPARK_SHARKODE_PUBLIC_URL }}
           RELAY_SSH_USER: ${{ vars.RELAY_SSH_USER }}

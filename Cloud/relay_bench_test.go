@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/gorilla/websocket"
 	"io"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -22,7 +21,7 @@ func BenchmarkRelayFrame(b *testing.B) {
 			defer srv.Close()
 			base := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/preview/" + fixtureID + "/" + fixtureID + "/"
 			dial := func(role, tok string) *websocket.Conn {
-				c, _, err := websocket.DefaultDialer.Dial(base+role, http.Header{"Authorization": []string{"Bearer " + tok}})
+				c, _, err := websocket.DefaultDialer.Dial(base+role, previewHeaders(tok))
 				if err != nil {
 					b.Fatal(err)
 				}

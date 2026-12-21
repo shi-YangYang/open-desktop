@@ -6,7 +6,6 @@ import { SourcePicker } from './SourcePicker'
 import { TrendPanel } from './TrendPanel'
 
 export type ViewerRequest = { link: string; bindName: string } | { number: string; password: string; bindName: string } | { device: string; code?: string }
-type Connection = ViewerRequest & { relayOnly: boolean }
 type AuxMessage =
   | {
       type: 'hello'
@@ -26,7 +25,7 @@ type AuxMessage =
 type Quality = { type: 'tune'; quality: string; edge: number; fps: number; codec: string }
 type QualityForm = HTMLFormElement & { elements: Record<'fps' | 'quality' | 'edge' | 'codec', HTMLSelectElement> }
 type Header = { id: string; instance: string; source: string; codec: 'jpeg' | 'avc'; avcParameterSets?: string[] }
-type Frame = { meta: Header; direct: boolean; id: number; generation: number }
+type Frame = { meta: Header; id: number; generation: number }
 type Point = [number, number]
 type Pointer = { id: number; x: number; y: number }
 
@@ -166,7 +165,7 @@ export class Viewer {
 
   constructor(
     root: HTMLElement,
-    request: Connection | null,
+    request: ViewerRequest | null,
     done: (reason: string) => void,
     confirmClipboard: (viewer: Viewer) => void,
   ) {
@@ -535,7 +534,7 @@ export class Viewer {
   // drop an encoded reference. Bound the hold on slow/hidden displays.
   present(picture: VideoFrame, item: Frame) {
     if (this.closed || this.generation !== item.generation) return
-    if (item.direct || document.hidden || !picture.clone) {
+    if (document.hidden || !picture.clone) {
       this.cancelPresentation()
       this.draw(picture, item)
       return
@@ -561,7 +560,7 @@ export class Viewer {
     })
   }
   draw(picture: ImageBitmap | VideoFrame, item: Frame) {
-    const { meta, direct, id, generation } = item
+    const { meta, id, generation } = item
     if (this.closed || this.generation !== generation) return
     if (id > this.lastDrawn || !this.lastDrawn) {
       const w = 'displayWidth' in picture ? picture.displayWidth : picture.width
@@ -582,15 +581,14 @@ export class Viewer {
       this.canvas.hidden = false
       if (first || resize) this.placePicture()
       if (first) this.updateViewControls()
-      const label = [direct ? 'P2P 直连' : '中转', w + ' × ' + h, meta.codec === 'avc' ? 'H.264' : 'JPEG'].join(' · ')
+      const label = ['中转', w + ' × ' + h, meta.codec === 'avc' ? 'H.264' : 'JPEG'].join(' · ')
       if (this.transport.textContent !== label) this.transport.textContent = label
     } else this.send('seen', meta.id)
   }
   frame(buffer: ArrayBuffer) {
-    const header = new DataView(buffer),
-      len = header.getUint32(1)
-    if (len > 16384 || buffer.byteLength <= 5 + len) throw Error()
-    const meta: Header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 5, len)))
+    const len = new DataView(buffer).getUint32(0)
+    if (len > 16384 || buffer.byteLength <= 4 + len) throw Error()
+    const meta: Header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, len)))
     if (
       !this.online ||
       this.suspended ||
@@ -603,8 +601,8 @@ export class Viewer {
       return
     }
     const generation = this.generation
-    const item = { meta, direct: header.getUint8(0) === 1, id: ++this.clock, generation }
-    const bytes = new Uint8Array(buffer, 5 + len)
+    const item = { meta, id: ++this.clock, generation }
+    const bytes = new Uint8Array(buffer, 4 + len)
     const bad = () => {
       if (this.generation !== generation) return
       if (meta.codec === 'avc') this.software = true

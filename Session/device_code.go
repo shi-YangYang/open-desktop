@@ -49,11 +49,11 @@ func (a *Account) DeviceCode(id string) (string, error) {
 	return result.Code, nil
 }
 
-func (a *Account) RequestDeviceWithCode(id string, relayOnly bool, code string) (*DeviceCall, error) {
+func (a *Account) RequestDeviceWithCode(id string, code string) (*DeviceCall, error) {
 	if code != "" && !deviceCodeValid(code) {
 		return nil, errors.New("请输入 8 位设备验证码")
 	}
-	call, err := a.RequestDevice(id, relayOnly)
+	call, err := a.RequestDevice(id)
 	if err != nil {
 		return nil, err
 	}

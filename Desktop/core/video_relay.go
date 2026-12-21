@@ -18,14 +18,10 @@ type stillProfile struct {
 }
 
 func jpegProfile(mode string) stillProfile {
-	switch mode {
-	case "relay-low":
+	if mode == "relay-low" {
 		return stillProfile{edge: fullHDEdge, quality: 48}
-	case "relay-auto":
-		return stillProfile{edge: fullHDEdge, quality: 58}
-	default:
-		return stillProfile{edge: fullHDEdge, quality: 65}
 	}
+	return stillProfile{edge: fullHDEdge, quality: 58}
 }
 
 type capturePlan struct {
@@ -35,9 +31,9 @@ type capturePlan struct {
 
 // The optional native encoder cannot change rate without restarting.
 // Cross the relay-low threshold in place unless the actual rate change
-// also warrants a new GOP. A route switch is always independent.
-func (p capturePlan) needsRestart(direct bool, rate int) bool {
-	return direct != (p.mode == "direct") || rate <= p.bitrate*3/4 || rate > p.bitrate*3/2
+// also warrants a new GOP.
+func (p capturePlan) needsRestart(rate int) bool {
+	return rate <= p.bitrate*3/4 || rate > p.bitrate*3/2
 }
 
 // Filter before encoding, not after: AVC delta frames must keep their references.
@@ -46,9 +42,6 @@ func relayFilter(fps int) string {
 }
 
 func mode(l *session.Link) string {
-	if l.Direct() {
-		return "direct"
-	}
 	if l.Bitrate() < 1_500_000 {
 		return "relay-low"
 	}
@@ -75,7 +68,7 @@ func (h *host) stream(ctx context.Context, l *session.Link, epoch, target string
 			if ctx.Err() != nil {
 				return context.Canceled
 			}
-			if plan.needsRestart(l.Direct(), l.Bitrate()) {
+			if plan.needsRestart(l.Bitrate()) {
 				reconfigure = true
 				return context.Canceled
 			}
@@ -104,7 +97,6 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 	var sent, lastKey time.Time
 	var pace frameClock
 	var retry time.Time
-	var priorMode string
 	var avc bool
 	if h.codec != nil {
 		defer h.codec.reset()
@@ -112,7 +104,7 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 	for ctx.Err() == nil {
 		start := time.Now()
 		quality := mode(l)
-		fps := t.fps(captureFPS(quality, avc), avc)
+		fps := t.fps(captureFPS(avc), avc)
 		delay := time.Second / time.Duration(fps)
 		if l.WaitForFrame(40) {
 			if ctx.Err() != nil {
@@ -131,7 +123,7 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 			if len(data) == 0 {
 				return errors.New("画面为空。")
 			}
-			key := l.NeedsKeyframe() || (quality == "direct") != (priorMode == "direct")
+			key := l.NeedsKeyframe()
 			changed := pixels.changed || len(pixels.bgra) == 0
 			// A fresh context is needed for the five-second input window.
 			if changed || key || time.Since(sent) >= 2*time.Second {
@@ -139,8 +131,8 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 				var sets [][]byte
 				if len(pixels.bgra) > 0 {
 					if t.Codec != "jpeg" && h.codec != nil && !start.Before(retry) && pixels.width >= 16 && pixels.height >= 16 {
-						wantKey := !avc || key || time.Since(lastKey) >= gopDuration(quality)
-						data, sets, err = h.codec.encode(ctx, &pixels, t.fps(captureFPS(quality, true), true), t.rate(l.Bitrate()), wantKey)
+						wantKey := !avc || key || time.Since(lastKey) >= relayGOP
+						data, sets, err = h.codec.encode(ctx, &pixels, t.fps(captureFPS(true), true), t.rate(l.Bitrate()), wantKey)
 						if err == nil {
 							codec = "avc"
 							if len(sets) > 0 {
@@ -168,7 +160,6 @@ func (h *host) streamPixels(ctx context.Context, l *session.Link, epoch, target 
 					return err
 				}
 				sent = time.Now()
-				priorMode = quality
 			} else if time.Since(sent) > 400*time.Millisecond {
 				delay = max(delay, 100*time.Millisecond)
 			}
@@ -217,26 +208,15 @@ func (p *frameClock) advance(start time.Time, period time.Duration, catchUp bool
 	return p.next
 }
 
-func gopDuration(mode string) time.Duration {
-	if mode == "direct" {
-		return time.Second
-	}
-	// WSS is ordered. Loss of decoder state requests a fresh IDR
-	// immediately via NeedsKeyframe; periodic insurance can be sparse.
-	return 90 * time.Second
-}
+// WSS is ordered. Decoder resets request an immediate IDR via NeedsKeyframe.
+const relayGOP = 90 * time.Second
 
 // A slow ACK should change compression first, not keep resizing the decoder.
-func captureFPS(quality string, avc bool) int {
+func captureFPS(avc bool) int {
 	if !avc {
 		// JPEG is a compatibility path. It also obeys the byte window.
 		return 30
 	}
-	if quality == "relay-auto" || quality == "relay-low" {
-		// Leave twelve slots of headroom for jitter at a 60 Hz viewer. Static
-		// captures are still skipped before encoding. A requested cap
-		// replaces this value, including an explicit 60 FPS selection.
-		return 72
-	}
-	return 60
+	// Leave headroom for jitter at 60 Hz. An explicit FPS cap still wins.
+	return 72
 }

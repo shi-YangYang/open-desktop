@@ -58,7 +58,6 @@ export type AppState = {
   devices: Device[];
   stale: boolean;
   name: string;
-  relayOnly: boolean;
   keep?: boolean;
   version: string;
   updates?: {auto: boolean; checking: boolean; available: boolean; message: string};
@@ -73,9 +72,8 @@ type Intent = {
   cancelLogin: void;
   logout: void;
   scan: void;
-  connect: ({link: string} | {number: string; password: string}) & {name: string; relayOnly: boolean};
+  connect: ({link: string} | {number: string; password: string}) & {name: string};
   name: {value: string};
-  relayOnly: {enabled: boolean};
   keep: {enabled: boolean};
   autoUpdate: {enabled: boolean};
   notifications: void;

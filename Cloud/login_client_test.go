@@ -93,7 +93,7 @@ func TestClientLoginPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer link.Close()
-	if _, err := viewer.OpenViewer(link.Invite(), true); err == nil {
+	if _, err := viewer.OpenViewer(link.Invite()); err == nil {
 		t.Fatal("viewer skipped login")
 	}
 	store := testLoginStore{}
@@ -110,7 +110,7 @@ func TestClientLoginPairing(t *testing.T) {
 		t.Fatal("resume must renew the same login")
 	}
 	t.Log("reopened client renewed its saved login before pairing")
-	view, err := viewer.OpenViewer(link.Invite(), true)
+	view, err := viewer.OpenViewer(link.Invite())
 	if err != nil {
 		t.Fatal(err)
 	}

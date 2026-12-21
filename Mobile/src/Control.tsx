@@ -1,9 +1,9 @@
 import React, {useRef, useState} from 'react';
 import {Keyboard, Platform, StyleSheet, Text, TextInput, useWindowDimensions, View} from 'react-native';
-import {ArrowRight, ChevronRight, Link2, LockKeyhole, Monitor, Network, PencilLine, ScanLine, Smartphone, X} from 'lucide-react-native';
+import {ArrowRight, ChevronRight, Link2, LockKeyhole, Monitor, PencilLine, ScanLine, Smartphone, X} from 'lucide-react-native';
 import {Displays, Mark, Tide} from './Artwork';
 import {Computer} from './Devices';
-import {blue, ink, muted, Notice, Option, Primary, Row, styles as ui, Tap, teal} from './ui';
+import {blue, ink, muted, Notice, Primary, Row, styles as ui, Tap, teal} from './ui';
 import {completeInvitation, send, type AppState} from './model';
 
 export function Control({state, devices, split}: {state: AppState; devices: () => void; split: boolean}) {
@@ -17,7 +17,6 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
   const [draft, setDraft] = useState(state.name);
   const [focus, setFocus] = useState<'target' | 'password'>();
   const [submitted, setSubmitted] = useState(false);
-  const [relayOnly, setRelay] = useState(state.relayOnly);
   const compact = height < 700;
   const narrow = width < 380 || (split && width < 860) || fontScale > 1.18;
   const recent = !state.stale && state.devices.find(row => row.enabled && row.online && !row.connected);
@@ -53,10 +52,9 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
     }
     Keyboard.dismiss();
     clearEntry();
-    const options = {name:draft.trim(), relayOnly};
-    if (linkMode) send('connect', {...options, link:value.trim()});
+    if (linkMode) send('connect', {name:draft.trim(), link:value.trim()});
     else if (returning && !password) send('join', {id:returning.id});
-    else send('connect', {...options, number, password});
+    else send('connect', {name:draft.trim(), number, password});
   }
   function scan() {
     Keyboard.dismiss();
@@ -144,7 +142,7 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
         <Notice text={state.message} dismiss={() => send('dismiss')}/>
         <Text style={[ui.section, compact && {marginTop:split ? 0 : 15}]}>连接偏好</Text>
         <View style={ui.card}>
-          <Row title="本机名称" icon={Smartphone} fixedTitle>
+          <Row title="本机名称" icon={Smartphone} fixedTitle last>
             <TextInput ref={name} accessibilityLabel="本机名称" autoCorrect={false} onBlur={saveName}
               maxLength={32} value={draft} onChangeText={setDraft} returnKeyType="done"
               selectTextOnFocus style={[ui.textInput, s.name, width < 355 && {fontSize:14}]}
@@ -154,10 +152,6 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
               <PencilLine size={16} color={muted}/>
             </Tap>
           </Row>
-          <Option title="仅使用中转" icon={Network} last value={relayOnly} onChange={enabled => {
-            setRelay(enabled);
-            send('relayOnly', {enabled});
-          }}/>
         </View>
       </View>
     </View>

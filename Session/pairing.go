@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -195,18 +194,18 @@ func startInvitation(access permission, endpoint, host string, g grant, offer *i
 	invite := url.URL{Scheme: scheme, Host: host, RawQuery: url.Values{"device": {g.Device}, "claim": {g.Claim}}.Encode(), Fragment: encoding.EncodeToString(key[:])}
 	g.Claim = ""
 	offer.value = invite.String()
-	return access.protect(startRole(endpoint, g, key, offer, true, false, nil)), nil
+	return access.protect(startRole(endpoint, g, key, offer, true, nil)), nil
 }
 
-func OpenViewer(link string, relayOnly bool) (*Link, error) {
-	return openViewer(nil, link, relayOnly)
+func OpenViewer(link string) (*Link, error) {
+	return openViewer(nil, link)
 }
 
-func (a *Account) OpenViewer(link string, relayOnly bool) (*Link, error) {
-	return openViewer(a, link, relayOnly)
+func (a *Account) OpenViewer(link string) (*Link, error) {
+	return openViewer(a, link)
 }
 
-func openViewer(a *Account, link string, relayOnly bool) (*Link, error) {
+func openViewer(a *Account, link string) (*Link, error) {
 	u, err := url.Parse(strings.TrimSpace(link))
 	invalid := errors.New("请粘贴被控电脑上的完整配对链接")
 	if err != nil || len(link) > 2048 || !address(u) || u.Scheme != scheme {
@@ -232,7 +231,7 @@ func openViewer(a *Account, link string, relayOnly bool) (*Link, error) {
 	if g.Device != device || !g.valid() {
 		return nil, invalid
 	}
-	return access.protect(start(endpoint, g, [32]byte(key), "", relayOnly)), nil
+	return access.protect(start(endpoint, g, [32]byte(key), "")), nil
 }
 
 func (l *Link) waitForViewer(ctx context.Context) error {
@@ -261,14 +260,4 @@ func (l *Link) waitForViewer(ctx context.Context) error {
 		}
 	}
 	return ctx.Err()
-}
-
-func (l *Link) stun() string {
-	u, _ := url.Parse(l.endpoint)
-	// STUN and HTTPS may share a port (UDP and TCP respectively).
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	return "stun:" + net.JoinHostPort(u.Hostname(), port)
 }

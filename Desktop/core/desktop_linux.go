@@ -165,7 +165,7 @@ func (d *ubuntuDesktop) runVideo(ctx context.Context, target string, plan captur
 	}
 	t := tuning(ctx)
 	profile := t.profile(plan.mode)
-	fps := t.fps(min(60, captureFPS(plan.mode, true)), true)
+	fps := t.fps(min(60, captureFPS(true)), true)
 	delay := time.Second / time.Duration(fps)
 	var sent time.Time
 	var clock frameClock

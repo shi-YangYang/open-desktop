@@ -36,7 +36,6 @@ fn main() {
         "Desktop/archive.go",
         "Apple/login_darwin.m",
         "Session",
-        "Peer",
         "Update",
         "internal",
         "Tools/release",

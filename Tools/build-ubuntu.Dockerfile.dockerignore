@@ -6,7 +6,6 @@
 !Desktop/src-tauri/**
 !Desktop/ui/dist/**
 !Session/**
-!Peer/**
 !Update/**
 !internal/**
 !Ubuntu/**

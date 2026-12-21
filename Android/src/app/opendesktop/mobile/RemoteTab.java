@@ -34,7 +34,6 @@ final class RemoteTab {
     // Separate from the picture revision: a pause must not stop frame ACKs.
     private volatile int inputRevision;
     private String pictureLabel="";
-    private boolean pictureDirect;
     final String id=UUID.randomUUID().toString();
     private boolean focused,compact,canSound,canTune;
     private String status="";
@@ -208,10 +207,10 @@ final class RemoteTab {
     boolean matchesRow(String id){
         return id.equals(device)||id.equals(pairedRow);
     }
-    void open(String text,String name,boolean only,String number){
+    void open(String text,String name,String number){
         int epoch=++generation;
         status(device.isEmpty()?"正在配对…":"正在等待电脑响应，最多 45 秒…");
-        reader.execute(()->read(epoch,text,only,device,name,number));
+        reader.execute(()->read(epoch,text,device,name,number));
     }
     void foreground(boolean show){
         if(closed||show==visible)return;
@@ -241,7 +240,7 @@ final class RemoteTab {
     private void ui(int epoch,Runnable r){
         host.runOnUiThread(()->{if(generation==epoch)r.run();});
     }
-    private void read(int epoch,String code,boolean only,String device,String name,String number){
+    private void read(int epoch,String code,String device,String name,String number){
         ConcurrentSkipListMap<Long,Picture> pending=new ConcurrentSkipListMap<>();
         AvcViewer decoder=new AvcViewer((stamp,w,h)->{
             Picture shown=pending.get(stamp);
@@ -252,12 +251,12 @@ final class RemoteTab {
         String ending="连接已结束";
         try{
             if(device.isEmpty()){
-                channel=number.isEmpty()?access.account.openViewer(code,only):access.account.openNumber(number,code,only);
+                channel=number.isEmpty()?access.account.openViewer(code):access.account.openNumber(number,code);
                 // Use the actual binding ID for both QR and number pairings.
                 String row=channel.pairingID();
                 ui(epoch,()->pairedRow=row);
             }else{
-                DeviceCall pendingCall=access.account.requestDeviceWithCode(device,only,code);
+                DeviceCall pendingCall=access.account.requestDeviceWithCode(device,code);
                 synchronized(this){
                     if(generation!=epoch){pendingCall.cancel();return;}
                     request=pendingCall;
@@ -333,13 +332,13 @@ final class RemoteTab {
                 }else if(kind.equals("receipt")){
                     String note=new JSONObject(body).optString("reason");
                     if(!note.isEmpty())ui(epoch,()->message(note));
-                }else if(kind.equals("frame")||kind.equals("directFrame")){
+                }else if(kind.equals("frame")){
                     JSONObject frame=new JSONObject(body);
                     int version=revision;
                     if(!acceptingFrames||!target.id.equals(frame.optString("source"))){
                         send("seen",frame.getString("id"));continue;
                     }
-                    Picture next=new Picture(frame,version,kind.equals("directFrame"));
+                    Picture next=new Picture(frame,version);
                     byte[] payload=e.getData();
                     if("jpeg".equals(frame.getString("codec"))){
                         decoder.close();pending.clear();
@@ -383,8 +382,8 @@ final class RemoteTab {
     }
 
     static final class Picture{
-        final JSONObject frame;final int revision;final boolean direct;
-        Picture(JSONObject f,int r,boolean d){frame=f;revision=r;direct=d;}
+        final JSONObject frame;final int revision;
+        Picture(JSONObject f,int r){frame=f;revision=r;}
     }
     private void present(Picture next,int w,int h,Bitmap image){
         if(!acceptingFrames||next.revision!=revision||!target.id.equals(next.frame.optString("source"))||w<=0||h<=0)return;
@@ -397,10 +396,7 @@ final class RemoteTab {
         if(resize){
             stage.frameSize(w,h);
             fit();host.changed();
-        }
-        if(resize||pictureDirect!=next.direct){
-            pictureDirect=next.direct;
-            pictureLabel=(pictureDirect?"直连":"中转")+" · "+w+" × "+h;
+            pictureLabel="中转 · "+w+" × "+h;
             showPictureStatus();
         }
         send("shown",current.optString("id"));

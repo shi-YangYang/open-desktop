@@ -40,7 +40,7 @@ func videoHelper() string            { return localEncoder.ready(time.Now(), ver
 func (*winDesktop) videoReady() bool { return videoHelper() != "" }
 func (d *winDesktop) runVideo(parent context.Context, target string, plan capturePlan, emit func(screenContext, []byte, [][]byte) error) error {
 	wakeDisplayForView()
-	return d.captureVideo(parent, target, plan, emit, false, plan.mode != "direct")
+	return d.captureVideo(parent, target, plan, emit, false, true)
 }
 
 func (d *winDesktop) captureVideo(parent context.Context, target string, plan capturePlan, emit func(screenContext, []byte, [][]byte) error, compat, dedup bool) error {
@@ -105,7 +105,7 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, plan ca
 	// for a closed or protected window. The software MF encoder also works on PCs
 	// without an accessible hardware encoder.
 	// Some Media Foundation devices reject rates above 60 Hz.
-	fps := t.fps(min(60, captureFPS(plan.mode, true)), true)
+	fps := t.fps(min(60, captureFPS(true)), true)
 	format := "format=nv12"
 	if dedup {
 		format = relayFilter(fps)
@@ -120,7 +120,7 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, plan ca
 	if dedup {
 		args = append(args, "-fps_mode", "vfr")
 	}
-	args = append(args, videoEncoderArgs(plan.mode != "direct", compat, rate)...)
+	args = append(args, videoEncoderArgs(rate)...)
 	cmd := exec.CommandContext(ctx, helperPath, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, e := cmd.StdoutPipe()
@@ -176,7 +176,7 @@ func (d *winDesktop) captureVideo(parent context.Context, target string, plan ca
 			}
 			if hwnd != 0 {
 				if !compat {
-					return d.captureVideo(parent, target, plan, emit, true, plan.mode != "direct")
+					return d.captureVideo(parent, target, plan, emit, true, true)
 				}
 			} else {
 				localEncoder.failed(time.Now())

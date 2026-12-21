@@ -47,7 +47,7 @@ export function TrafficChart({ samples }: { samples: Sample[] }) {
           </div>
         ))}
       </div>
-      <div className="chart" role="img" aria-label="最近 2 分钟双向中转速率，直连流量不计入">
+      <div className="chart" role="img" aria-label="最近 2 分钟双向中转速率">
         <div className="axis-y">
           {[4, 3, 2, 1, 0].map(n => <span key={n}>{n ? bytes(max * n / 4) + '/s' : '0'}</span>)}
         </div>

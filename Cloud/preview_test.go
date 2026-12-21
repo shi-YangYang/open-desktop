@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"spark-sharkode/internal/relay"
 )
 
 func fixture(t testing.TB) (*gateway, *pairing, string, string) {
@@ -26,6 +27,10 @@ func fixtureRoom(t testing.TB) (http.Handler, string, string) {
 	return g.handler(), h, v
 }
 
+func previewHeaders(token string) http.Header {
+	return http.Header{"Authorization": {"Bearer " + token}, "Sec-WebSocket-Protocol": {relay.Protocol}}
+}
+
 func TestPreviewRoomAndRevocation(t *testing.T) {
 	g, p, hostToken, viewerToken := fixture(t)
 	srv := httptest.NewServer(g.handler())
@@ -33,7 +38,7 @@ func TestPreviewRoomAndRevocation(t *testing.T) {
 	base := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/preview/" + fixtureID + "/" + fixtureID + "/"
 	dial := func(role, token string, expected int) *websocket.Conn {
 		t.Helper()
-		c, r, err := websocket.DefaultDialer.Dial(base+role, http.Header{"Authorization": {"Bearer " + token}})
+		c, r, err := websocket.DefaultDialer.Dial(base+role, previewHeaders(token))
 		if r == nil || r.StatusCode != expected || expected == 101 && err != nil {
 			t.Fatalf("%s: %v %v", role, err, r)
 		}
@@ -42,10 +47,20 @@ func TestPreviewRoomAndRevocation(t *testing.T) {
 		}
 		return c
 	}
+	// A viewer without the relay protocol must not claim a room, even
+	// when a valid token is presented and the host is not yet connected.
+	legacy, resp, err := websocket.DefaultDialer.Dial(base+"viewer", http.Header{"Authorization": {"Bearer " + viewerToken}})
+	if legacy != nil || err == nil || resp == nil || resp.StatusCode != http.StatusGone {
+		t.Fatalf("legacy viewer not rejected: %v %v", err, resp)
+	}
+	resp.Body.Close()
 	dial("viewer", hostToken, 403)
 	dial("host", viewerToken, 403)
 	host := dial("host", hostToken, 101)
 	viewer := dial("viewer", viewerToken, 101)
+	if viewer.Subprotocol() != relay.Protocol {
+		t.Fatal("relay protocol not selected")
+	}
 	for _, d := range [][2]*websocket.Conn{{host, viewer}, {viewer, host}} {
 		if err := d[0].WriteMessage(websocket.BinaryMessage, []byte("encrypted fixture")); err != nil {
 			t.Fatal(err)

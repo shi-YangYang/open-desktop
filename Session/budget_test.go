@@ -14,7 +14,7 @@ func TestMissingFirstAck(t *testing.T) {
 	start := time.Now()
 	sent := 0
 	for i := 1; i <= 60; i++ {
-		if w.reserve(fmt.Sprint(i), 16<<10, i%30 == 1, false, start.Add(time.Duration(i)*time.Second/30)) {
+		if w.reserve(fmt.Sprint(i), 16<<10, i%30 == 1, start.Add(time.Duration(i)*time.Second/30)) {
 			sent++
 		}
 	}
@@ -100,20 +100,20 @@ func TestShortDeltaAllowanceBoundedByLinkHealth(t *testing.T) {
 			var w window
 			w.reset()
 			if test.ack > 0 {
-				w.reserve("first", 1024, true, false, now.Add(-test.ack*time.Millisecond))
+				w.reserve("first", 1024, true, now.Add(-test.ack*time.Millisecond))
 				w.seen("first", now)
 			}
-			if !w.reserveLocked("sync", test.frame<<10, true, false, now, true) {
+			if !w.reserveLocked("sync", test.frame<<10, true, now, true) {
 				t.Fatal("sync picture")
 			}
 			at := now.Add(test.age * time.Millisecond)
-			if got := w.reserve("delta", test.delta<<10, false, false, at); got != test.open {
+			if got := w.reserve("delta", test.delta<<10, false, at); got != test.open {
 				t.Fatal("unexpected room", got)
 			}
 			if !test.open {
 				return
 			}
-			if !w.reserve("last", 8<<10, false, false, at) || w.reserve("overflow", 1, false, false, at) {
+			if !w.reserve("last", 8<<10, false, at) || w.reserve("overflow", 1, false, at) {
 				t.Fatal("allowance not bounded")
 			}
 			w.seen("last", at)
@@ -134,7 +134,7 @@ func TestCaptureWaitFollowsAck(t *testing.T) {
 				c := &connection{ctx: ctx}
 				l.active.Store(c)
 				c.flow.reset()
-				if !l.WaitForFrame(16) || !c.flow.reserve("big", 148<<10, true, false, time.Now()) || l.WantsFrame() {
+				if !l.WaitForFrame(16) || !c.flow.reserve("big", 148<<10, true, time.Now()) || l.WantsFrame() {
 					t.Fatal("window")
 				}
 				began := time.Now()
@@ -231,10 +231,10 @@ func TestFeedbackRecovery(t *testing.T) {
 	var w window
 	w.reset()
 	now := time.Now()
-	if w.reserve("old", 123, false, false, now) {
+	if w.reserve("old", 123, false, now) {
 		t.Fatal("started on a dependent frame")
 	}
-	if !w.reserve("abc", 120<<10, true, false, now) || w.reserve("b", 15, false, false, now) {
+	if !w.reserve("abc", 120<<10, true, now) || w.reserve("b", 15, false, now) {
 		t.Fatal("IDR byte budget")
 	}
 	w.seen("unknown", now)
@@ -242,25 +242,26 @@ func TestFeedbackRecovery(t *testing.T) {
 		t.Fatal("unexpected ACK advanced window")
 	}
 	w.seen("ABC", now.Add(300*time.Millisecond))
-	if w.rate != relayStartRate*2/3 || w.bytes != 0 || w.reserve("d", 2, false, false, now) {
+	if w.rate != relayStartRate*2/3 || w.bytes != 0 || w.reserve("d", 2, false, now) {
 		t.Fatal("invalid recovery", w.rate)
 	}
-	if !w.reserve("r", 400, true, false, now) || !w.reserve("s", 500, false, false, now) {
+	if !w.reserve("r", 400, true, now) || !w.reserve("s", 500, false, now) {
 		t.Fatal("IDR did not recover")
 	}
 	w.seen("s", now.Add(90*time.Millisecond))
 	if len(w.pending) != 0 {
 		t.Fatal("cumulative ACK")
 	}
-	if !w.reserve("t", 20, true, false, now.Add(5*time.Second)) {
+	if !w.reserve("t", 20, true, now.Add(5*time.Second)) {
 		t.Fatal("still blocked")
 	}
 	w.seen("t", now.Add(5050*time.Millisecond))
 	if w.rate != relayStartRate*2/3+relayStep {
 		t.Fatal("missing recovery", w.rate)
 	}
-	if w.reserve("delta", 50, false, true, now) {
-		t.Fatal("path change requires a key frame")
+	w.refresh()
+	if w.reserve("delta", 50, false, now) {
+		t.Fatal("refresh requires a key frame")
 	}
 }
 
@@ -270,25 +271,25 @@ func TestTabSuspendBlocksLateFramesUntilSelect(t *testing.T) {
 	c.extended.Store(true)
 	c.flow.reset()
 	l.active.Store(c)
-	if !c.flow.reserve("first", 1024, true, true, time.Now()) {
+	if !c.flow.reserve("first", 1024, true, time.Now()) {
 		t.Fatal("could not start stream")
 	}
-	if err := c.handle(&Event{Kind: "suspend"}, false); err != nil {
+	if err := c.handle(&Event{Kind: "suspend"}); err != nil {
 		t.Fatal(err)
 	}
-	if l.WantsFrame() || c.flow.reserve("late", 1024, true, true, time.Now()) {
+	if l.WantsFrame() || c.flow.reserve("late", 1024, true, time.Now()) {
 		t.Fatal("late frame entered the suspended window; viewer will not acknowledge it")
 	}
-	// A route failure and a queued IDR request cannot implicitly unpause.
+	// A queue reset and a queued IDR request cannot implicitly unpause.
 	c.flow.reset()
-	if err := c.handle(&Event{Kind: "refresh"}, false); err != nil {
+	if err := c.handle(&Event{Kind: "refresh"}); err != nil {
 		t.Fatal(err)
 	}
 	if l.WantsFrame() || c.flow.reserveAVC(c.ctx, "late", 1024, true) ||
 		c.flow.age(time.Now().Add(10*time.Second)) != 0 {
 		t.Fatal("suspended stream acquired ACK debt")
 	}
-	if err := c.handle(&Event{Kind: "select", Body: "$main-display"}, false); err != nil {
+	if err := c.handle(&Event{Kind: "select", Body: "$main-display"}); err != nil {
 		t.Fatal(err)
 	}
 	if !l.WantsFrame() || !l.NeedsKeyframe() || c.flow.reserveAVC(c.ctx, "delta", 60, false) ||

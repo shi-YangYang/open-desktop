@@ -101,8 +101,7 @@
 .host-fields:focus-within { box-shadow: 0 0 0 1.5px var(--blue); }
 .host-fields input:focus:not([type="checkbox"]) { outline: none; }
 .launch-options { display: flex; flex-wrap: wrap; gap: 14px 30px; margin-top: 17px; }
-.launch-options label, .launch-heading label { gap: 10px; font-size: 14px; font-weight: 500; }
-.launch-heading .policy-row { margin-left: auto; }
+.launch-options label { gap: 10px; font-size: 14px; font-weight: 500; }
 .activation { margin-bottom: 18px; font-size: 14px; color: var(--body); }
 .dest-fields { display: grid; grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr); gap: 10px; }
 .field { min-width: 0; position: relative; }

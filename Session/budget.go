@@ -29,8 +29,8 @@ type window struct {
 	sync.Mutex
 	pending               []flight
 	bytes                 int
-	keyNeeded, direct     bool
-	suspended             bool // survives direct-to-relay resets until the next selection
+	keyNeeded             bool
+	suspended             bool
 	rate                  int
 	healthySince, changed time.Time
 	ackTime               time.Duration
@@ -44,7 +44,6 @@ func (w *window) reset() {
 	w.Lock()
 	defer w.Unlock()
 	w.discardLocked()
-	w.direct = false
 	w.rate = relayStartRate
 	w.changed = time.Time{}
 }
@@ -98,9 +97,6 @@ func (w *window) age(now time.Time) time.Duration {
 	return now.Sub(w.pending[0].sent)
 }
 func (w *window) blocked(now time.Time, nextBytes int) bool {
-	if w.direct {
-		return len(w.pending) >= 12 || w.bytes >= 384<<10 || w.age(now) >= 300*time.Millisecond
-	}
 	// Four frames until an actual ACK arrives. A 180 ms round trip at 72 Hz
 	// needs thirteen slots. Bound both the time and bytes in flight, including
 	// when a single slow IDR temporarily increases the measured delay.
@@ -128,10 +124,10 @@ func (w *window) blocked(now time.Time, nextBytes int) bool {
 }
 
 // A keyframe is independent. Never resume a dropped prediction chain on a delta.
-func (w *window) reserve(id string, n int, key, direct bool, now time.Time) bool {
+func (w *window) reserve(id string, n int, key bool, now time.Time) bool {
 	w.Lock()
 	defer w.Unlock()
-	return w.reserveLocked(id, n, key, direct, now, false)
+	return w.reserveLocked(id, n, key, now, false)
 }
 
 // An AVC encoder can produce a reference before the previous IDR is ACKed.
@@ -142,7 +138,7 @@ func (w *window) reserveAVC(ctx context.Context, id string, n int, key bool) boo
 	w.Lock()
 	defer w.Unlock()
 	now := time.Now()
-	if !w.direct && !w.keyNeeded && w.blocked(now, n) {
+	if !w.keyNeeded && w.blocked(now, n) {
 		epoch := w.epoch
 		limit := now.Add(160 * time.Millisecond)
 		if hard := w.pending[0].sent.Add(350 * time.Millisecond); hard.Before(limit) {
@@ -163,16 +159,12 @@ func (w *window) reserveAVC(ctx context.Context, id string, n int, key bool) boo
 			now = time.Now()
 		}
 	}
-	return ctx.Err() == nil && w.reserveLocked(id, n, key, false, now, true)
+	return ctx.Err() == nil && w.reserveLocked(id, n, key, now, true)
 }
 
-func (w *window) reserveLocked(id string, n int, key, direct bool, now time.Time, avc bool) bool {
+func (w *window) reserveLocked(id string, n int, key bool, now time.Time, avc bool) bool {
 	if w.suspended {
 		return false
-	}
-	if w.direct != direct {
-		w.discardLocked()
-		w.direct = direct
 	}
 	if w.blocked(now, n) {
 		w.keyNeeded = true
@@ -193,18 +185,16 @@ func (w *window) seen(id string, now time.Time) {
 		if !strings.EqualFold(p.id, id) {
 			continue
 		}
-		if !w.direct {
-			rtt := now.Sub(p.sent)
-			if p.avc {
-				w.observeAVC(p, now)
-			} else {
-				w.observe(rtt, p.size, now)
-			}
-			// React quickly to a delayed keyframe, then retire the extra
-			// allowance over several healthy acknowledgments.
-			sample := min(300*time.Millisecond, max(0, rtt))
-			w.ackTime = max(sample, (7*w.ackTime+sample)/8)
+		rtt := now.Sub(p.sent)
+		if p.avc {
+			w.observeAVC(p, now)
+		} else {
+			w.observe(rtt, p.size, now)
 		}
+		// React quickly to a delayed keyframe, then retire the extra
+		// allowance over several healthy acknowledgments.
+		sample := min(300*time.Millisecond, max(0, rtt))
+		w.ackTime = max(sample, (7*w.ackTime+sample)/8)
 		for _, f := range w.pending[:i+1] {
 			w.bytes -= f.size
 		}

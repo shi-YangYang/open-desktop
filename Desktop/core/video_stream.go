@@ -117,26 +117,10 @@ func decodeFLV(r io.Reader, push func([]byte, [][]byte) error) error {
 
 var sampleClock = time.Now()
 
-// Shared with the synthetic Media Foundation acceptance check. Capture
-// inputs are deliberately separate from the encoder and muxer arguments.
-func videoEncoderArgs(relay, compat bool, rate string) []string {
-	var args []string
-	gop := "60"
-	if !relay {
-		gop = "15"
-		if compat {
-			gop = "8"
-		}
+func videoEncoderArgs(rate string) []string {
+	return []string{
+		"-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t-prev_forced_t,1))",
+		"-an", "-c:v", "h264_mf", "-bf", "0", "-g", "60", "-b:v", rate,
+		"-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv", "pipe:1",
 	}
-	if relay {
-		args = append(args, "-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t-prev_forced_t,1))")
-	} else {
-		// Limit by elapsed capture time as well as frames. A 15-frame
-		// GOP can last over a second when capture slows down. Keep the
-		// requested capture cadence, no extra frames on a quiet desktop.
-		interval := "0.249"
-		expr := "expr:if(isnan(prev_forced_t),1,gte(t-prev_forced_t,if(lt(n_forced,3),0.199," + interval + ")))"
-		args = append(args, "-force_key_frames", expr)
-	}
-	return append(args, "-an", "-c:v", "h264_mf", "-bf", "0", "-g", gop, "-b:v", rate, "-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv", "pipe:1")
 }

@@ -7,7 +7,7 @@
 [![桌面端：Windows、macOS、Ubuntu](https://img.shields.io/badge/desktop-Windows%20%C2%B7%20macOS%20%C2%B7%20Ubuntu-2858D9)](Desktop/)
 [![移动端：Android、iOS](https://img.shields.io/badge/mobile-Android%20%C2%B7%20iOS-00897B)](Mobile/)
 
-Open Desktop 是一款支持自建中转服务的远程桌面应用。用手机、平板或另一台电脑操作远程桌面、传输文件、同步剪贴板。网络条件允许时，连接会自动切换到 P2P 直连。
+Open Desktop 是一款支持自建中转服务的远程桌面应用。用手机、平板或另一台电脑操作远程桌面、传输文件、同步剪贴板。所有远程会话均通过中转服务传输，画面和操作保持端到端加密。
 
 Windows x64、Apple 芯片 Mac 和 Ubuntu x64 既能共享桌面，也能控制其他电脑。Android ARM64、iPhone 和 iPad 可用来控制电脑。
 

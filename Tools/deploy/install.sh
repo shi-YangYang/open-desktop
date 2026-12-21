@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run as root in a private staging directory on an Ubuntu host dedicated to this relay.
-# The release directory contains relay, stun, SHA256SUMS and the files from Tools/deploy.
+# The release directory contains relay, SHA256SUMS and the files from Tools/deploy.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
@@ -12,9 +12,12 @@ home=/opt/spark-sharkode
 acme="$home/certbot/bin/certbot"
 conf=/etc/nginx/sites-available/spark-sharkode
 link=/etc/nginx/sites-enabled/spark-sharkode
-units=(spark-sharkode.service spark-stun.service spark-renew.service spark-renew.timer)
-services=(spark-sharkode spark-stun spark-renew.timer)
+units=(spark-sharkode.service spark-renew.service spark-renew.timer)
+services=(spark-sharkode spark-renew.timer)
 mode=${2:---install}
+legacy=/etc/systemd/system/spark-stun.service
+legacy_enabled=0
+legacy_active=0
 sha256sum -c SHA256SUMS
 test -s /etc/spark-sharkode/relay.env
 grep -Fxq "SPARK_SHARKODE_PUBLIC_URL=https://$ip" /etc/spark-sharkode/relay.env
@@ -67,6 +70,8 @@ rollback() {
   local failed=0 file
   for file in "${files[@]}"; do mv -f "$file.previous" "$file" || failed=1; done
   systemctl daemon-reload || failed=1
+  if ((legacy_enabled)); then systemctl enable spark-stun.service || failed=1; fi
+  if ((legacy_active)); then systemctl start spark-stun.service || failed=1; fi
   systemctl restart "${services[@]}" || failed=1
   nginx -t && systemctl reload nginx || failed=1
   health || failed=1
@@ -74,7 +79,15 @@ rollback() {
   exit 1
 }
 if [[ "$mode" == --update ]]; then
-  files=("$home/relay" "$home/stun" "$conf" "${units[@]/#//etc/systemd/system/}")
+  files=("$home/relay" "$conf" "${units[@]/#//etc/systemd/system/}")
+  # Keep the previous responder available for rollback until all health checks pass.
+  if [[ -f "$legacy" ]]; then
+    grep -Fxq "ExecStart=$home/stun" "$legacy"
+    files+=("$legacy")
+    if [[ -f "$home/stun" ]]; then files+=("$home/stun"); fi
+    if systemctl is-enabled --quiet spark-stun.service; then legacy_enabled=1; fi
+    if systemctl is-active --quiet spark-stun.service; then legacy_active=1; fi
+  fi
   for file in "${files[@]}"; do cp -p "$file" "$file.previous"; done
   trap rollback EXIT
   trap 'exit 1' HUP INT TERM
@@ -83,11 +96,9 @@ for unit in "${units[@]}"; do
   install -m 644 "$unit" "/etc/systemd/system/$unit.new"
   mv "/etc/systemd/system/$unit.new" "/etc/systemd/system/$unit"
 done
-for name in relay stun; do
-  if [[ "$mode" == --install && -f "$home/$name" ]]; then cp -p "$home/$name" "$home/$name.previous"; fi
-  install -m 755 "$name" "$home/$name.new"
-  mv "$home/$name.new" "$home/$name"
-done
+if [[ "$mode" == --install && -f "$home/relay" ]]; then cp -p "$home/relay" "$home/relay.previous"; fi
+install -m 755 relay "$home/relay.new"
+mv "$home/relay.new" "$home/relay"
 systemctl daemon-reload
 if [[ "$mode" == --install ]]; then systemctl enable "${services[@]}"; fi
 systemctl restart "${services[@]}"
@@ -114,4 +125,11 @@ if [[ "$mode" == --update ]]; then
   check /myadmin/style.css 200:
 fi
 for service in "${services[@]}"; do systemctl is-active "$service"; done
+if [[ -f "$legacy" ]]; then
+  grep -Fxq "ExecStart=$home/stun" "$legacy"
+  systemctl disable --now spark-stun.service
+  rm -f "$legacy" "$home/stun"
+  systemctl daemon-reload
+  if systemctl is-active --quiet spark-stun.service; then exit 1; fi
+fi
 trap - EXIT HUP INT TERM

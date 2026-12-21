@@ -60,7 +60,7 @@ jobs:
       - name: Test shared code and build relay
         run: |
           go mod verify
-          go test -race ./Cloud/... ./Peer ./Session ./Tools/release ./Update
+          go test -race ./Cloud/... ./Session ./Tools/release ./Update
           go build -trimpath -o build/spark-sharkode-relay ./Cloud
 
   clients:

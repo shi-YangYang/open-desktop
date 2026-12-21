@@ -8,8 +8,7 @@ trap 'rm -rf "$stage"' EXIT
 
 export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
 go build -trimpath -o "$stage/relay" ./Cloud
-go build -trimpath -o "$stage/stun" ./Cloud/cmd/stun
-cp Tools/deploy/{http.conf,https.conf,install.sh,spark-sharkode.service,spark-stun.service,spark-renew.service,spark-renew.timer} "$stage/"
+cp Tools/deploy/{http.conf,https.conf,install.sh,spark-sharkode.service,spark-renew.service,spark-renew.timer} "$stage/"
 (
   cd "$stage"
   if command -v sha256sum >/dev/null; then

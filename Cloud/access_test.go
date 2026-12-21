@@ -89,7 +89,7 @@ func TestAccessPolicyAndLiveRevocation(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(rows), &views) != nil || len(views) != 1 || views[0].Rights.Enabled {
 		t.Fatal("disabled row should remain visible")
 	}
-	c, err := f.viewer.RequestDevice(f.device, true)
+	c, err := f.viewer.RequestDevice(f.device)
 	if err != nil {
 		t.Fatal(err)
 	}

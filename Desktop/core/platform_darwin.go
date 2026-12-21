@@ -228,9 +228,6 @@ func SparkMacBudget(token C.uintptr_t) C.DesktopBudget {
 		return b
 	}
 	b.bitrate = C.int(s.link.Bitrate())
-	if s.link.Direct() {
-		b.direct = 1
-	}
 	if s.link.WantsFrame() {
 		b.wantsFrame = 1
 	}

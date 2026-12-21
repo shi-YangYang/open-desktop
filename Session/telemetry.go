@@ -8,9 +8,8 @@ import (
 )
 
 type probeTime struct {
-	id     string
-	start  time.Time
-	direct bool
+	id    string
+	start time.Time
 }
 type telemetry struct {
 	ready           atomic.Bool
@@ -31,9 +30,9 @@ type measurement struct {
 	ReceivedBytes uint64 `json:"receivedBytes"`
 }
 
-func (t *telemetry) observe(id string, direct bool, now time.Time) {
+func (t *telemetry) observe(id string, now time.Time) {
 	p := t.pending.Load()
-	if p == nil || p.id != id || p.direct != direct || now.Before(p.start) || !t.pending.CompareAndSwap(p, nil) {
+	if p == nil || p.id != id || now.Before(p.start) || !t.pending.CompareAndSwap(p, nil) {
 		return
 	}
 	t.result.Store(now.Sub(p.start).Milliseconds() + 1)
@@ -52,21 +51,7 @@ func (t *telemetry) sample(period time.Duration) measurement {
 	}
 }
 
-// Measure the interactive path, not the video timestamp or either device's
-// wall clock. Reject samples which cross a direct/relay transition.
-func (c *connection) timingMessage(kind, id string, direct bool) error {
-	if direct {
-		p := c.direct.Load()
-		if p == nil || !p.InputReady() {
-			return nil
-		}
-		if p.SendInput(pack(kind, id, nil)) != nil {
-			c.useRelay()
-		}
-		return nil
-	}
-	return c.send(kind, id, nil)
-}
+// Measure round trips on the same channel as interactive events.
 func (c *connection) publishStats(now time.Time, period time.Duration) {
 	s := &c.stats
 	msg, _ := json.Marshal(s.sample(period))
@@ -78,10 +63,9 @@ func (c *connection) publishStats(now time.Time, period time.Duration) {
 	if old := s.pending.Load(); old != nil && now.Sub(old.start) < 3*time.Second {
 		return
 	}
-	p := c.direct.Load()
-	probe := &probeTime{id: strconv.FormatInt(now.UnixNano(), 36), start: time.Now(), direct: p != nil && p.InputReady()}
+	probe := &probeTime{id: strconv.FormatInt(now.UnixNano(), 36), start: time.Now()}
 	s.pending.Store(probe)
-	if c.timingMessage("probe", probe.id, probe.direct) != nil {
+	if c.send("probe", probe.id, nil) != nil {
 		c.stop()
 	}
 }

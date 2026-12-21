@@ -1,10 +1,13 @@
 package main
 
 import (
-	"github.com/gorilla/websocket"
 	"io"
 	"net/http"
+	"slices"
 	"time"
+
+	"github.com/gorilla/websocket"
+	"spark-sharkode/internal/relay"
 )
 
 // A room joins exactly two outbound, authenticated connections. Neither device
@@ -57,6 +60,13 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		return
 	}
+	// Only viewers used to initiate a separate transport. A legacy host
+	// can still serve an updated viewer without ever switching routes.
+	if !host && !slices.Contains(websocket.Subprotocols(r), relay.Protocol) {
+		g.mu.Unlock()
+		http.Error(w, "请更新主控端后重新连接", http.StatusGone)
+		return
+	}
 	if p.room != nil && p.room.peers[index] != nil {
 		g.mu.Unlock()
 		w.WriteHeader(409)
@@ -73,7 +83,7 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 	// Match buffers to the direction. Gorilla's ReaderFrom writes directly into
 	// the destination frame buffer. Avoid both an extra copy and 4 KiB writes for
 	// pictures; keep input and acknowledgments small. No ciphertext compression.
-	upgrade := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
+	upgrade := websocket.Upgrader{HandshakeTimeout: 5 * time.Second, Subprotocols: []string{relay.Protocol}}
 	if host {
 		upgrade.ReadBufferSize = 32 << 10
 	} else {
@@ -134,7 +144,7 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 		if err != nil || writer.Close() != nil {
 			return
 		}
-		// Count successfully forwarded ciphertext, not decoded frames or WebRTC.
+		// Count successfully forwarded ciphertext, not decoded frames.
 		if g.admin != nil {
 			if host {
 				p.toViewer.Add(uint64(n))

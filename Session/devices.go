@@ -241,7 +241,7 @@ func (a *Account) ForgetDevice(id string) error {
 	return a.saveDevice(d, v, true)
 }
 
-func (d deviceAccess) join(v deviceIdentity, g grant, request string, relayOnly bool, renewal *approvalRenewal) (*Link, error) {
+func (d deviceAccess) join(v deviceIdentity, g grant, request string, renewal *approvalRenewal) (*Link, error) {
 	if !g.valid() || g.Rights == nil || !g.Rights.Enabled || g.Claim != "" || d.ctx.Err() != nil {
 		return nil, invalidResponse
 	}
@@ -259,7 +259,7 @@ func (d deviceAccess) join(v deviceIdentity, g grant, request string, relayOnly 
 	if v.Display != "" {
 		g.display = v.Display
 	}
-	return d.protect(startRole(d.endpoint, g, [32]byte(key), nil, v.Role == "host", relayOnly, renewal)), nil
+	return d.protect(startRole(d.endpoint, g, [32]byte(key), nil, v.Role == "host", renewal)), nil
 }
 
 func (a *Account) AnswerDevice(id, request string, allow bool) (*Link, error) {
@@ -290,22 +290,21 @@ func (a *Account) answerDevice(id, request, op string) (*Link, error) {
 	if err = enroll(d.ctx, d.endpoint, op, v.Token, d.token, data, &g); err != nil {
 		return nil, err
 	}
-	return d.join(v, g, request, false, nil)
+	return d.join(v, g, request, nil)
 }
 
 // DeviceCall allows a closed tab or cancelled request to terminate a long poll
 // without leaving a late approval connected in the background.
 type DeviceCall struct {
-	code      string
-	d         deviceAccess
-	v         deviceIdentity
-	ctx       context.Context
-	cancel    context.CancelFunc
-	once      sync.Once
-	relayOnly bool
+	code   string
+	d      deviceAccess
+	v      deviceIdentity
+	ctx    context.Context
+	cancel context.CancelFunc
+	once   sync.Once
 }
 
-func (a *Account) RequestDevice(id string, relayOnly bool) (*DeviceCall, error) {
+func (a *Account) RequestDevice(id string) (*DeviceCall, error) {
 	d, err := a.directory()
 	if err != nil {
 		return nil, err
@@ -315,7 +314,7 @@ func (a *Account) RequestDevice(id string, relayOnly bool) (*DeviceCall, error) 
 		return nil, noDevice
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, 46*time.Second)
-	return &DeviceCall{d: d, v: v, ctx: ctx, cancel: cancel, relayOnly: relayOnly}, nil
+	return &DeviceCall{d: d, v: v, ctx: ctx, cancel: cancel}, nil
 }
 func (c *DeviceCall) Cancel() { c.cancel() }
 func (c *DeviceCall) AwaitConnection() (*Link, error) {
@@ -362,7 +361,7 @@ func (c *DeviceCall) AwaitConnection() (*Link, error) {
 			if c.ctx.Err() != nil {
 				break
 			}
-			link, err := d.join(v, g, request, c.relayOnly, nil)
+			link, err := d.join(v, g, request, nil)
 			if err == nil {
 				if c.ctx.Err() != nil {
 					link.Close()

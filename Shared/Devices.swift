@@ -3,7 +3,6 @@ import SwiftUI
 // Shared by the connection form and the device list for this workspace.
 final class ConnectionOptions: ObservableObject {
     @Published var name = ""
-    @Published var relayOnly = false
     #if os(macOS)
     @Published var remember = true
     static let fallback = "Mac"

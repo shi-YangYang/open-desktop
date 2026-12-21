@@ -25,10 +25,6 @@ final class PhoneClient: ObservableObject {
             }
         }
     }
-    private var relayOnly: Bool {
-        get { defaults.bool(forKey:"spark.mobile.relay") }
-        set { defaults.set(newValue, forKey:"spark.mobile.relay") }
-    }
     private var sessionList: [PhoneSession] = []
     private var serial = 0
     private var tokens = Set<AnyCancellable>()
@@ -133,7 +129,6 @@ final class PhoneClient: ObservableObject {
             data["stale"] = !directory.message.isEmpty
             data["message"] = message
             data["name"] = name
-            data["relayOnly"] = relayOnly
             data["version"] = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
             data["updates"] = ["auto":autoUpdate, "checking":updateTask != nil, "available":store != nil,
                                "message":versionNote] as [String:Any]
@@ -200,11 +195,9 @@ final class PhoneClient: ObservableObject {
         }
         switch op {
         case "name": name = value
-        case "relayOnly": relayOnly = on
         case "dismiss": message = ""
         case "connect":
             name = data["name"] as? String ?? name
-            relayOnly = data["relayOnly"] as? Bool ?? relayOnly
             let number = data["number"] as? String ?? ""
             connect(data[number.isEmpty ? "link" : "password"] as? String ?? "", number:number)
         case "update": checkVersion()
@@ -269,7 +262,7 @@ final class PhoneClient: ObservableObject {
         let tab = PhoneSession(title:device?.name ?? (number.isEmpty ? "桌面 \(serial)" : number)) { [weak self] in self?.changed() }
         sessionList.append(tab)
         selected = tab
-        tab.viewer.connect(input, onlyRelay:relayOnly,
+        tab.viewer.connect(input,
                            name:device == nil ? (name.isEmpty ? "iOS 设备" : name) : "", device:device, number:number)
         changed()
     }

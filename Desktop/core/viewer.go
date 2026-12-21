@@ -30,7 +30,6 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, origin, route string) {
 		_ = ws.SetReadDeadline(time.Now().Add(6 * time.Second))
 		var request struct {
 			Link, Device, BindName, Code, Number, Password string
-			RelayOnly                                      bool
 		}
 		if ws.ReadJSON(&request) != nil {
 			return
@@ -48,7 +47,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, origin, route string) {
 		// binds them to the selected HTTPS origin and cancels on logout.
 		var call *session.DeviceCall
 		if request.Device != "" {
-			call, err = p.account.RequestDeviceWithCode(request.Device, request.RelayOnly, request.Code)
+			call, err = p.account.RequestDeviceWithCode(request.Device, request.Code)
 			request.Code = ""
 			if err != nil {
 				_ = ws.WriteJSON(object{"kind": "ended", "body": err.Error()})
@@ -108,10 +107,10 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, origin, route string) {
 			_ = ws.WriteJSON(object{"kind": "pending", "body": "正在等待电脑响应，最多 45 秒…"})
 			l, err = call.AwaitConnection()
 		} else if request.Number != "" {
-			l, err = p.account.OpenNumber(request.Number, request.Password, request.RelayOnly)
+			l, err = p.account.OpenNumber(request.Number, request.Password)
 			request.Password = ""
 		} else {
-			l, err = p.account.OpenViewer(request.Link, request.RelayOnly)
+			l, err = p.account.OpenViewer(request.Link)
 			request.Link = ""
 		}
 		if err != nil {
@@ -160,7 +159,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, origin, route string) {
 					}
 				}
 			}
-			if event == nil || sendViewerEvent(ws, event, l.Direct()) != nil {
+			if event == nil || sendViewerEvent(ws, event) != nil {
 				return
 			}
 		}
@@ -170,20 +169,17 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, origin, route string) {
 // JPEG and AVCC stay binary throughout the loopback bridge; only the small
 // metadata header is JSON. Write through the WebSocket writer to avoid a
 // full-frame copy, including on constrained relay links.
-func sendViewerEvent(ws *websocket.Conn, e *session.Event, direct bool) error {
+func sendViewerEvent(ws *websocket.Conn, e *session.Event) error {
 	_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	if e.Kind != "frame" && e.Kind != "directFrame" {
-		return ws.WriteJSON(object{"kind": e.Kind, "body": e.Body, "direct": direct})
+	if e.Kind != "frame" {
+		return ws.WriteJSON(object{"kind": e.Kind, "body": e.Body})
 	}
 	w, err := ws.NextWriter(websocket.BinaryMessage)
 	if err != nil {
 		return err
 	}
-	var header [5]byte
-	if e.Kind == "directFrame" {
-		header[0] = 1
-	}
-	binary.BigEndian.PutUint32(header[1:], uint32(len(e.Body)))
+	var header [4]byte
+	binary.BigEndian.PutUint32(header[:], uint32(len(e.Body)))
 	if _, err = w.Write(header[:]); err != nil {
 		return err
 	}

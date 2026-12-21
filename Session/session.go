@@ -5,12 +5,12 @@ import (
 	"crypto/ecdh"
 	"encoding/json"
 	"errors"
-	"github.com/gorilla/websocket"
 	"net/http"
-	"spark-sharkode/Peer"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 type Event struct {
@@ -25,21 +25,21 @@ type invitation struct {
 }
 
 type Link struct {
-	renewal         atomic.Pointer[approvalRenewal]
-	renewalReady    chan struct{}
-	client          *http.Client
-	dialer          *websocket.Dialer
-	ctx             context.Context
-	cancel          context.CancelFunc
-	once            sync.Once
-	passwordMu      sync.Mutex
-	endpoint        string
-	invite          atomic.Pointer[invitation]
-	grant           grant
-	key             [32]byte
-	host, relayOnly bool
-	events          chan *Event
-	active          atomic.Pointer[connection]
+	renewal      atomic.Pointer[approvalRenewal]
+	renewalReady chan struct{}
+	client       *http.Client
+	dialer       *websocket.Dialer
+	ctx          context.Context
+	cancel       context.CancelFunc
+	once         sync.Once
+	passwordMu   sync.Mutex
+	endpoint     string
+	invite       atomic.Pointer[invitation]
+	grant        grant
+	key          [32]byte
+	host         bool
+	events       chan *Event
+	active       atomic.Pointer[connection]
 }
 
 type connection struct {
@@ -49,26 +49,24 @@ type connection struct {
 	stats       telemetry
 	ctx         context.Context
 	cancel      context.CancelFunc
-	signals     chan *Event
-	direct      atomic.Pointer[peer.Link]
 	flow        window
 	frameMu     sync.Mutex
 	lastSample  float64
-	paused      bool // under frameMu; late direct frames must not restart a paused picture
+	paused      bool // under frameMu; late frames must not restart a paused picture
 	lastPicture atomic.Pointer[time.Time]
 }
 
-func start(endpoint string, g grant, key [32]byte, invite string, relayOnly bool) *Link {
+func start(endpoint string, g grant, key [32]byte, invite string) *Link {
 	var offer *invitation
 	if invite != "" {
 		offer = &invitation{value: invite}
 	}
-	return startRole(endpoint, g, key, offer, offer != nil, relayOnly, nil)
+	return startRole(endpoint, g, key, offer, offer != nil, nil)
 }
 
-func startRole(endpoint string, g grant, key [32]byte, invite *invitation, host, relayOnly bool, renewal *approvalRenewal) *Link {
+func startRole(endpoint string, g grant, key [32]byte, invite *invitation, host bool, renewal *approvalRenewal) *Link {
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Link{client: sessionClient(), dialer: websocket.DefaultDialer, ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: host, relayOnly: relayOnly, events: make(chan *Event, 8)}
+	l := &Link{client: sessionClient(), dialer: websocket.DefaultDialer, ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: host, events: make(chan *Event, 8)}
 	if host {
 		l.renewalReady = make(chan struct{})
 		if renewal != nil {
@@ -145,7 +143,6 @@ func (l *Link) emit(e *Event) {
 const connectWindow = 5 * time.Minute
 
 func (l *Link) run() {
-	// serve waits for its direct readers before returning.
 	defer close(l.events)
 	defer l.invite.Store(nil)
 	wait, offline := l.invite.Load() != nil, false
@@ -174,7 +171,7 @@ func (l *Link) run() {
 			err = dialErr
 			if err == nil {
 				live, stop := context.WithCancel(l.ctx)
-				c := &connection{wire: w, owner: l, ctx: live, cancel: stop, signals: make(chan *Event, 1)}
+				c := &connection{wire: w, owner: l, ctx: live, cancel: stop}
 				c.flow.reset()
 				l.active.Store(c)
 				if l.ctx.Err() != nil {
@@ -229,9 +226,6 @@ func (l *Link) run() {
 func (c *connection) stop() {
 	c.cancel()
 	c.conn.Close()
-	if p := c.direct.Swap(nil); p != nil {
-		p.Close()
-	}
 }
 func (c *connection) deliver(e *Event) error {
 	select {
@@ -259,30 +253,16 @@ func (c *connection) serve() error {
 			}
 		})
 	}
-	if !c.owner.relayOnly {
-		wg.Go(c.negotiate)
-	}
 	for {
 		e, err := c.receive()
 		if err != nil {
 			return err
 		}
-		switch e.Kind {
-		case "ping":
+		if e.Kind == "ping" {
 			continue
-		case "offer", "answer":
-			if (e.Kind == "offer") != c.owner.host {
-				return badPacket
-			}
-			select {
-			case c.signals <- e:
-			default:
-				return badPacket
-			}
-		default:
-			if err = c.handle(e, false); err != nil {
-				return err
-			}
+		}
+		if err = c.handle(e); err != nil {
+			return err
 		}
 	}
 }
@@ -317,12 +297,9 @@ func (c *connection) watch() {
 				}
 			}
 			c.flow.Lock()
-			age, direct := c.flow.age(now), c.flow.direct
+			age := c.flow.age(now)
 			c.flow.Unlock()
-			if direct && age > 900*time.Millisecond {
-				c.useRelay()
-			}
-			if !direct && age > 5*time.Second {
+			if age > 5*time.Second {
 				c.stop()
 				return
 			}
@@ -337,7 +314,7 @@ func (c *connection) watch() {
 	}
 }
 
-func (c *connection) handle(e *Event, direct bool) error {
+func (c *connection) handle(e *Event) error {
 	if !c.owner.permitted(e.Kind, e.Body) {
 		// An out-of-policy message from a peer has no effect on the host.
 		return nil
@@ -352,10 +329,10 @@ func (c *connection) handle(e *Event, direct bool) error {
 			return badPacket
 		}
 		if c.owner.host && e.Kind == "probe" {
-			return c.timingMessage("echo", e.Body, direct)
+			return c.send("echo", e.Body, nil)
 		}
 		if !c.owner.host && e.Kind == "echo" {
-			c.stats.observe(e.Body, direct, time.Now())
+			c.stats.observe(e.Body, time.Now())
 			return nil
 		}
 		return badPacket
@@ -412,7 +389,7 @@ func (c *connection) handle(e *Event, direct bool) error {
 			}
 			return c.deliver(e)
 		case "frame":
-			return c.receiveFrame(e, direct)
+			return c.receiveFrame(e)
 		}
 	}
 	return badPacket
@@ -441,7 +418,6 @@ func (l *Link) Send(kind, body string, data []byte) error {
 		kind = "seen"
 		c.stats.drawn.Add(1)
 	}
-	input := false
 	if !l.host && kind == "list" && body == DesktopExtensions {
 		c.extended.Store(true)
 	}
@@ -451,13 +427,11 @@ func (l *Link) Send(kind, body string, data []byte) error {
 		}
 	} else if l.host {
 		switch kind {
-		case "targets":
+		case "targets", "receipt":
 		case "problem":
 			// A discarded source has no more ACKs. Release the old frame
 			// budget before the viewer waits for a new choice.
 			c.flow.refresh()
-		case "receipt":
-			input = true
 		default:
 			return badPacket
 		}
@@ -477,21 +451,9 @@ func (l *Link) Send(kind, body string, data []byte) error {
 			c.paused = true
 			c.lastPicture.Store(nil)
 			c.frameMu.Unlock()
-		case "list", "refresh":
-		case "seen", "action":
-			input = true
+		case "list", "refresh", "seen", "action":
 		default:
 			return badPacket
-		}
-	}
-	if input && len(body) < 16000 {
-		if p := c.direct.Load(); p != nil && p.InputReady() {
-			// Never repeat an action after an ambiguous write to another transport.
-			if err := p.SendInput(pack(kind, body, nil)); err != nil {
-				c.useRelay()
-				return err
-			}
-			return nil
 		}
 	}
 	if err := c.send(kind, body, nil); err != nil {
@@ -501,10 +463,25 @@ func (l *Link) Send(kind, body string, data []byte) error {
 	return nil
 }
 
-func (l *Link) Direct() bool {
-	c := l.active.Load()
-	return c != nil && c.direct.Load() != nil
+func (c *connection) publish(body string, data []byte) error {
+	f, err := parsePicture(body, data)
+	if err != nil {
+		return err
+	}
+	size := len(body) + len(data)
+	if f.Codec == "avc" {
+		if !c.flow.reserveAVC(c.ctx, f.ID, size, f.key()) {
+			return nil
+		}
+	} else if !c.flow.reserve(f.ID, size, true, time.Now()) {
+		return nil
+	}
+	if err = c.send("frame", body, data); err != nil {
+		c.stop()
+	}
+	return err
 }
+
 func (l *Link) Bitrate() int {
 	c := l.active.Load()
 	if c == nil {
@@ -512,16 +489,13 @@ func (l *Link) Bitrate() int {
 	}
 	c.flow.Lock()
 	defer c.flow.Unlock()
-	if c.direct.Load() != nil {
-		return 6_000_000
-	}
 	return c.flow.rate
 }
 func (l *Link) WantsFrame() bool { return l.WaitForFrame(0) }
 
 // WaitForFrame wakes on the ACK that frees a capture slot. Never hold the
 // encoder, input channel or a mutex during the wait. Keep the bridge argument
-// in milliseconds for mobile callers. A route/selection change cancels it.
+// in milliseconds for mobile callers. A selection change cancels it.
 func (l *Link) WaitForFrame(milliseconds int) bool {
 	c := l.active.Load()
 	if c == nil {
@@ -555,13 +529,9 @@ func (l *Link) NeedsKeyframe() bool {
 	if c == nil {
 		return false
 	}
-	p := c.direct.Load()
 	c.flow.Lock()
 	defer c.flow.Unlock()
-	if p != nil && p.TakeVideoRefresh() {
-		c.flow.keyNeeded = true
-	}
-	return c.flow.keyNeeded || c.flow.direct != (p != nil)
+	return c.flow.keyNeeded
 }
 
 type picture struct {
@@ -597,7 +567,7 @@ func parsePicture(body string, data []byte) (picture, error) {
 }
 func (f picture) key() bool { return f.Codec == "jpeg" || len(f.Sets) == 2 }
 
-func (c *connection) receiveFrame(e *Event, direct bool) error {
+func (c *connection) receiveFrame(e *Event) error {
 	c.stats.received.Add(uint64(len(e.Body) + len(e.Data)))
 	f, err := parsePicture(e.Body, e.Data)
 	if err != nil {
@@ -614,8 +584,5 @@ func (c *connection) receiveFrame(e *Event, direct bool) error {
 	c.lastSample = f.Stamp
 	now := time.Now()
 	c.lastPicture.Store(&now)
-	if direct {
-		e.Kind = "directFrame"
-	}
 	return c.deliver(e)
 }

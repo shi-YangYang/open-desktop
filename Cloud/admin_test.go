@@ -400,7 +400,7 @@ func TestAdminEndsActiveRoom(t *testing.T) {
 	connect := func(role, token string) *websocket.Conn {
 		path := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/preview/" + fixtureID + "/" + fixtureID + "/" + role
 		d := websocket.Dialer{HandshakeTimeout: 2 * time.Second}
-		s, _, e := d.Dial(path, http.Header{"Authorization": {"Bearer " + token}})
+		s, _, e := d.Dial(path, previewHeaders(token))
 		if e != nil {
 			t.Fatal(e)
 		}

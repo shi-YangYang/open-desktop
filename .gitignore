@@ -28,7 +28,6 @@ node_modules/
 .build/
 build/
 /relay
-/stun
 /data/releases/
 .gradle/
 .kotlin/

@@ -53,12 +53,10 @@ struct PictureSettings: Codable, Equatable {
 enum PeerCapture {
     @TaskLocal static var picture = PictureSettings()
     @TaskLocal static var quality:RemoteQuality = .auto
-    @TaskLocal static var compactVideo = false
     @TaskLocal static var prioritizeFrames = false
     @TaskLocal static var relayBitrate: Int?
     @TaskLocal static var refreshVideo = false
     @TaskLocal static var detailed = false
-    @TaskLocal static var mediaTrack = false
 }
 enum Gesture: Codable {
     case padDrag(Double,Double,Double,Double), padDouble(Double,Double)

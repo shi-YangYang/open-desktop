@@ -56,7 +56,7 @@ func TestViewerLocalOriginAndAccount(t *testing.T) {
 	}
 }
 
-func TestViewerBridgeKeepsFrameBytesAndRoute(t *testing.T) {
+func TestViewerBridgeKeepsFrameBytes(t *testing.T) {
 	data := bytes.Repeat([]byte{0, 0, 1, 255}, 100000)
 	const body = `{"codec":"avc"}`
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,10 +65,8 @@ func TestViewerBridgeKeepsFrameBytesAndRoute(t *testing.T) {
 			return
 		}
 		defer c.Close()
-		for _, kind := range []string{"frame", "directFrame"} {
-			if err := sendViewerEvent(c, &session.Event{Kind: kind, Body: body, Data: data}, kind == "frame"); err != nil {
-				t.Error(err)
-			}
+		if err := sendViewerEvent(c, &session.Event{Kind: "frame", Body: body, Data: data}); err != nil {
+			t.Error(err)
 		}
 	}))
 	defer s.Close()
@@ -77,10 +75,8 @@ func TestViewerBridgeKeepsFrameBytesAndRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	for i := range 2 {
-		k, b, e := c.ReadMessage()
-		if e != nil || k != websocket.BinaryMessage || len(b) != 5+len(body)+len(data) || b[0] != byte(i) || int(binary.BigEndian.Uint32(b[1:])) != len(body) || string(b[5:5+len(body)]) != body || !bytes.Equal(b[5+len(body):], data) {
-			t.Fatalf("frame %d: %v", i, e)
-		}
+	k, b, e := c.ReadMessage()
+	if e != nil || k != websocket.BinaryMessage || len(b) != 4+len(body)+len(data) || int(binary.BigEndian.Uint32(b)) != len(body) || string(b[4:4+len(body)]) != body || !bytes.Equal(b[4+len(body):], data) {
+		t.Fatalf("invalid frame: %v", e)
 	}
 }

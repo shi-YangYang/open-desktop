@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 typedef void (*MacDispatch)(uintptr_t, const char *, const char *);
-typedef struct { int direct; int bitrate; int wantsFrame; int keyframe; } DesktopBudget;
+typedef struct { int bitrate; int wantsFrame; int keyframe; } DesktopBudget;
 
 // Included by both cgo and Swift: signature mismatches fail the native build.
 void SparkMacReply(uintptr_t, char *, char *);

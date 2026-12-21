@@ -172,10 +172,8 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         }
         switch(op){
         case "name":workspace.setName(value);break;
-        case "relayOnly":workspace.setRelay(on);break;
         case "connect":
             workspace.setName(data.optString("name"));
-            workspace.setRelay(data.optBoolean("relayOnly"));
             String number=data.optString("number");
             if(number.isEmpty())connect(data.optString("link"));
             else open(data.optString("password"),"",workspace.bindingName(),number,number);
@@ -284,7 +282,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         notice("");
         getWindow().addFlags(SESSION_FLAGS);
         select(tab);
-        tab.open(text,name,workspace.relayOnly(),number);
+        tab.open(text,name,number);
     }
     private void select(RemoteTab next){
         if(selected==next)return;

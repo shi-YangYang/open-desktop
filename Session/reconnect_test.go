@@ -24,7 +24,7 @@ func TestOfflineBudget(t *testing.T) {
 			polls.Add(1)
 			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}
 		})}
-		l := start("https://relay.example.invalid", grant{}, [32]byte{}, "invite", true)
+		l := start("https://relay.example.invalid", grant{}, [32]byte{}, "invite")
 		defer l.cancel()
 		if value, seconds := l.Invite(), l.InviteSeconds(); value != "invite" || seconds != 300 {
 			t.Fatal("missing countdown")
@@ -106,7 +106,7 @@ func TestLegacyEmptyWindowList(t *testing.T) {
 	// other targets a legacy peer emitted null instead of an array.
 	c := &connection{ctx: context.Background(), owner: &Link{events: make(chan *Event, 1)}}
 	for _, body := range []string{"null", "[]", `[{"id":"display-2"}]`} {
-		if err := c.handle(&Event{Kind: "targets", Body: body}, false); err != nil {
+		if err := c.handle(&Event{Kind: "targets", Body: body}); err != nil {
 			t.Fatal(err)
 		}
 		got := <-c.owner.events

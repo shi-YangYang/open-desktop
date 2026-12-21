@@ -52,7 +52,7 @@ func TestDeviceDisconnectRequiresFreshCode(t *testing.T) {
 	if err := f.host.AuthorizeDevice(f.device, 24); err == nil {
 		t.Fatal("restarted window without a verified connection")
 	}
-	call, err := f.viewer.RequestDevice(f.device, true)
+	call, err := f.viewer.RequestDevice(f.device)
 	if err != nil {
 		t.Fatal(err)
 	}

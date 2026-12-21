@@ -33,7 +33,6 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
   const [tabs, setTabs] = useState<Tab[]>([])
   const [active, setActive] = useState<number>()
   const [clipboard, setClipboard] = useState<Viewer>()
-  const [relayOnly, setRelayOnly] = useState(false)
   const viewers = useRef(new Map<number, Viewer>())
   const alive = useRef(true)
 
@@ -72,7 +71,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     surfaces.current.append(root)
     try {
       const original = title || '设备 ' + id
-      const view = new Viewer(root, { ...request, relayOnly }, (reason: string) => {
+      const view = new Viewer(root, request, (reason: string) => {
         viewers.current.delete(id)
         if (!alive.current) return
         setClipboard(current => current === view ? undefined : current)
@@ -156,8 +155,6 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     }}>
       <header className="launch-heading">
         <h2>控制其他设备</h2>
-        <label className="policy-row">仅使用中转<input id="relay-only" type="checkbox" role="switch" className="policy-switch"
-          checked={relayOnly} onChange={event => setRelayOnly(event.target.checked)} /></label>
       </header>
       <label className="new-view-name">本机名称
         <input id="viewer-name" maxLength={32} autoComplete="off" placeholder={computer.placeholder} value={computer.name}

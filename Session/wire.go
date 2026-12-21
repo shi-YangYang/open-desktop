@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"spark-sharkode/internal/relay"
 )
 
 const (
@@ -73,6 +74,7 @@ func (l *Link) dial(ctx context.Context) (*wire, error) {
 		dialer = websocket.DefaultDialer
 	}
 	d := *dialer
+	d.Subprotocols = []string{relay.Protocol}
 	d.HandshakeTimeout = 6 * time.Second
 	if l.host {
 		d.WriteBufferSize = 32 << 10
@@ -161,10 +163,6 @@ func (w *wire) handshake(l *Link, id, role, other string) error {
 
 // One small header followed by raw AVCC/JPEG. Seal in-place, no Base64 or
 // nested serialization of pictures. Only control messages carry JSON.
-func pack(kind, body string, data []byte) []byte {
-	return packet(nil, 0, kind, body, data)
-}
-
 func packet(buf []byte, prefix int, kind, body string, data []byte) []byte {
 	need := prefix + 5 + len(kind) + len(body) + len(data) + 16
 	if cap(buf) < need {

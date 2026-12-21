@@ -165,7 +165,7 @@ func (a *Account) OpenAuthorized(id, request string) (*Link, error) {
 	if arm.renewable {
 		renewal = &approvalRenewal{account: a, id: id, proof: arm.proof}
 	}
-	l, err := d.join(v, g, request, false, renewal)
+	l, err := d.join(v, g, request, renewal)
 	if err != nil {
 		return nil, err
 	}

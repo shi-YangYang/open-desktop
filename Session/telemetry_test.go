@@ -8,13 +8,13 @@ import (
 func TestPeerMeasuredStats(t *testing.T) {
 	var s telemetry
 	now := time.Now()
-	s.pending.Store(&probeTime{"id", now, true})
-	s.observe("id", false, now.Add(time.Second))
+	s.pending.Store(&probeTime{"id", now})
+	s.observe("old", now.Add(time.Second))
 	if s.sample(time.Second).RTT != -1 {
-		t.Fatal("accepted mismatched route")
+		t.Fatal("accepted stale probe")
 	}
-	s.observe("id", true, now.Add(37*time.Millisecond))
-	s.observe("id", true, now.Add(80*time.Millisecond))
+	s.observe("id", now.Add(37*time.Millisecond))
+	s.observe("id", now.Add(80*time.Millisecond))
 	s.drawn.Add(48)
 	s.received.Add(250000)
 	if actual := s.sample(2 * time.Second); actual != (measurement{RTT: 37, FPS: 24, Kbps: 1000, ElapsedSec: 3, ReceivedBytes: 250000}) {
