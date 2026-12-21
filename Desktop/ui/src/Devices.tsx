@@ -89,7 +89,8 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
   </article>
 }
 
-export function Devices({ visible, locked, canView, open, home, waiting, refresh }: {
+export function Devices({ local, visible, locked, canView, open, home, waiting, refresh }: {
+  local: { name: string; retrying: boolean; sharing: boolean }
   visible: boolean; locked: boolean; canView: boolean; open: ControlHandle['open']
   home: () => void; waiting: (pending: boolean) => void; refresh: () => Promise<void>
 }) {
@@ -105,6 +106,8 @@ export function Devices({ visible, locked, canView, open, home, waiting, refresh
   const changing = useRef(false)
   const loading = useRef(false)
   const query = search.trim().toLowerCase()
+  const filtering = !!query || onlineOnly || !!role
+  const showLocal = !role && (!onlineOnly || !local.retrying) && (local.name.toLowerCase() + ' 本机').includes(query)
   const shown = rows.filter(row => row.connected || row.request ||
     ((!onlineOnly || online(row) && row.rights.enabled) && (!role || row.role === role) &&
      (!query || nameOf(row).toLowerCase().includes(query) || row.id.toLowerCase().includes(query))))
@@ -181,21 +184,27 @@ export function Devices({ visible, locked, canView, open, home, waiting, refresh
 
   return <section id="device" aria-labelledby="device-tab" hidden={!visible}>
     <Message type="error">{visible ? error : ''}</Message>
-    <div className="tools" id="device-filters" hidden={!rows.length}>
+    <div className="tools" id="device-filters" hidden={!rows.length && !filtering}>
       <input type="search" id="device-search" aria-label="搜索设备名或编号" placeholder="搜索设备名或编号" maxLength={64}
         autoComplete="off" value={search} onChange={e => setSearch(e.target.value)} />
       <select id="device-role" aria-label="连接方向" value={role} onChange={e => setRole(e.target.value)}>
         <option value="">全部方向</option><option value="viewer">我连接的电脑</option><option value="host">连接本机的设备</option>
       </select>
       <label className="checkline"><input type="checkbox" id="device-online" checked={onlineOnly} onChange={e => setOnline(e.target.checked)} />仅在线</label>
-      <button className="text" id="device-clear" hidden={!query && !onlineOnly && !role}
+      <button className="text" id="device-clear" hidden={!filtering}
         onClick={() => { setSearch(''); setRole(''); setOnline(false) }}>重置</button>
     </div>
     <div id="device-list">
+      {showLocal && <article className="local-device">
+        <h3><svg className="icon" aria-hidden><use href="#monitor" /></svg>{local.name}<span>本机</span></h3>
+        <span className={local.retrying ? 'device-status' : 'device-status online'}>
+          {local.retrying ? '正在重连' : local.sharing ? '共享中' : '在线'}
+        </span>
+      </article>}
       {shown.map(row => <Row key={row.id + (row.request || '')} row={row} act={act} locked={locked} canView={canView}
         busy={busy} connect={() => load(row.id)} forget={() => setForget(row)} />)}
     </div>
-    {!shown.length && <p id="device-empty" role="status">{error ? '正在重试…' : rows.length ? '没有匹配的设备' : '暂无绑定设备'}</p>}
+    {!showLocal && !shown.length && <p id="device-empty" role="status">{error ? '正在重试…' : '没有匹配的设备'}</p>}
     {code && <CodeDialog code={code} close={() => setCode(undefined)} open={open} />}
     {forget && <Confirmation title={`解除与「${nameOf(forget)}」的绑定？`} busy={busy} error="" confirm="解除绑定" danger
       close={() => setForget(undefined)} proceed={() => { void act('forget', forget); setForget(undefined) }}>

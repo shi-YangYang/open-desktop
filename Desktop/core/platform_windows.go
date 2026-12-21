@@ -2,7 +2,9 @@ package desktop
 
 import (
 	"context"
+
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // Only called with the validated login URL returned by the account provider.
@@ -18,6 +20,15 @@ func initPlatform(_ context.Context, p *panel) (func(), error) {
 	p.audio.capture = loopback
 	p.clip.system = windowsClipboard{}
 	p.copyInvite = windowsClipboard{}.copyLocal
+	p.openDingTalk = func(address string) error {
+		// Avoid the Windows "choose an app" dialog on PCs without DingTalk.
+		key, err := registry.OpenKey(registry.CLASSES_ROOT, `dingtalk\shell\open\command`, registry.QUERY_VALUE)
+		if err != nil {
+			return err
+		}
+		key.Close()
+		return openLogin(address)
+	}
 	p.openBrowser = openLogin
 	p.account.SetLoginStore(loginVault{})
 	return startHostBar(p)

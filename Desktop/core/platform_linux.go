@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"time"
 
 	"spark-sharkode/Ubuntu"
@@ -29,6 +30,12 @@ func initPlatform(ctx context.Context, p *panel) (func(), error) {
 	d := &ubuntuDesktop{ui: ui}
 	p.desktop = d
 	p.interactive = d.ready
+	p.openDingTalk = func(address string) error {
+		// GIO reports a missing scheme handler; starting xdg-open alone does not.
+		launch, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		return exec.CommandContext(launch, "/usr/bin/gio", "open", address).Run()
+	}
 	p.openBrowser = ubuntu.OpenBrowser
 	p.clip.system = ubuntuClipboard{}
 	p.copyInvite = ubuntuClipboard{}.copyLocal

@@ -14,11 +14,14 @@ import (
 
 // The only control-plane caller is the in-process Tauri bridge.
 type panel struct {
-	downloads   string
-	pinned      bool
-	prepare     func(bool) error
-	account     *session.Account
-	openBrowser func(string) error
+	downloads string
+	pinned    bool
+	prepare   func(bool) error
+	account   *session.Account
+
+	openDingTalk func(string) error
+	openBrowser  func(string) error
+
 	copyInvite  func(string) bool
 	update      updater
 	mu          sync.Mutex

@@ -29,6 +29,7 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
   const canOpen = enabled && !offline && !starting && !downloading
   const locked = !!(active || viewers || installed || downloading || starting)
   const computer = { name, setName, placeholder: computerName[boot.platform] }
+  const localName = name.trim() || computer.placeholder
   const home = () => select('home')
 
   useEffect(() => {
@@ -44,7 +45,7 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
     <aside className="rail">
       <div className="rail-account">
         <span className="avatar"><svg className="icon" aria-hidden><use href="#monitor" /></svg></span>
-        <strong id="computer-name">{name.trim() || computer.placeholder}</strong>
+        <strong id="computer-name">{localName}</strong>
         <span id="identity">{account.retrying || offline ? '正在重试' : account.authenticated ? '钉钉已登录' : '已连接服务'}</span>
       </div>
       <nav aria-label="远程桌面">
@@ -61,6 +62,7 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
     </aside>
     <main>
       <Devices visible={page === 'device'} locked={locked} canView={canOpen && viewers < 6} waiting={setWaiting}
+        local={{ name: localName, retrying: account.retrying || offline, sharing: active }}
         home={home} refresh={refresh} open={(request, title) => control.current?.open(request, title)} />
       <div id="home" hidden={page !== 'home'}>
         <Sharing data={snapshot} server={account.server} offline={offline} computer={computer} display={display}
@@ -83,7 +85,7 @@ function App({ boot }: { boot: Boot }) {
   const session = useSession()
   const { account, offline, busy, action } = session
   return <>
-    <Messages />
+    <Messages key={account?.phase === 'ready' ? 'workspace' : 'login'} />
     <Message type="warning">{offline ? '本机服务暂时无响应，正在重试。' : ''}</Message>
     {boot.platform === 'darwin' && <div data-tauri-drag-region="" aria-hidden="true" />}
     {account?.phase === 'ready'

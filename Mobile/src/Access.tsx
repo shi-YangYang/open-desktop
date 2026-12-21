@@ -41,8 +41,12 @@ export function Access({state}: {state: AppState}) {
         importantForAutofill="no" autoComplete="off"/>}
       <Notice text={state.error}/>
       <View style={s.actions}>
+        {waiting && state.viaDingTalk &&
+          <Tap label="改用浏览器登录" disabled={state.busy} onPress={() => send('browserLogin')}>
+            <Text style={ui.link}>改用浏览器登录</Text>
+          </Tap>}
         {waiting ? <Tap label="取消登录" disabled={state.busy} onPress={() => send('cancelLogin')}>
-          <Text style={ui.link}>取消登录</Text>
+          <Text style={state.viaDingTalk ? {color:muted} : ui.link}>取消登录</Text>
         </Tap> : <Primary title={label} busy={state.busy} onPress={submit} disabled={!valid}/>}
         {editable && state.canScan && <Tap label="扫码连接" onPress={() => send('scan')}>
           <ScanLine size={20} color={blue}/><Text style={ui.link}>扫码连接</Text>

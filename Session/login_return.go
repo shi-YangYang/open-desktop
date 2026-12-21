@@ -50,11 +50,11 @@ func (a *Account) startLogin(server string) (string, error) {
 	}
 	dest, err := url.Parse(result.URL)
 	if err != nil || dest.User != nil || dest.Scheme != "https" || "https://"+dest.Host != server ||
-		dest.Path != "/v1/auth/dingtalk/authorize" || dest.Fragment != "" || !isLoginToken(result.Proof) {
+		dest.EscapedPath() != "/v1/auth/dingtalk/authorize" || dest.Fragment != "" || !isLoginToken(result.Proof) {
 		return "", errors.New("授权地址与中转服务不一致，请检查 HTTPS 访问地址")
 	}
 	state := dest.Query().Get("request")
-	if !isLoginToken(state) || result.TTL <= 0 || result.TTL > maxLoginWindow.Milliseconds() {
+	if !isLoginToken(state) || dest.RawQuery != "request="+state || result.TTL <= 0 || result.TTL > maxLoginWindow.Milliseconds() {
 		return "", invalidResponse
 	}
 	until := sent.Add(time.Duration(result.TTL) * time.Millisecond)

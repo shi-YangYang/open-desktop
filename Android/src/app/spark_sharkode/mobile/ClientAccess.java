@@ -27,7 +27,7 @@ final class ClientAccess {
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String phase = "server", invitation = "", server, message = "";
-    private boolean busy, closed, authenticated, paused, retrying, checking;
+    private boolean busy, closed, authenticated, paused, retrying, checking, viaDingTalk;
     private String queuedReturn;
     private final Runnable poll = () -> run("status", "");
 
@@ -44,6 +44,7 @@ final class ClientAccess {
     String server() { return server; }
     void logout() { run("logout", ""); }
     void cancelLogin() { if ("authorizing".equals(phase)) run("cancel", ""); }
+    void browserLogin() { if (viaDingTalk && "authorizing".equals(phase)) run("browser", ""); }
     void loginReturn(String url) {
         if (closed || !phase.equals("authorizing")) return;
         // A foreground status refresh may still be completing when Android
@@ -56,7 +57,7 @@ final class ClientAccess {
     void describe(JSONObject state) throws JSONException {
         state.put("phase", phase).put("fixed", fixed).put("busy", busy && !checking)
             .put("offline", reconnect != null).put("retrying", retrying).put("signedIn", authenticated)
-            .put("error", message);
+            .put("viaDingTalk", viaDingTalk).put("error", message);
     }
 
     void submit(String value) {
@@ -107,6 +108,18 @@ final class ClientAccess {
         });
     }
 
+    private boolean launch(String url, String target) {
+        if (url.isEmpty()) return false;
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+        if (target != null) intent.setPackage(target);
+        try {
+            host.startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
     private void apply(String action, String raw) {
         if (closed) return;
         busy = false;
@@ -116,8 +129,9 @@ final class ClientAccess {
             authenticated = state.optBoolean("authenticated");
             retrying = state.optBoolean("retrying");
             phase = state.getString("phase");
+            if (!phase.equals("authorizing")) viaDingTalk = false;
             server = state.getString("server");
-            message = action.equals("noBrowser") ? "未找到浏览器，请安装后重新登录。" : state.optString("error");
+            message = action.equals("noBrowser") ? "无法打开钉钉或浏览器，请重新登录。" : state.optString("error");
             if (action.equals("logout")) {
                 settings.edit().remove("server").apply();
                 invitation = "";
@@ -129,8 +143,8 @@ final class ClientAccess {
                 if (fixed && action.equals("connect") && phase.equals("server")) waitForNetwork();
                 String url = state.optString("url");
                 if (!url.isEmpty()) {
-                    try { host.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-                    catch (ActivityNotFoundException missing) { run("noBrowser", ""); return; }
+                    viaDingTalk = launch(state.optString("dingTalkURL"), "com.alibaba.android.rimet");
+                    if (!viaDingTalk && !launch(url, null)) { run("noBrowser", ""); return; }
                 }
             }
         } catch (JSONException invalid) {

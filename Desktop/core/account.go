@@ -19,6 +19,8 @@ type accountView struct {
 	ExpiresAt     int64  `json:"expiresAt"`
 	Error         string `json:"error"`
 	URL           string `json:"url,omitempty"`
+	DingTalkURL   string `json:"dingTalkURL,omitempty"`
+	ViaDingTalk   bool   `json:"viaDingTalk,omitempty"`
 }
 
 func (p *panel) accountState(op, input string) accountView {
@@ -28,13 +30,13 @@ func (p *panel) accountState(op, input string) accountView {
 	}
 	state.Fixed = session.BundledRelay() != ""
 	if state.URL != "" {
-		// The shared client only accepts a DingTalk launch path on the same
-		// HTTPS relay. Never accept an arbitrary URL from the local page.
-		if p.openBrowser == nil || p.openBrowser(state.URL) != nil {
+		// Only the native account constructs either URL. Neither goes to JS.
+		state.ViaDingTalk = state.DingTalkURL != "" && p.openDingTalk != nil && p.openDingTalk(state.DingTalkURL) == nil
+		if !state.ViaDingTalk && (p.openBrowser == nil || p.openBrowser(state.URL) != nil) {
 			state = p.accountState("cancel", "")
-			state.Error = "无法打开浏览器，请重新登录。"
+			state.Error = "无法打开钉钉或浏览器，请重新登录。"
 		}
-		state.URL = ""
+		state.URL, state.DingTalkURL = "", ""
 	}
 	return state
 }

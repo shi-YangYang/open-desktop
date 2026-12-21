@@ -9,10 +9,12 @@ final class AccessModel: ObservableObject {
         var retrying = false
         var expiresAt: Int64 = 0
         var url = ""
+        var dingTalkURL = ""
         var error = ""
     }
     @Published private(set) var state = State()
     @Published private(set) var busy = false
+    @Published private(set) var viaDingTalk = false
     @Published var address = ""
     @Published var invitation = ""
     @Published var message = ""
@@ -75,6 +77,7 @@ final class AccessModel: ObservableObject {
             message = "登录服务没有响应，请重新打开客户端。"
             return nil
         }
+        if result.phase != "authorizing" || op == "browser" { viaDingTalk = false }
         if result != state { state = result }
         if op == "logout" {
             UserDefaults.standard.removeObject(forKey:key)
@@ -87,6 +90,26 @@ final class AccessModel: ObservableObject {
         if !result.error.isEmpty { message = result.error }
         if result.phase == "server", op == "status" { invitation = "" }
         return result.url.isEmpty ? nil : URL(string:result.url)
+    }
+
+    func authorize(inBrowser: Bool = false) async {
+        guard let browser = await run(inBrowser ? "browser" : "login") else { return }
+        if !state.dingTalkURL.isEmpty, let app = URL(string:state.dingTalkURL), await launch(app) {
+            viaDingTalk = state.phase == "authorizing"
+            return
+        }
+        if state.phase == "authorizing", !(await launch(browser)) {
+            await run("cancel")
+            message = "无法打开钉钉或浏览器，请重新登录。"
+        }
+    }
+
+    private func launch(_ url: URL) async -> Bool {
+        #if os(iOS)
+        return await UIApplication.shared.open(url)
+        #else
+        return NSWorkspace.shared.open(url)
+        #endif
     }
 
     func signOut() {
@@ -118,7 +141,6 @@ struct AccessGate<Content: View>: View {
 
 private struct LoginPage: View {
     @ObservedObject var account: AccessModel
-    @Environment(\.openURL) private var openURL
     @State private var scanning = false
     private var step: String { account.state.phase }
     private var empty: Bool {
@@ -168,7 +190,7 @@ private struct LoginPage: View {
             Text(step == "server" ? "连接服务" : step == "login" ? "钉钉登录" : "等待钉钉授权")
                 .font(.system(size:26,weight:.bold)).foregroundStyle(SparkStyle.ink)
             Text(step == "server" ? (account.fixed ? "连接远程桌面服务" : "输入中转地址，或粘贴电脑端的配对链接。") :
-                    step == "login" ? "请使用所属企业的钉钉账号登录。" : "请在浏览器完成钉钉授权，成功后将自动登录。")
+                    step == "login" ? "请使用所属企业的钉钉账号登录。" : "授权成功后将自动登录。")
                 .font(.system(size:14)).foregroundStyle(SparkStyle.muted).fixedSize(horizontal:false,vertical:true)
             if step == "server" && !account.fixed {
                 TextField("HTTPS 中转地址",text:$account.address)
@@ -191,6 +213,10 @@ private struct LoginPage: View {
                 Text(account.message).font(.callout).foregroundStyle(Color.red).fixedSize(horizontal:false,vertical:true)
             }
             if step == "authorizing" {
+                if account.viaDingTalk {
+                    Button("改用浏览器登录") { Task { await account.authorize(inBrowser:true) } }
+                        .buttonStyle(.borderless)
+                }
                 Button("取消登录") { Task { await account.run("cancel") } }
                     .buttonStyle(.borderless)
             } else {
@@ -216,19 +242,9 @@ private struct LoginPage: View {
 
     private func submit() {
         guard !empty, !account.busy, step != "authorizing" else {return}
-        let action = step == "server" ? "connect" : step
-        let input = step == "server" ? account.address : ""
         Task {
-            if let url = await account.run(action,input) {
-                openURL(url) { ok in
-                    if !ok {
-                        Task { @MainActor in
-                            await account.run("cancel")
-                            account.message = "无法打开浏览器，请重新登录。"
-                        }
-                    }
-                }
-            }
+            if step == "server" { await account.run("connect",account.address) }
+            else { await account.authorize() }
         }
     }
 }

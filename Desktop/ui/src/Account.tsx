@@ -7,11 +7,12 @@ export type Account = {
   fixed: boolean
   server: string
   authenticated: boolean
+  viaDingTalk?: boolean
   retrying: boolean
   expiresAt: number
   error: string
 }
-export type Action = (op: 'connect' | 'login' | 'cancel' | 'logout', value?: string) => void
+export type Action = (op: 'connect' | 'login' | 'browser' | 'cancel' | 'logout', value?: string) => void
 type Access = { account: Account; action: Action; busy: boolean }
 
 const expiry = new Intl.DateTimeFormat('zh-CN', {
@@ -23,7 +24,7 @@ export function Login({ account, action, busy }: Access) {
   const manual = phase === 'server' && !fixed
   const waiting = phase === 'authorizing'
   const Icon = phase === 'server' ? Server : UserRoundCheck
-  const hint = waiting ? '请在浏览器完成钉钉授权，成功后将自动登录。' :
+  const hint = waiting ? (account.viaDingTalk ? '请在钉钉中完成授权。' : '请在浏览器中完成钉钉授权。') :
     phase === 'login' ? '使用所属企业的钉钉账号登录。' :
     manual ? '输入 HTTPS 中转地址，连接你的远程桌面。' : '连接远程桌面服务'
 
@@ -41,7 +42,10 @@ export function Login({ account, action, busy }: Access) {
       {manual && <label htmlFor="origin">中转服务器</label>}
       {manual && <input id="origin" name="server" aria-label="中转服务器" type="url" defaultValue={server}
         onInvalid={invalidMessage('请输入有效的 HTTPS 中转地址。')} placeholder="HTTPS 中转地址" autoComplete="off" required />}
-      {waiting ? <Button type="button" busy={busy} onClick={() => action('cancel')}>取消登录</Button> :
+      {waiting ? <>
+        {account.viaDingTalk && <Button type="button" variant="ghost" disabled={busy} onClick={() => action('browser')}>改用浏览器登录</Button>}
+        <Button type="button" busy={busy} onClick={() => action('cancel')}>取消登录</Button>
+      </> :
         <Button type="submit" variant="primary" id="continue" busy={busy}>
           {phase === 'login' ? '使用钉钉登录' : fixed ? '重新连接' : '继续'}
           {!busy && <ArrowRight aria-hidden size={18} />}

@@ -151,6 +151,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         }
         if(!access.ready()){
             if(op.equals("login"))access.submit(value);
+            if(op.equals("browserLogin"))access.browserLogin();
             if(op.equals("cancelLogin"))access.cancelLogin();
             return;
         }

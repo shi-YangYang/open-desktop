@@ -167,7 +167,7 @@ func (a *Account) checkExpiry() {
 	}
 }
 
-func (a *Account) snapshot(browser string, err error) string {
+func (a *Account) snapshot(browser string, preferApp bool, err error) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.checkExpiry()
@@ -178,12 +178,21 @@ func (a *Account) snapshot(browser string, err error) string {
 	var expiresAt int64
 	if a.token != "" {
 		expiresAt = a.expires.Unix()
-	} else if a.phase != "authorizing" {
+	}
+	if a.phase != "authorizing" {
 		browser = ""
+	}
+	// Both launch URLs are one-shot native output. The proof stays in Account.
+	var app string
+	if preferApp && browser != "" {
+		app = "dingtalk://dingtalkclient/page/link?url=" + url.QueryEscape(browser)
+		if !nativeMobile {
+			app += "&pc_slide=true"
+		}
 	}
 	b, _ := json.Marshal(map[string]any{
 		"phase": a.phase, "server": a.server, "authenticated": a.token != "",
-		"url": browser, "error": message, "retrying": a.retrying, "expiresAt": expiresAt,
+		"url": browser, "dingTalkURL": app, "error": message, "retrying": a.retrying, "expiresAt": expiresAt,
 	})
 	return string(b)
 }
@@ -191,12 +200,12 @@ func (a *Account) snapshot(browser string, err error) string {
 // Native mobile apps deliver the browser return directly, never through JS.
 func (a *Account) Action(op, input string) string {
 	if op == "status" {
-		return a.snapshot("", nil)
+		return a.snapshot("", false, nil)
 	}
 	a.op.Lock()
 	defer a.op.Unlock()
 	browser, err := a.perform(op, strings.TrimSpace(input))
-	return a.snapshot(browser, err)
+	return a.snapshot(browser, op == "login", err)
 }
 
 func (a *Account) connect(ctx context.Context, input string, resume bool) error {
@@ -242,9 +251,9 @@ func (a *Account) connect(ctx context.Context, input string, resume bool) error 
 func (a *Account) perform(op, input string) (string, error) {
 	a.mu.Lock()
 	phase, server, proof, token := a.phase, a.server, a.proof, a.token
-	if op == "logout" || (op == "cancel" && phase == "authorizing") {
+	if op == "logout" || ((op == "cancel" || op == "browser") && phase == "authorizing") {
 		a.reset("")
-		if op == "cancel" {
+		if op != "logout" {
 			a.phase = "login"
 		} else {
 			a.server = bundledRelay
@@ -260,6 +269,11 @@ func (a *Account) perform(op, input string) (string, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			_, _ = authCall(ctx, server, "logout", token, nil)
+		}
+		if op == "browser" {
+			// DingTalk may have consumed the first URL. Revoke that attempt and
+			// bind a fresh one to the browser instead of reusing a stale state.
+			return a.startLogin(server)
 		}
 		if op == "logout" && phase == "ready" && bundledRelay != "" {
 			return "", a.connect(context.Background(), bundledRelay, false)

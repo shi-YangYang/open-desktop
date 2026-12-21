@@ -136,6 +136,13 @@ body:has(.pinned-bar) #desktop { --title-inset: 36px; }
 #device-list article > :not(.tools) { grid-column: 1; }
 #device-list .priority { order: -1; }
 #device-list h3 { font-size: 16px; overflow-wrap: anywhere; }
+#device-list .local-device h3 { display: flex; align-items: center; gap: 9px; }
+#device-list .local-device .icon { color: var(--blue); width: 20px; height: 20px; flex: none; }
+#device-list .local-device h3 span {
+  flex: none; font-size: 12px; font-weight: 500; color: var(--primary-strong);
+  background: var(--ice); padding: 2px 8px; border-radius: 6px;
+}
+#device-list .local-device .device-status { padding-left: 29px; }
 #device-list .device-status { display: flex; align-items: center; font-size: 14px; color: var(--muted); }
 #device-list .online { color: var(--green); }
 #device-list .device-status::before {

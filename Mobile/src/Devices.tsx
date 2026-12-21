@@ -1,9 +1,8 @@
 import React, {useState} from 'react';
-import {StyleSheet, Text, TextInput, View} from 'react-native';
-import {Monitor, MonitorCheck, Search, X} from 'lucide-react-native';
-import {Displays} from './Artwork';
+import {Platform, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Monitor, MonitorCheck, Search, Smartphone, X} from 'lucide-react-native';
 import {send, type AppState, type Device} from './model';
-import {blue, ink, line, mist, muted, red, styles as ui, Tap, teal, Tile} from './ui';
+import {blue, line, mist, muted, red, styles as ui, Tap, teal, Tile} from './ui';
 
 function status(row: Device, stale: boolean) {
   if (stale) return '状态更新中…';
@@ -49,23 +48,15 @@ export function Computer({row, stale, quick}: {row: Device; stale: boolean; quic
   </View>;
 }
 
-export function Devices({devices, stale}: AppState) {
+export function Devices({devices, stale, name, retrying, offline}: AppState) {
   const [query, setQuery] = useState('');
   const [online, setOnline] = useState(false);
   const needle = query.toLocaleLowerCase().trim();
+  const localName = name.trim() || (Platform.OS === 'android' ? 'Android 手机' : 'iOS 设备');
+  const localOnline = !offline && !retrying;
+  const showLocal = (!online || localOnline) && (localName.toLocaleLowerCase() + ' 本机').includes(needle);
   const rows = devices.filter(d => (!online || (d.online && d.enabled && !stale)) &&
     (!needle || d.name.toLocaleLowerCase().includes(needle) || d.id.toLowerCase().includes(needle)));
-  if (!devices.length) {
-    return <>
-      <Text style={ui.heading}>我的设备</Text>
-      <View style={s.empty}>
-        <View style={s.orbit}>
-          <View style={s.art}><Displays empty/></View>
-        </View>
-        <Text style={s.emptyTitle}>{stale ? '暂时无法获取设备' : '暂无绑定设备'}</Text>
-      </View>
-    </>;
-  }
   return <>
     <Text style={ui.heading}>我的设备</Text>
     {(devices.length > 4 || query || online) ? <View style={s.filters}>
@@ -81,8 +72,21 @@ export function Devices({devices, stale}: AppState) {
       </Tap>
     </View> : null}
     <View style={{gap:13}}>
+      {showLocal && <View style={ui.card}>
+        <View style={s.row}>
+          <Tile icon={Smartphone} big color={blue} tint={mist}/>
+          <View style={s.labels}>
+            <Text style={ui.title} numberOfLines={1}>{localName}</Text>
+            <View style={s.status}>
+              <View style={[ui.dot, !localOnline && {backgroundColor:'#9DAEC6'}]}/>
+              <Text style={[s.caption, localOnline && {color:teal}]}>{localOnline ? '在线' : '正在重连'}</Text>
+            </View>
+          </View>
+          <Text style={s.local}>本机</Text>
+        </View>
+      </View>}
       {rows.map(row => <Computer row={row} key={row.id} stale={stale}/>)}
-      {!rows.length && <Tap label="重置筛选" onPress={() => {setQuery(''); setOnline(false);}}>
+      {!showLocal && !rows.length && <Tap label="重置筛选" onPress={() => {setQuery(''); setOnline(false);}}>
         <Text style={{color:muted}}>没有匹配的设备</Text><Text style={ui.link}>重置</Text>
       </Tap>}
     </View>
@@ -101,10 +105,7 @@ const s = StyleSheet.create({
   manage: {borderTopWidth:StyleSheet.hairlineWidth, borderTopColor:line, flexDirection:'row', alignItems:'center',
     justifyContent:'space-between', marginHorizontal:10},
   inline: {paddingHorizontal:9},
-  empty: {flex:1, alignItems:'center', justifyContent:'center', gap:22, paddingBottom:74, paddingTop:16},
-  orbit: {backgroundColor:'#E9F2FF', width:200, height:200, borderRadius:100, alignItems:'center', justifyContent:'center'},
-  art: {width:202, height:186},
-  emptyTitle: {fontSize:18, color:ink, fontWeight:'600'},
+  local: {color:blue, backgroundColor:mist, paddingVertical:5, paddingHorizontal:10, borderRadius:8, fontSize:13, fontWeight:'600'},
   filters: {flexDirection:'row', alignItems:'center', gap:10, marginBottom:16},
   search: {flex:1, flexDirection:'row', gap:8, alignItems:'center', paddingHorizontal:12, backgroundColor:'white', borderRadius:14},
   filter: {paddingHorizontal:15, backgroundColor:'#FFF'},

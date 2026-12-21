@@ -1,17 +1,83 @@
 package desktop
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"spark-sharkode/Session"
 	"spark-sharkode/Update"
+	"spark-sharkode/internal/dinglogin"
 )
+
+func TestDingTalkLaunchAndBrowserFallback(t *testing.T) {
+	var launches, revoked atomic.Int32
+	relay := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/auth/policy":
+			io.WriteString(w, `{"enabled":true}`)
+		case "/v1/auth/dingtalk/start":
+			var start dinglogin.Start
+			if json.NewDecoder(r.Body).Decode(&start) != nil || start.Endpoint() == "" {
+				t.Error("missing native return")
+				return
+			}
+			id := make([]byte, 32)
+			id[0] = byte(launches.Add(1))
+			link := "https://" + r.Host + "/v1/auth/dingtalk/authorize?request=" + base64.RawURLEncoding.EncodeToString(id)
+			json.NewEncoder(w).Encode(object{"url": link, "proof": strings.Repeat("A", 43), "ttlMs": 60000, "returnTo": start.Endpoint()})
+		case "/v1/auth/logout":
+			revoked.Add(1)
+			w.WriteHeader(204)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	defer relay.Close()
+	old := http.DefaultTransport
+	http.DefaultTransport = relay.Client().Transport
+	defer func() { http.DefaultTransport = old }()
+	p := &panel{account: session.NewAccount()}
+	defer p.account.Close()
+	if p.accountState("connect", relay.URL).Phase != "login" {
+		t.Fatal("expected enterprise sign-in")
+	}
+	var app, web string
+	p.openDingTalk = func(s string) error { app = s; return nil }
+	p.openBrowser = func(s string) error { web = s; return nil }
+	view := p.accountState("login", "")
+	link, err := url.Parse(app)
+	if err != nil || link.Scheme != "dingtalk" || link.Host != "dingtalkclient" || link.Path != "/page/link" ||
+		link.Query().Get("pc_slide") != "true" || !strings.HasPrefix(link.Query().Get("url"), relay.URL+"/v1/auth/dingtalk/authorize?request=") ||
+		web != "" || !view.ViaDingTalk || view.URL != "" || view.DingTalkURL != "" {
+		t.Fatal("expected only DingTalk to receive the encoded HTTPS launch URL")
+	}
+	view = p.accountState("browser", "")
+	if view.Phase != "authorizing" || view.ViaDingTalk || web == "" || web == link.Query().Get("url") || revoked.Load() != 1 {
+		t.Fatal("manual fallback must revoke the previous attempt and get a fresh link")
+	}
+	p.accountState("cancel", "")
+	web = ""
+	p.openDingTalk = func(string) error { return errors.New("not installed") }
+	view = p.accountState("login", "")
+	if view.Phase != "authorizing" || view.ViaDingTalk || web == "" || launches.Load() != 3 {
+		t.Fatal("missing app should open the browser without a second login request")
+	}
+	p.accountState("cancel", "")
+	p.openBrowser = nil
+	if view = p.accountState("login", ""); view.Phase != "login" || view.Error == "" || revoked.Load() != 4 {
+		t.Fatal("both launches failed: should cancel and allow another attempt")
+	}
+}
 
 func TestPanelRequiresLogin(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

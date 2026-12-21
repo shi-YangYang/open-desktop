@@ -117,6 +117,9 @@ func initPlatform(ctx context.Context, p *panel) (func(), error) {
 		_, err := macCall("permissions", "")
 		return err
 	}
+	p.openDingTalk = func(url string) error {
+		return exec.Command("/usr/bin/open", "-b", "com.alibaba.DingTalkMac", url).Run()
+	}
 	p.openBrowser = func(url string) error { return exec.Command("/usr/bin/open", url).Run() }
 	p.account.SetLoginStore(macKeychain{})
 	p.clip.system = macClipboard{}

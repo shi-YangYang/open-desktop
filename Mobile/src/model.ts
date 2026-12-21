@@ -45,6 +45,7 @@ export type Session = {
 export type AppState = {
   phase: string;
   signedIn: boolean;
+  viaDingTalk?: boolean;
   fixed: boolean;
   busy: boolean;
   offline: boolean;
@@ -66,6 +67,7 @@ export type AppState = {
 type Intent = {
   ready: void;
   login: {value: string};
+  browserLogin: void;
   cancelLogin: void;
   logout: void;
   scan: void;

@@ -119,6 +119,7 @@ final class PhoneClient: ObservableObject {
         var data: [String:Any] = [
             "phase":phase, "fixed":account.fixed, "busy":account.busy,
             "offline":false, "signedIn":account.state.authenticated, "retrying":account.state.retrying,
+            "viaDingTalk":account.viaDingTalk,
             "error":account.message, "canScan":Scanner.supported
         ]
         if account.ready {
@@ -177,6 +178,9 @@ final class PhoneClient: ObservableObject {
         if op == "logout", sessionList.isEmpty { account.signOut(); return }
         if !account.ready {
             if op == "login" { login(value) }
+            if op == "browserLogin", account.viaDingTalk {
+                Task { await account.authorize(inBrowser:true) }
+            }
             if op == "cancelLogin" && account.state.phase == "authorizing" {
                 Task { await account.run("cancel") }
             }
@@ -218,7 +222,6 @@ final class PhoneClient: ObservableObject {
 
     private func login(_ input: String) {
         Task {
-            let url: URL?
             switch account.state.phase {
             case "server":
                 if !account.fixed && input.hasPrefix("spark-sharkode://") {
@@ -227,13 +230,9 @@ final class PhoneClient: ObservableObject {
                     account.invitation = ""
                     account.address = account.fixed ? account.bundled : input
                 }
-                url = await account.run("connect",account.address)
-            case "login": url = await account.run("login")
+                await account.run("connect",account.address)
+            case "login": await account.authorize()
             default: return
-            }
-            if let url, !(await UIApplication.shared.open(url)) {
-                await account.run("cancel")
-                account.message = "无法打开浏览器，请重新登录。"
             }
         }
     }
