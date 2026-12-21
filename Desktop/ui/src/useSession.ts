@@ -11,6 +11,9 @@ export interface Snapshot {
   elapsed: string
   viewers: number
   link: string
+  number?: string
+  password?: string
+  invitation?: string
   seconds: number
   qr: string
   side: string

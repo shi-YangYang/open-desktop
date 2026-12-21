@@ -4,6 +4,7 @@ import Spark from '../specs/NativeSparkMobile';
 export type Page = 'control' | 'devices' | 'settings';
 export type Device = {
   id: string;
+  number?: string;
   name: string;
   enabled: boolean;
   online: boolean;
@@ -72,7 +73,7 @@ type Intent = {
   cancelLogin: void;
   logout: void;
   scan: void;
-  connect: {link: string; name: string; relayOnly: boolean};
+  connect: ({link: string} | {number: string; password: string}) & {name: string; relayOnly: boolean};
   name: {value: string};
   relayOnly: {enabled: boolean};
   keep: {enabled: boolean};

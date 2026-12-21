@@ -43,6 +43,11 @@ func SparkHost(address, key *C.char) C.SparkResult {
 	return result(account.OpenHost(C.GoString(address), C.GoString(key)))
 }
 
+//export SparkNumberViewer
+func SparkNumberViewer(number, password *C.char, only C.int) C.SparkResult {
+	return result(account.OpenNumber(C.GoString(number), C.GoString(password), only != 0))
+}
+
 //export SparkViewer
 func SparkViewer(link *C.char, only C.int) C.SparkResult {
 	return result(account.OpenViewer(C.GoString(link), only != 0))

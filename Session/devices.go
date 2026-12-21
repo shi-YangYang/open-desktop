@@ -20,6 +20,7 @@ var noVault = errors.New("无法使用本机安全存储，未保存绑定")
 
 type deviceIdentity struct {
 	Display string `json:"display,omitempty"`
+	Number  string `json:"number,omitempty"`
 	ID      string `json:"id"`
 	Token   string `json:"token"`
 	Secret  string `json:"secret"`
@@ -132,7 +133,7 @@ func (a *Account) BindDisplay(l *Link, name, display string) error {
 	if err != nil {
 		return err
 	}
-	entry := deviceIdentity{ID: l.grant.Device, Token: randomDeviceToken(), Secret: encoding.EncodeToString(key), Role: role, Display: display}
+	entry := deviceIdentity{ID: l.grant.Device, Number: l.grant.Number, Token: randomDeviceToken(), Secret: encoding.EncodeToString(key), Role: role, Display: display}
 	var ack struct{ ID string }
 	ctx, cancel := context.WithTimeout(l.ctx, 12*time.Second)
 	defer cancel()
@@ -169,6 +170,7 @@ func (a *Account) Devices() (string, error) {
 	}
 	var rows []struct {
 		Connected    bool                `json:"connected,omitempty"`
+		Number       string              `json:"number,omitempty"`
 		Rights       devicepolicy.Rights `json:"rights"`
 		ID           string              `json:"id"`
 		Role         string              `json:"role"`
@@ -206,6 +208,7 @@ func (a *Account) Devices() (string, error) {
 		if err != nil || v.Role != own.Role || seen[v.ID] {
 			return "", invalidResponse
 		}
+		rows[i].Number = own.Number
 		seen[v.ID] = true
 	}
 	for _, v := range d.devices {
@@ -256,7 +259,7 @@ func (d deviceAccess) join(v deviceIdentity, g grant, request string, relayOnly 
 	if v.Display != "" {
 		g.display = v.Display
 	}
-	return d.protect(startRole(d.endpoint, g, [32]byte(key), "", v.Role == "host", relayOnly, renewal)), nil
+	return d.protect(startRole(d.endpoint, g, [32]byte(key), nil, v.Role == "host", relayOnly, renewal)), nil
 }
 
 func (a *Account) AnswerDevice(id, request string, allow bool) (*Link, error) {

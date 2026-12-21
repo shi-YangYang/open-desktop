@@ -88,6 +88,7 @@ func (a *console) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/admin/login", a.protect(a.login, false))
 	mux.HandleFunc("POST /v1/admin/dingtalk", a.protect(a.changeLogin, true))
 	mux.HandleFunc("POST /v1/admin/logout", a.protect(a.logout, true))
+	mux.HandleFunc("POST /v1/admin/activation", a.protect(a.activation, true))
 	mux.HandleFunc("GET /v1/admin/devices", a.protect(a.devices, true))
 	mux.HandleFunc("POST /v1/admin/devices/{id}/policy", a.protect(a.editDevice, true))
 	mux.HandleFunc("POST /v1/admin/devices/{id}/revoke", a.protect(a.editDevice, true))

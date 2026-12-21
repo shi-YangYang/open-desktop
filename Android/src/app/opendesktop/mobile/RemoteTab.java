@@ -208,12 +208,10 @@ final class RemoteTab {
     boolean matchesRow(String id){
         return id.equals(device)||id.equals(pairedRow);
     }
-    void open(String text,String name,boolean only){
+    void open(String text,String name,boolean only,String number){
         int epoch=++generation;
-        // New pairings have no saved device yet. Keep only the row ID for local UI feedback.
-        if(!name.isEmpty())pairedRow=android.net.Uri.parse(text).getQueryParameter("device");
         status(device.isEmpty()?"正在配对…":"正在等待电脑响应，最多 45 秒…");
-        reader.execute(()->read(epoch,text,only,device,name));
+        reader.execute(()->read(epoch,text,only,device,name,number));
     }
     void foreground(boolean show){
         if(closed||show==visible)return;
@@ -243,7 +241,7 @@ final class RemoteTab {
     private void ui(int epoch,Runnable r){
         host.runOnUiThread(()->{if(generation==epoch)r.run();});
     }
-    private void read(int epoch,String code,boolean only,String device,String name){
+    private void read(int epoch,String code,boolean only,String device,String name,String number){
         ConcurrentSkipListMap<Long,Picture> pending=new ConcurrentSkipListMap<>();
         AvcViewer decoder=new AvcViewer((stamp,w,h)->{
             Picture shown=pending.get(stamp);
@@ -253,8 +251,12 @@ final class RemoteTab {
         Link channel=null;
         String ending="连接已结束";
         try{
-            if(device.isEmpty())channel=access.account.openViewer(code,only);
-            else{
+            if(device.isEmpty()){
+                channel=number.isEmpty()?access.account.openViewer(code,only):access.account.openNumber(number,code,only);
+                // Use the actual binding ID for both QR and number pairings.
+                String row=channel.pairingID();
+                ui(epoch,()->pairedRow=row);
+            }else{
                 DeviceCall pendingCall=access.account.requestDeviceWithCode(device,only,code);
                 synchronized(this){
                     if(generation!=epoch){pendingCall.cancel();return;}

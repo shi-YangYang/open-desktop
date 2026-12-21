@@ -90,6 +90,7 @@ func (a *console) access(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.accessPolicy = p
 	if p.BoundOnly {
+		g.activation = deviceCode{}
 		for _, room := range g.devices {
 			if room.binding == "" {
 				g.remove(room)

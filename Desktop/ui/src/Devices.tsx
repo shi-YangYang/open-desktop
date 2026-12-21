@@ -3,8 +3,8 @@ import { Confirmation, invalidMessage, message, Message } from '@ui'
 import type { ControlHandle } from './Control'
 import { command } from './native'
 
-type Device = {
-  id: string; host: string; viewer: string; role: 'host' | 'viewer'
+export type Device = {
+  id: string; number?: string; host: string; viewer: string; role: 'host' | 'viewer'
   hostOnline: boolean; viewerOnline: boolean; connected?: boolean
   request?: string; verified?: boolean; needsCode?: boolean; canReturn?: boolean
   trustedUntil?: number; renewable?: boolean
@@ -63,7 +63,7 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
   if (enabled && returning) bits.push(host(row) && !row.renewable ? '固定期限' : '心跳续期')
   const grants = [clipboard && '同步新复制的文本', files && '传文件需确认'].filter(Boolean)
   return <article className={row.connected || row.request ? 'priority' : ''}>
-    <h3 title={nameOf(row) + ' · ' + row.id.slice(0, 8)}>{nameOf(row)}</h3>
+    <h3 title={nameOf(row) + ' · ' + (!host(row) && row.number || row.id.slice(0, 8))}>{nameOf(row)}</h3>
     <span className={'device-status' + (enabled && (online(row) || row.connected) ? ' online' : '')}
       title={trusted(row) ? '免验证码至 ' + expiry.format(row.trustedUntil! * 1000) : undefined}>{bits.join(' · ')}</span>
     <div className="tools">
@@ -89,12 +89,12 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
   </article>
 }
 
-export function Devices({ local, visible, locked, canView, open, home, waiting, refresh }: {
+export function Devices({ rows, setRows, local, visible, locked, canView, open, home, waiting, refresh }: {
+  rows: Device[]; setRows: (rows: Device[]) => void
   local: { name: string; retrying: boolean; sharing: boolean }
   visible: boolean; locked: boolean; canView: boolean; open: ControlHandle['open']
   home: () => void; waiting: (pending: boolean) => void; refresh: () => Promise<void>
 }) {
-  const [rows, setRows] = useState<Device[]>([])
   const [error, setError] = useState('')
   const [code, setCode] = useState<Code>()
   const [forget, setForget] = useState<Device>()
@@ -110,7 +110,7 @@ export function Devices({ local, visible, locked, canView, open, home, waiting, 
   const showLocal = !role && (!onlineOnly || !local.retrying) && (local.name.toLowerCase() + ' 本机').includes(query)
   const shown = rows.filter(row => row.connected || row.request ||
     ((!onlineOnly || online(row) && row.rights.enabled) && (!role || row.role === role) &&
-     (!query || nameOf(row).toLowerCase().includes(query) || row.id.toLowerCase().includes(query))))
+     (!query || nameOf(row).toLowerCase().includes(query) || row.id.toLowerCase().includes(query) || (!host(row) && row.number?.includes(query.replace(/ /g, ''))))))
 
   useEffect(() => { waiting(rows.some(pending)) }, [rows, waiting])
   useEffect(() => {
@@ -169,7 +169,7 @@ export function Devices({ local, visible, locked, canView, open, home, waiting, 
       }
     } catch {
       if (stamp === generation.current) {
-        setRows(old => old.filter(trusted).map(row => ({ ...row, request: '', viewerOnline: false })))
+        setRows(rows.filter(trusted).map(row => ({ ...row, request: '', viewerOnline: false })))
         setError('暂时无法获取设备状态，正在重试。')
       }
     } finally { loading.current = false }

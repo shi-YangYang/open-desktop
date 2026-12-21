@@ -86,7 +86,7 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
         )}
         {missing && !syncError && <Spinner />}
         {view === 'devices' && data.directory && (
-          <Devices directory={data.directory} review={show} stale={!!syncError} />
+          <Devices enterprise={data.dingtalk.enabled} directory={data.directory} review={show} stale={!!syncError} />
         )}
         {view === 'settings' && (
           <LoginPolicy key={data.dingtalk.revision} data={data.dingtalk} review={action => {

@@ -36,6 +36,7 @@ struct DeviceRow: Identifiable, Decodable, Equatable, Sendable {
         let enabled, control, sound, clipboard, files, unattended: Bool
     }
     let id, role, host, viewer: String
+    let number: String?
     let hostOnline, viewerOnline: Bool
     let rights: Rights
     let request: String?

@@ -176,7 +176,10 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         case "connect":
             workspace.setName(data.optString("name"));
             workspace.setRelay(data.optBoolean("relayOnly"));
-            connect(data.optString("link"));break;
+            String number=data.optString("number");
+            if(number.isEmpty())connect(data.optString("link"));
+            else open(data.optString("password"),"",workspace.bindingName(),number,number);
+            break;
         case "join":case "disconnect":case "forget":
             workspace.devices.action(op,id);break;
         case "dismiss":workspace.message="";break;
@@ -258,17 +261,17 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         String text=input.trim();
         if(text.isEmpty())return;
         if(!pairingLink(text)){notice("请填写完整配对链接。");return;}
-        open(text,"",workspace.bindingName(),"");
+        open(text,"",workspace.bindingName(),"","");
     }
     void connectDevice(String id,String title,String pin){
         for(RemoteTab tab:tabs)if(tab.device.equals(id)){select(tab);return;}
-        open(pin,id,"",title);
+        open(pin,id,"",title,"");
     }
     RemoteTab tabForRow(String id){
         for(RemoteTab tab:tabs)if(tab.matchesRow(id))return tab;
         return null;
     }
-    private void open(String text,String device,String name,String title){
+    private void open(String text,String device,String name,String title,String number){
         if(selected!=null||!access.ready()||away)return;
         if(tabs.size()>=MAX_TABS){notice("最多同时连接 4 台设备，请先断开一个标签。");return;}
         getSystemService(android.view.inputmethod.InputMethodManager.class)
@@ -281,7 +284,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         notice("");
         getWindow().addFlags(SESSION_FLAGS);
         select(tab);
-        tab.open(text,name,workspace.relayOnly());
+        tab.open(text,name,workspace.relayOnly(),number);
     }
     private void select(RemoteTab next){
         if(selected==next)return;

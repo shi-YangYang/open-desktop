@@ -1,14 +1,15 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Confirmation, invalidMessage, message } from '@ui'
 import type { Computer } from './Sharing'
-import { Viewer } from './viewer/Viewer'
+import { Viewer, type ViewerRequest } from './viewer/Viewer'
+import type { Device } from './Devices'
 
-type Request = { link: string; bindName: string } | { device: string; code?: string }
-export type ControlHandle = { open: (request: Request, title?: string) => void }
+export type ControlHandle = { open: (request: ViewerRequest, title?: string) => void }
 type Tab = { id: number; view: Viewer; title: string; alias: string }
 type Props = {
   ref: Ref<ControlHandle>
   computer: Computer
+  devices: Device[]
   enabled: boolean
   visible: boolean
   canOpen: boolean
@@ -18,10 +19,16 @@ type Props = {
 
 // Keep the high-rate canvas and input loop outside the React commit cycle.
 // Tabs own the lifetime of the viewer; background sessions pause their video.
-export function Control({ ref, computer, enabled, visible, canOpen, home, refresh }: Props) {
+export function Control({ ref, computer, devices, enabled, visible, canOpen, home, refresh }: Props) {
   const sequence = useRef(0)
   const tabList = useRef<HTMLDivElement>(null)
   const linkField = useRef<HTMLInputElement>(null)
+  const passwordField = useRef<HTMLInputElement>(null)
+  const [destination, setDestination] = useState('')
+  const number = destination.replace(/\s/g, '')
+  const linkMode = /[^0-9]/.test(number)
+  const returning = number && devices.find(d => d.role === 'viewer' && d.number === number && d.canReturn &&
+    d.rights.enabled && d.hostOnline && !d.connected && !d.needsCode)
   const surfaces = useRef<HTMLDivElement>(null)
   const [tabs, setTabs] = useState<Tab[]>([])
   const [active, setActive] = useState<number>()
@@ -30,6 +37,12 @@ export function Control({ ref, computer, enabled, visible, canOpen, home, refres
   const viewers = useRef(new Map<number, Viewer>())
   const alive = useRef(true)
 
+  useEffect(() => {
+    if (!enabled) {
+      setDestination('')
+      if (passwordField.current) passwordField.current.value = ''
+    }
+  }, [enabled])
   useEffect(() => {
     const close = () => { for (const v of viewers.current.values()) v.close() }
     window.addEventListener('pagehide', close)
@@ -47,12 +60,12 @@ export function Control({ ref, computer, enabled, visible, canOpen, home, refres
     tabList.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active, tabs, visible])
 
-  function open(request: Request, title?: string) {
+  function open(request: ViewerRequest, title?: string) {
     if (!enabled || !canOpen || !surfaces.current) return
     home()
-    const key = document.querySelector<HTMLInputElement>('#secret')
-    if (key) key.value = ''
     if (viewers.current.size >= 6) { message.warning('最多同时连接 6 台设备。'); return }
+    if (passwordField.current) passwordField.current.value = ''
+    if (linkMode) setDestination('')
     const id = ++sequence.current
     const template = document.querySelector<HTMLTemplateElement>('#viewer-template')!
     const root = template.content.firstElementChild!.cloneNode(true) as HTMLElement
@@ -118,11 +131,28 @@ export function Control({ ref, computer, enabled, visible, canOpen, home, refres
     </div>
     <form id="control-launch" hidden={active !== undefined} onSubmit={event => {
       event.preventDefault()
-      const link = linkField.current!.value.trim()
-      if (active !== undefined) return
-      if (!link) { message.warning('请粘贴配对链接。'); return }
-      linkField.current!.value = ''
-      open({ link, bindName: computer.name.trim() || computer.placeholder })
+      if (!canOpen || active !== undefined) return
+      const bindName = computer.name.trim() || computer.placeholder
+      if (linkMode) {
+        if (!destination.trim().startsWith('spark-sharkode://')) {
+          message.warning('请输入 9 位设备代码或粘贴完整配对链接。')
+          return
+        }
+        open({ link: destination.trim(), bindName })
+        return
+      }
+      if (!/^[1-9][0-9]{8}$/.test(number)) {
+        linkField.current?.focus()
+        message.warning('请输入 9 位设备代码。')
+        return
+      }
+      const password = passwordField.current!.value
+      if (!password && returning) open({ device: returning.id }, returning.host)
+      else if (/^[0-9]{4,8}$/.test(password)) open({ number, password, bindName }, number)
+      else {
+        passwordField.current?.focus()
+        message.warning('请输入 4～8 位数字连接密码。')
+      }
     }}>
       <header className="launch-heading">
         <h2>控制其他设备</h2>
@@ -134,10 +164,21 @@ export function Control({ ref, computer, enabled, visible, canOpen, home, refres
           onChange={e => computer.setName(e.target.value)} />
       </label>
       <div className="launch-entry">
-        <div className="field">
-          <svg className="icon" aria-hidden><use href="#link" /></svg>
-          <input ref={linkField} type="password" id="control-link" aria-label="配对链接" placeholder="粘贴配对链接" maxLength={2048}
-            autoComplete="off" onInvalid={invalidMessage('请粘贴配对链接。')} required />
+        <div className="dest-fields">
+          <div className="field">
+            <svg className="icon" aria-hidden><use href={linkMode ? '#link' : '#monitor'} /></svg>
+            <input ref={linkField} type={linkMode ? 'password' : 'text'} id="control-link" aria-label="设备代码或配对链接"
+              placeholder="设备代码或配对链接" maxLength={2048} autoComplete="off" spellCheck={false} value={destination}
+              onChange={event => {
+                setDestination(event.target.value)
+                if (passwordField.current) passwordField.current.value = ''
+              }} onInvalid={invalidMessage('请输入设备代码或粘贴配对链接。')} required />
+          </div>
+          {!linkMode && <div className="field">
+            <svg className="icon" aria-hidden><use href="#lock" /></svg>
+            <input ref={passwordField} id="control-password" type="password" aria-label="连接密码" inputMode="numeric"
+              placeholder={returning ? '免验证，可留空' : '连接密码'} autoComplete="off" />
+          </div>}
         </div>
         <button id="connect-peer" disabled={!canOpen}>连接<svg className="icon" aria-hidden><use href="#arrow" /></svg></button>
       </div>

@@ -5,7 +5,8 @@ import { Transfer, type FilePacket } from '../transfer'
 import { SourcePicker } from './SourcePicker'
 import { TrendPanel } from './TrendPanel'
 
-type Connection = ({ link: string; bindName: string } | { device: string; code?: string }) & { relayOnly: boolean }
+export type ViewerRequest = { link: string; bindName: string } | { number: string; password: string; bindName: string } | { device: string; code?: string }
+type Connection = ViewerRequest & { relayOnly: boolean }
 type AuxMessage =
   | {
       type: 'hello'

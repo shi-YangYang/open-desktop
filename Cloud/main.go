@@ -29,6 +29,7 @@ type gateway struct {
 	inFlight         sync.WaitGroup
 	owner            [32]byte
 	starts           loginAttempts
+	activation       deviceCode
 	devices          map[string]*pairing
 	requests         chan struct{}
 }

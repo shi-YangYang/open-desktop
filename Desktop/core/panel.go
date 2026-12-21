@@ -123,16 +123,39 @@ func (p *panel) stopWhen(matches func() bool) {
 
 func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Server, Key, BindName string
-		Options               shareOptions
+		Server, Password, Activation, BindName string
+		Options                                shareOptions
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
 		w.WriteHeader(400)
 		return
 	}
 	p.openHost(w, r, input.BindName, false, input.Options, func() (*session.Link, error) {
-		return p.account.OpenHost(input.Server, input.Key)
+		return p.account.OpenShare(input.Server, input.Password, input.Activation)
 	})
+}
+
+// Match the invitation, not the stable device number: a delayed click must
+// never change a password for a subsequent sharing session.
+func (p *panel) changePassword(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Invitation, Password string }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&in) != nil {
+		w.WriteHeader(400)
+		return
+	}
+	p.mu.Lock()
+	link := p.link
+	ready := link != nil && p.qr != "" && in.Invitation == link.PairingID()
+	p.mu.Unlock()
+	if !ready || !p.desktopReady() {
+		writeUpdate(w, 409, object{"error": "本次配对已结束"})
+		return
+	}
+	if err := link.ChangePassword(in.Password); err != nil {
+		writeUpdate(w, 400, object{"error": err.Error()})
+		return
+	}
+	w.WriteHeader(204)
 }
 
 // Call with mu held. Several viewers may coexist; hosting or installing is exclusive.
@@ -203,7 +226,14 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 	p.opening = false
 	if err != nil {
 		p.status = "尚未共享"
-		writeUpdate(w, http.StatusBadRequest, object{"error": err.Error()})
+		info := object{"error": err.Error()}
+		switch err {
+		case session.ErrActivationRequired:
+			info["activation"] = "code"
+		case session.ErrOwnerSetup:
+			info["activation"] = "owner"
+		}
+		writeUpdate(w, http.StatusBadRequest, info)
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -306,8 +336,9 @@ func (p *panel) commands() http.Handler {
 	}))
 	mux.HandleFunc("GET "+route+"status", func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
+		state := p.accountState("status", "")
 		invite, seconds := "", 0
-		if p.link != nil && p.qr != "" {
+		if state.Phase == "ready" && p.link != nil && p.qr != "" {
 			invite, seconds = p.link.Invite(), p.link.InviteSeconds()
 		}
 		if seconds == 0 {
@@ -320,8 +351,12 @@ func (p *panel) commands() http.Handler {
 		status := object{
 			"indicator": p.bar.title(false), "elapsed": p.bar.elapsed(time.Now()),
 			"download": download, "viewers": p.viewers, "binding": p.binding, "trusted": p.trusted, "clipboard": p.clip.enabled(p.link), "side": p.side.current(p.link), "sound": p.audio.allowed(p.link), "playing": p.audio.playing(p.link),
-			"account": p.accountState("status", ""), "active": p.opening || p.link != nil, "status": p.status,
+			"account": state, "active": p.opening || p.link != nil, "status": p.status,
 			"link": invite, "seconds": seconds, "qr": p.qr, "installed": p.update.installed,
+		}
+		if invite != "" {
+			status["number"], status["password"] = p.link.DeviceNumber(), p.link.ConnectionPassword()
+			status["invitation"] = p.link.PairingID()
 		}
 		p.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -368,6 +403,7 @@ func (p *panel) commands() http.Handler {
 		w.WriteHeader(http.StatusConflict)
 	}))
 	mux.HandleFunc("POST "+route+"start", p.signedIn(p.open))
+	mux.HandleFunc("POST "+route+"share-password", p.signedIn(p.changePassword))
 	mux.HandleFunc("POST "+route+"stop", func(w http.ResponseWriter, r *http.Request) { p.stop(); w.WriteHeader(204) })
 	return mux
 }

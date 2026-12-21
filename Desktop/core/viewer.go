@@ -29,8 +29,8 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, origin, route string) {
 		ws.SetReadLimit(4096)
 		_ = ws.SetReadDeadline(time.Now().Add(6 * time.Second))
 		var request struct {
-			Link, Device, BindName, Code string
-			RelayOnly                    bool
+			Link, Device, BindName, Code, Number, Password string
+			RelayOnly                                      bool
 		}
 		if ws.ReadJSON(&request) != nil {
 			return
@@ -107,8 +107,12 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, origin, route string) {
 		if call != nil {
 			_ = ws.WriteJSON(object{"kind": "pending", "body": "正在等待电脑响应，最多 45 秒…"})
 			l, err = call.AwaitConnection()
+		} else if request.Number != "" {
+			l, err = p.account.OpenNumber(request.Number, request.Password, request.RelayOnly)
+			request.Password = ""
 		} else {
 			l, err = p.account.OpenViewer(request.Link, request.RelayOnly)
+			request.Link = ""
 		}
 		if err != nil {
 			_ = ws.WriteJSON(object{"kind": "ended", "body": err.Error()})

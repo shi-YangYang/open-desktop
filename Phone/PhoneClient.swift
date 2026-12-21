@@ -126,7 +126,7 @@ final class PhoneClient: ObservableObject {
             data["tabs"] = sessionList.map { ["id":$0.id, "title":$0.label] }
             data["session"] = selected?.describe()
             data["devices"] = directory.rows.filter { !$0.localHost }.map { row -> [String:Any] in
-                ["id":row.id, "name":row.name, "enabled":row.rights.enabled, "online":row.online,
+                ["id":row.id, "name":row.name, "number":row.number ?? "", "enabled":row.rights.enabled, "online":row.online,
                  "connected":row.connected == true, "control":row.rights.control,
                  "needsCode":row.needsCode == true, "canReturn":row.returning]
             }
@@ -205,7 +205,8 @@ final class PhoneClient: ObservableObject {
         case "connect":
             name = data["name"] as? String ?? name
             relayOnly = data["relayOnly"] as? Bool ?? relayOnly
-            connect(data["link"] as? String ?? "")
+            let number = data["number"] as? String ?? ""
+            connect(data[number.isEmpty ? "link" : "password"] as? String ?? "", number:number)
         case "update": checkVersion()
         case "autoUpdate": defaults.set(on ? account.server : "", forKey:updateKey)
         case "join", "disconnect", "forget":
@@ -260,16 +261,16 @@ final class PhoneClient: ObservableObject {
         connect(code, device: latest)
     }
 
-    private func connect(_ input: String, device: DeviceRow? = nil) {
+    private func connect(_ input: String, device: DeviceRow? = nil, number: String = "") {
         guard account.ready, selected == nil, UIApplication.shared.applicationState != .background else { return }
         guard sessionList.count < 6 else { message = "最多同时连接 6 台设备。"; changed(); return }
         message = ""
         serial += 1
-        let tab = PhoneSession(title:device?.name ?? "桌面 \(serial)") { [weak self] in self?.changed() }
+        let tab = PhoneSession(title:device?.name ?? (number.isEmpty ? "桌面 \(serial)" : number)) { [weak self] in self?.changed() }
         sessionList.append(tab)
         selected = tab
         tab.viewer.connect(input, onlyRelay:relayOnly,
-                           name:device == nil ? (name.isEmpty ? "iOS 设备" : name) : "", device:device)
+                           name:device == nil ? (name.isEmpty ? "iOS 设备" : name) : "", device:device, number:number)
         changed()
     }
 

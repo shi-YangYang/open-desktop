@@ -60,7 +60,7 @@ final class Viewer: ObservableObject {
         }
     }
 
-    func connect(_ text:String, onlyRelay:Bool, name:String = "", device:DeviceRow? = nil) {
+    func connect(_ text:String, onlyRelay:Bool, name:String = "", device:DeviceRow? = nil, number:String = "") {
         guard !active else { return }
         #if os(macOS)
         tabLabel.begin(device?.name ?? "")
@@ -72,6 +72,7 @@ final class Viewer: ObservableObject {
             do {
                 let link:Transport
                 if let device { link = try await Transport.request(device.id,onlyRelay:onlyRelay,code:text) }
+                else if !number.isEmpty { link = try await Transport.numbered(number,password:text,onlyRelay:onlyRelay) }
                 else { link = try await Transport.viewer(text,onlyRelay:onlyRelay) }
                 var pendingName = name
                 guard !Task.isCancelled else {link.close();return}

@@ -97,7 +97,7 @@ func TestPanelRequiresLogin(t *testing.T) {
 		}
 		return w
 	}
-	for _, op := range []string{"start", "updates/auto", "updates/check", "updates/install", "updates/cancel"} {
+	for _, op := range []string{"start", "share-password", "updates/auto", "updates/check", "updates/install", "updates/cancel"} {
 		check("POST", op, "{}", http.StatusUnauthorized)
 	}
 	for _, op := range []string{"account", "status"} {
@@ -112,16 +112,24 @@ func TestPanelRequiresLogin(t *testing.T) {
 		t.Fatal("invalid server selection")
 	}
 }
+
+type panelStore map[string]string
+
+func (s panelStore) ReadLogin(k string) string { return s[k] }
+func (s panelStore) WriteLogin(k, v string)    { s[k] = v }
+
 func TestStartupCheckDoesNotBlockSharing(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("AppData", t.TempDir())
 	started, finish := make(chan struct{}), make(chan struct{})
+	var requested atomic.Bool
 	relay := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/auth/policy":
 			io.WriteString(w, `{"enabled":false}`)
-		case "/v1/enroll/start":
+		case "/v1/enroll/share":
+			requested.Store(true)
 			w.WriteHeader(401) // deliberate rejection, no desktop capture
 		default:
 			if !strings.HasPrefix(r.URL.Path, "/v1/releases/") {
@@ -139,7 +147,8 @@ func TestStartupCheckDoesNotBlockSharing(t *testing.T) {
 	old := http.DefaultTransport
 	http.DefaultTransport = relay.Client().Transport
 	defer func() { http.DefaultTransport = old }()
-	p := &panel{}
+	p := &panel{account: session.NewAccount()}
+	p.account.SetLoginStore(panelStore{})
 	const addr = "127.0.0.1:43910"
 	handler := p.commands()
 	defer p.account.Close()
@@ -163,8 +172,8 @@ func TestStartupCheckDoesNotBlockSharing(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("missing startup check")
 	}
-	body, _ := json.Marshal(object{"server": relay.URL, "key": strings.Repeat("x", 32)})
-	if code := post("start", string(body)); code != 400 {
+	body, _ := json.Marshal(object{"server": relay.URL, "password": "042681"})
+	if code := post("start", string(body)); code != 400 || !requested.Load() {
 		t.Fatalf("background check blocked the request: %d", code)
 	}
 	if post("updates/auto", `{"enabled":false}`) != 204 {

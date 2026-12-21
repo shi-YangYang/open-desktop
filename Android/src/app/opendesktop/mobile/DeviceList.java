@@ -91,6 +91,7 @@ final class DeviceList {
                 if(!"viewer".equals(row.optString("role"))) continue;
                 JSONObject rights=row.getJSONObject("rights");
                 fresh.put(new JSONObject().put("id", row.getString("id"))
+                    .put("number", row.optString("number"))
                     .put("name", row.getString("host")).put("enabled", rights.getBoolean("enabled"))
                     .put("control", rights.getBoolean("control")).put("online", row.getBoolean("hostOnline"))
                     .put("connected", row.optBoolean("connected")).put("canReturn", row.optBoolean("canReturn"))

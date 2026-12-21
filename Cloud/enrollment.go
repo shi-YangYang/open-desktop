@@ -28,6 +28,7 @@ type pairing struct {
 	automatic              bool
 	approvalProof          [32]byte // only the exact grant confirmed when this room opened
 	registration           *registration
+	invitation             *numberedInvite
 	claim, host, viewer    [32]byte
 	hostLogin, viewerLogin [32]byte
 	claimed, done          chan struct{}
@@ -92,35 +93,43 @@ func (g *gateway) begin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	claim, host := secret(), secret()
-	p := &pairing{created: time.Now().UTC(), id: uuid.NewString(), session: uuid.NewString(), claim: digest(claim), host: digest(host), claimed: make(chan struct{}), done: make(chan struct{}), expiry: time.Now().Add(5 * time.Minute)}
 	g.mu.Lock()
-	// A start request might have been admitted just before shutdown.
-	if g.draining {
-		g.mu.Unlock()
-		w.WriteHeader(http.StatusServiceUnavailable)
+	reply, status := g.issueInvitation(digest(r.Header.Get("X-Spark-Session")), nil)
+	g.mu.Unlock()
+	if status != 200 {
+		w.WriteHeader(status)
 		return
+	}
+	respond(w, reply)
+}
+
+// Shared by legacy QR invitations and registered computers. Caller holds g.mu.
+func (g *gateway) admission(login [32]byte) int {
+	if g.draining {
+		return http.StatusServiceUnavailable
 	}
 	if g.accessPolicy.BoundOnly {
-		g.mu.Unlock()
-		fail(w, 423, "管理后台仅允许已绑定设备连接")
-		return
+		return 423
 	}
-	p.hostLogin = digest(r.Header.Get("X-Spark-Session"))
-	if !g.validLogin(p.hostLogin) {
-		g.mu.Unlock()
-		fail(w, 403, "请先完成钉钉登录")
-		return
+	if !g.validLogin(login) {
+		return 403
 	}
 	if len(g.devices) >= 64 {
-		g.mu.Unlock()
-		w.WriteHeader(429)
-		return
+		return 429
 	}
+	return 200
+}
+
+func (g *gateway) issueInvitation(login [32]byte, invite *numberedInvite) (map[string]string, int) {
+	if status := g.admission(login); status != 200 {
+		return nil, status
+	}
+	claim, host := secret(), secret()
+	now := time.Now().UTC()
+	p := &pairing{created: now, id: uuid.NewString(), session: uuid.NewString(), claim: digest(claim), host: digest(host), hostLogin: login, invitation: invite, claimed: make(chan struct{}), done: make(chan struct{}), expiry: now.Add(loginWindow)}
 	g.devices[p.id] = p
 	p.timer = time.AfterFunc(time.Until(p.expiry), func() { g.expire(p) })
-	g.mu.Unlock()
-	respond(w, map[string]any{"device": p.id, "session": p.session, "claim": claim, "token": host})
+	return map[string]string{"device": p.id, "session": p.session, "claim": claim, "token": host}, 200
 }
 
 type enrollment struct{ Device, Secret string }
@@ -151,7 +160,24 @@ func (g *gateway) claim(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(410)
 		return
 	}
+	reply := p.take(viewerLogin, "")
+	g.mu.Unlock()
+	respond(w, reply)
+}
+
+// Both pairing methods consume the very same invitation under gateway.mu.
+// Once claimed, the peer key is immutable and published by closing claimed.
+func (p *pairing) take(viewerLogin [32]byte, public string) map[string]string {
 	token := secret()
+	reply := map[string]string{"device": p.id, "session": p.session, "token": token}
+	if inv := p.invitation; inv != nil {
+		inv.password = [32]byte{}
+		inv.viewerPublic = public
+		reply["number"] = inv.number
+		if public != "" {
+			reply["public"] = inv.hostPublic
+		}
+	}
 	p.claim = [32]byte{} // consume atomically: one link never grants two viewers
 	p.viewer = digest(token)
 	p.viewerLogin = viewerLogin
@@ -159,8 +185,7 @@ func (g *gateway) claim(w http.ResponseWriter, r *http.Request) {
 	p.expiry = now.Add(8 * time.Hour)
 	p.awaitingPeers(now)
 	close(p.claimed)
-	g.mu.Unlock()
-	respond(w, map[string]any{"device": p.id, "session": p.session, "token": token})
+	return reply
 }
 
 func (g *gateway) access(w http.ResponseWriter, r *http.Request, allowViewer bool) *pairing {
@@ -187,7 +212,11 @@ func (g *gateway) wait(w http.ResponseWriter, r *http.Request) {
 	case <-p.done:
 		w.WriteHeader(410)
 	case <-p.claimed:
-		respond(w, map[string]bool{"ready": true})
+		reply := map[string]any{"ready": true}
+		if p.invitation != nil && p.invitation.viewerPublic != "" {
+			reply["public"] = p.invitation.viewerPublic
+		}
+		respond(w, reply)
 	case <-time.After(10 * time.Second):
 		w.WriteHeader(204)
 	}

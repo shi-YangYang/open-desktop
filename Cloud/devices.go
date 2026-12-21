@@ -73,6 +73,7 @@ type directory struct {
 	mu      sync.Mutex
 	root    string
 	entries map[string]*deviceEntry
+	numbers hostNumbers
 }
 type deviceView struct {
 	Connected    bool                `json:"connected,omitempty"`
@@ -96,6 +97,9 @@ func (g *gateway) loadDevices(dir string) error {
 	d := &g.registry
 	d.root = filepath.Join(dir, "devices")
 	if err := g.loadAccess(dir); err != nil {
+		return err
+	}
+	if err := d.loadNumbers(); err != nil {
 		return err
 	}
 	d.entries = make(map[string]*deviceEntry)

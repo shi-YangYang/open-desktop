@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Message, Messages } from '@ui'
 import { Login, Settings, type Account } from './Account'
 import { Control, type ControlHandle } from './Control'
-import { Devices } from './Devices'
+import { Devices, type Device } from './Devices'
 import { Displays, Sharing } from './Sharing'
 import { launch } from './native'
 import { useSession } from './useSession'
@@ -20,6 +20,7 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
   const [name, setName] = useState('')
   const [display, setDisplay] = useState<ComponentProps<typeof Sharing>['display']>()
   const [update, setUpdate] = useState(false)
+  const [devices, setDevices] = useState<Device[]>([])
   const [waiting, setWaiting] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -61,13 +62,13 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
       <div className="brand" aria-label="Open Desktop"><span>Open Desktop</span></div>
     </aside>
     <main>
-      <Devices visible={page === 'device'} locked={locked} canView={canOpen && viewers < 6} waiting={setWaiting}
+      <Devices rows={devices} setRows={setDevices} visible={page === 'device'} locked={locked} canView={canOpen && viewers < 6} waiting={setWaiting}
         local={{ name: localName, retrying: account.retrying || offline, sharing: active }}
         home={home} refresh={refresh} open={(request, title) => control.current?.open(request, title)} />
       <div id="home" hidden={page !== 'home'}>
         <Sharing data={snapshot} server={account.server} offline={offline} computer={computer} display={display}
           refresh={refresh} pinned={boot.pinned} starting={starting} setStarting={setStarting} />
-        <Control ref={control} computer={computer} enabled={enabled} visible={enabled && page === 'home'}
+        <Control ref={control} devices={devices} computer={computer} enabled={enabled} visible={enabled && page === 'home'}
           canOpen={canOpen} home={home} refresh={refresh} />
       </div>
       <section id="settings" aria-labelledby="settings-tab" hidden={page !== 'settings'}>

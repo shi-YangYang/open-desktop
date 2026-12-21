@@ -35,6 +35,12 @@ final class Transport: @unchecked Sendable {
         try await open { link.withCString { SparkViewer(UnsafeMutablePointer(mutating:$0), onlyRelay ? 1 : 0) } }
     }
 
+    static func numbered(_ number: String, password: String, onlyRelay: Bool) async throws -> Transport {
+        try await open { number.withCString { code in password.withCString { pin in
+            SparkNumberViewer(UnsafeMutablePointer(mutating:code), UnsafeMutablePointer(mutating:pin), onlyRelay ? 1 : 0)
+        }} }
+    }
+
     private static func open(_ work: @escaping @Sendable () -> SparkResult) async throws -> Transport {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos:.userInitiated).async {

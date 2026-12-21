@@ -32,7 +32,14 @@ export function Displays({ visible, value, select }: { visible: boolean; value: 
   </div>
 }
 
-function Invite({ data }: { data: Snapshot }) {
+const passwordInput = {
+  type: 'password', inputMode: 'numeric', autoComplete: 'off', pattern: '[0-9]{4,8}',
+  onInvalid: invalidMessage('请输入 4～8 位数字连接密码。'),
+} as const
+
+function Invite({ data, refresh }: { data: Snapshot; refresh: () => Promise<void> }) {
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
@@ -48,12 +55,43 @@ function Invite({ data }: { data: Snapshot }) {
       message.success('配对链接已复制')
     } catch { message.error('复制失败，请重试。') }
   }
+  async function changePassword(password: string) {
+    if (busy || Date.now() >= data.expires) return
+    setBusy(true)
+    try {
+      await command('share-password', { invitation: data.invitation, password })
+      setEditing(false)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '更换密码失败，请重试。')
+    } finally {
+      await refresh()
+      setBusy(false)
+    }
+  }
   return <div id="invite">
-    {data.qr && <img id="qr" alt="一次性配对码" width="182" height="182" src={data.qr} />}
-    <div><h3>用控制端扫码配对</h3>
-      <span id="remaining" role="timer" data-short={seconds <= 30 ? '' : undefined}>剩余 {digits(Math.floor(seconds / 60))}:{digits(seconds % 60)}</span>
-      <p>也可以粘贴一次性链接。链接包含密钥，请勿转发。</p>
-      <button id="copy" className="light" onClick={copyLink}>复制配对链接</button>
+    <div className="invite-details">
+      <div className="invite-heading">
+        <span>设备代码</span>
+        <span id="remaining" role="timer" data-short={seconds <= 30 ? '' : undefined}>剩余 {digits(Math.floor(seconds / 60))}:{digits(seconds % 60)}</span>
+      </div>
+      <strong id="host-number">{data.number?.match(/.{3}/g)?.join(' ')}</strong>
+      <span>连接密码</span>
+      {editing ? <form className="invite-password" onSubmit={event => {
+        event.preventDefault()
+        void changePassword(String(new FormData(event.currentTarget).get('password')))
+      }}>
+        <input {...passwordInput} autoFocus name="password" aria-label="新连接密码" placeholder="4～8 位数字" required />
+        <button className="text" disabled={busy}>保存</button>
+        <button className="text" type="button" disabled={busy} onClick={() => setEditing(false)}>取消</button>
+      </form> : <div className="invite-password">
+        <strong id="current-password">{data.password}</strong>
+        <button className="text" disabled={busy} onClick={() => void changePassword('')}>换一个</button>
+        <button className="text" disabled={busy} onClick={() => setEditing(true)}>自定义</button>
+      </div>}
+    </div>
+    <div className="invite-qr">
+      {data.qr && <img id="qr" alt="扫码连接本机" width="146" height="146" src={data.qr} />}
+      <button id="copy" className="text" onClick={copyLink}>复制配对链接</button>
     </div>
   </div>
 }
@@ -75,6 +113,9 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
   const files = useRef<HTMLInputElement>(null)
   const clipboard = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState('')
+  const [activation, setActivation] = useState<'code' | 'owner'>()
+  const password = useRef<HTMLInputElement>(null)
+  const credential = useRef<HTMLInputElement>(null)
   const active = !!data?.active
   const indicator = pinned && active && data?.indicator
   const hide = active || !!data?.installed
@@ -88,11 +129,15 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
   }, [])
   useEffect(() => { tools.current?.(data?.side ?? '') }, [data?.side])
   useEffect(() => {
-    if (hide) {
-      permissions.current?.close()
-      for (const id of ['secret', 'control-link']) (document.getElementById(id) as HTMLInputElement).value = ''
-    }
+    if (hide) permissions.current?.close()
   }, [hide])
+
+  useEffect(() => {
+    if (data?.viewers) {
+      if (password.current) password.current.value = ''
+      if (credential.current) credential.current.value = ''
+    }
+  }, [data?.viewers])
 
   async function change(op: string, body?: object) {
     if (pending && op !== 'stop') return
@@ -102,8 +147,16 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
       const response = await desktop(op, { method: 'POST', body: JSON.stringify(body ?? {}) })
       if (!response.ok) {
         const info = await response.json().catch(() => null)
-        if (info?.error) message.error(info.error)
+        if (info?.activation === 'code' || info?.activation === 'owner') {
+          if (activation) message.error('首次接入凭据无效或已过期，请重新获取。')
+          setActivation(info.activation)
+          if (credential.current) credential.current.value = ''
+          requestAnimationFrame(() => credential.current?.focus())
+        } else if (info?.error) message.error(info.error)
         else throw Error()
+      } else if (op === 'start') {
+        if (password.current) password.current.value = ''
+        setActivation(undefined)
       }
     } catch {
       message.error(op === 'start' ? '未能确认开启共享，请查看当前状态。' : op === 'stop' ? '未能确认停止共享，请重试或关闭程序。' : '授权未能撤销，请重试或停止共享。')
@@ -142,22 +195,26 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
       event.preventDefault()
       if (starting || hide) return
       const form = event.currentTarget
-      const key = form.querySelector<HTMLInputElement>('#secret')!
       const sound = form.querySelector<HTMLInputElement>('#allow-sound')!
       const reconnect = form.querySelector<HTMLInputElement>('#host-bind')!.checked
-      void change('start', { server, key: key.value, bindName: reconnect ? computer.name.trim() || computer.placeholder : '',
+      void change('start', { server, password: password.current?.value, activation: credential.current?.value,
+        bindName: reconnect ? computer.name.trim() || computer.placeholder : '',
         options: { reconnect, clipboard: clipboard.current?.checked, files: files.current?.checked, sound: sound.checked, virtual: display?.id || '' } })
-      key.value = ''
       sound.checked = false
     }}>
       {display && <small id="share-range">仅共享：{display.label}</small>}
+      {activation && <label className="activation">
+        {activation === 'code' ? '首次激活本机' : '首次接入凭据'}
+        <input key={activation} ref={credential} id="activation" type="password" autoComplete="off" required
+          inputMode={activation === 'code' ? 'numeric' : 'text'} pattern={activation === 'code' ? '[0-9]{8}' : undefined}
+          placeholder={activation === 'code' ? '输入管理后台「设备权限」生成的 8 位激活码' : '请管理员在本机输入接入凭据'} />
+      </label>}
       <div className="launch-entry">
         <div className="host-fields">
           <label><span><svg className="icon" aria-hidden><use href="#monitor" /></svg>本机名称</span>
             <input id="host-name" maxLength={32} autoComplete="off" placeholder={computer.placeholder} value={computer.name} onChange={e => computer.setName(e.target.value)} /></label>
-          <label><span><svg className="icon" aria-hidden><use href="#lock" /></svg>中转密钥</span>
-            <input id="secret" type="password" onInvalid={invalidMessage('请输入至少 4 位中转密钥。')}
-              placeholder="输入4～8位数字密码" autoComplete="off" minLength={4} required /></label>
+          <label><span><svg className="icon" aria-hidden><use href="#lock" /></svg>连接密码 · 4～8 位数字</span>
+            <input ref={password} {...passwordInput} id="host-password" placeholder="留空自动生成" title="留空自动生成，或输入 4～8 位数字" /></label>
         </div>
         <button id="start" disabled={starting || offline || !!data?.viewers} aria-describedby="share-note">{starting ? '正在开启…' : '开启共享'}</button>
       </div>
@@ -168,7 +225,7 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
     </form>
     <div id="active" hidden={!active}>
       <p id="bind-state" role="status">{bindingPending && binding}</p>
-      {!offline && data?.link && <Invite key={data.link} data={data} />}
+      {!offline && data?.link && <Invite key={data.invitation} data={data} refresh={refresh} />}
       <div id="host-tools" hidden />
       <button id="sound-stop" className="light" hidden={!data?.sound} onClick={() => change('sound-stop')}>
         {data?.playing ? '正在共享系统声音 · 立即关闭' : '撤销系统声音授权'}</button>

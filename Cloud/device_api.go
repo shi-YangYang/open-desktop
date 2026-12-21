@@ -41,6 +41,9 @@ func (g *gateway) deviceRoutes(mux *http.ServeMux) {
 	if g.registry.root == "" {
 		return
 	}
+	mux.HandleFunc("POST /v1/enroll/share", g.share)
+	mux.HandleFunc("POST /v1/enroll/join", g.joinNumber)
+	mux.HandleFunc("POST /v1/enroll/share-password", g.changePassword)
 	mux.HandleFunc("POST /v1/enroll/approval-heartbeat", g.approvalHeartbeat)
 	for _, op := range []string{"bind", "presence", "request", "collect", "accept", "decline", "cancel", "unbind", "arm", "automatic", "disconnect", "device-code", "verified"} {
 		mux.HandleFunc("POST /v1/enroll/"+op, func(w http.ResponseWriter, r *http.Request) {

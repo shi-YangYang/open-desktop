@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"crypto/ecdh"
 	"encoding/json"
 	"errors"
 	"github.com/gorilla/websocket"
@@ -18,8 +19,9 @@ type Event struct {
 }
 
 type invitation struct {
-	value    string
-	deadline time.Time
+	value, password string
+	deadline        time.Time
+	private         *ecdh.PrivateKey
 }
 
 type Link struct {
@@ -30,6 +32,7 @@ type Link struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 	once            sync.Once
+	passwordMu      sync.Mutex
 	endpoint        string
 	invite          atomic.Pointer[invitation]
 	grant           grant
@@ -56,10 +59,14 @@ type connection struct {
 }
 
 func start(endpoint string, g grant, key [32]byte, invite string, relayOnly bool) *Link {
-	return startRole(endpoint, g, key, invite, invite != "", relayOnly, nil)
+	var offer *invitation
+	if invite != "" {
+		offer = &invitation{value: invite}
+	}
+	return startRole(endpoint, g, key, offer, offer != nil, relayOnly, nil)
 }
 
-func startRole(endpoint string, g grant, key [32]byte, invite string, host, relayOnly bool, renewal *approvalRenewal) *Link {
+func startRole(endpoint string, g grant, key [32]byte, invite *invitation, host, relayOnly bool, renewal *approvalRenewal) *Link {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &Link{client: sessionClient(), dialer: websocket.DefaultDialer, ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: host, relayOnly: relayOnly, events: make(chan *Event, 8)}
 	if host {
@@ -69,8 +76,9 @@ func startRole(endpoint string, g grant, key [32]byte, invite string, host, rela
 			close(l.renewalReady)
 		}
 	}
-	if invite != "" {
-		l.invite.Store(&invitation{value: invite, deadline: time.Now().Add(connectWindow)})
+	if invite != nil {
+		invite.deadline = time.Now().Add(connectWindow)
+		l.invite.Store(invite)
 	}
 	go l.run()
 	return l

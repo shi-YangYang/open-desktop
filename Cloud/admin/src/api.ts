@@ -25,6 +25,13 @@ async function request(path: string, options: RequestInit) {
   return response
 }
 
+export async function newActivationCode(): Promise<string> {
+  const response = await request('activation', { method: 'POST' })
+  const { code } = await response.json()
+  if (typeof code !== 'string' || !/^[0-9]{8}$/.test(code)) throw new Error('未获取到激活码')
+  return code
+}
+
 export const unauthorized = (e: unknown) => e instanceof AdminError && e.status === 401
 
 export async function overview(signal: AbortSignal, pane: View): Promise<{ data: Overview; sectionError?: string }> {

@@ -1,6 +1,6 @@
 import React, {useRef, useState} from 'react';
 import {Keyboard, Platform, StyleSheet, Text, TextInput, useWindowDimensions, View} from 'react-native';
-import {ArrowRight, ChevronRight, Link2, Network, PencilLine, ScanLine, Smartphone, X} from 'lucide-react-native';
+import {ArrowRight, ChevronRight, Link2, LockKeyhole, Monitor, Network, PencilLine, ScanLine, Smartphone, X} from 'lucide-react-native';
 import {Displays, Mark, Tide} from './Artwork';
 import {Computer} from './Devices';
 import {blue, ink, muted, Notice, Option, Primary, Row, styles as ui, Tap, teal} from './ui';
@@ -10,38 +10,58 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
   const {width, height, fontScale} = useWindowDimensions();
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const name = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const [link, setLink] = useState('');
+  const pin = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const [linkMode, setLinkMode] = useState(false);
+  const [value, setValue] = useState('');
+  const [password, setPassword] = useState('');
   const [draft, setDraft] = useState(state.name);
-  const [focus, setFocus] = useState(false);
+  const [focus, setFocus] = useState<'target' | 'password'>();
   const [submitted, setSubmitted] = useState(false);
   const [relayOnly, setRelay] = useState(state.relayOnly);
   const compact = height < 700;
   const narrow = width < 380 || (split && width < 860) || fontScale > 1.18;
   const recent = !state.stale && state.devices.find(row => row.enabled && row.online && !row.connected);
   const slim = compact || !!recent;
-  const valid = completeInvitation(link);
-  const invalid = !valid && (submitted || (!!link.trim() && !'spark-sharkode://'.startsWith(link.trim())));
+  const number = value.replace(/\s/g, '');
+  const validNumber = /^[1-9][0-9]{8}$/.test(number);
+  const returning = validNumber && !state.stale && state.devices.find(row =>
+    row.number === number && row.enabled && row.online && !row.connected && row.canReturn && !row.needsCode);
+  const error = linkMode ? (completeInvitation(value) ? '' : '请粘贴完整配对链接。')
+    : !validNumber ? '请输入 9 位设备代码。'
+    : (!password && returning || /^[0-9]{4,8}$/.test(password)) ? '' : '请输入 4～8 位数字连接密码。';
   function saveName() {
     const value = draft.trim();
     setDraft(value);
     if (value !== state.name) send('name', {value});
   }
-  function clearLink() {
-    input.current?.clear();
-    setLink('');
+  function clearEntry() {
+    setValue('');
+    setPassword('');
     setSubmitted(false);
   }
-  function connect(raw = link) {
-    const value = raw.trim();
-    if (!completeInvitation(value)) {setSubmitted(true); return;}
+  function switchEntry() {
+    clearEntry();
+    setLinkMode(!linkMode);
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  function connect() {
+    if (error) {
+      setSubmitted(true);
+      if (validNumber && !linkMode) pin.current?.focus();
+      else input.current?.focus();
+      return;
+    }
     Keyboard.dismiss();
-    clearLink();
-    send('connect', {link:value, name:draft.trim(), relayOnly});
+    clearEntry();
+    const options = {name:draft.trim(), relayOnly};
+    if (linkMode) send('connect', {...options, link:value.trim()});
+    else if (returning && !password) send('join', {id:returning.id});
+    else send('connect', {...options, number, password});
   }
   function scan() {
     Keyboard.dismiss();
     saveName();
-    clearLink();
+    clearEntry();
     send('scan');
   }
   const hero = <View style={[s.hero, {minHeight:slim ? 180 : 248}]}>
@@ -55,9 +75,9 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
         {narrow ? '在电脑上打开\n「共享本机」' : '电脑上打开「共享本机」'}
       </Text>
       <View style={{marginTop:slim ? 17 : 34, alignSelf:'flex-start'}}>
-        <Primary title={state.canScan ? '扫码连接' : '粘贴链接'}
-          onPress={state.canScan ? scan : () => input.current?.focus()}
-          icon={state.canScan ? ScanLine : Link2} inverted small={narrow || slim}/>
+        <Primary title={state.canScan ? '扫码连接' : linkMode ? '设备代码' : '粘贴链接'}
+          onPress={state.canScan ? scan : switchEntry}
+          icon={state.canScan ? ScanLine : linkMode ? Monitor : Link2} inverted small={narrow || slim}/>
       </View>
     </View>
   </View>;
@@ -86,24 +106,37 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
       <View style={[s.shell, split && {flex:1.16}]}>
         {hero}
         <View style={s.manual}>
-          <View style={[s.entry, focus && s.focused, invalid && {borderColor:'#DA7883'}]}>
-            <Link2 color={focus ? blue : muted} size={21} strokeWidth={2}/>
-            <TextInput ref={input} accessibilityLabel="配对链接" placeholder="粘贴配对链接"
-              placeholderTextColor="#7586A0" secureTextEntry autoCorrect={false} autoCapitalize="none"
-              autoComplete="off" importantForAutofill="no" maxLength={2048}
-              returnKeyType="go"
-              onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
-              onSubmitEditing={event => connect(event.nativeEvent.text)}
-              onChangeText={v => {setLink(v); setSubmitted(false); if (state.message) send('dismiss');}}
-              style={[ui.textInput, s.entryText]}/>
-            {!!link && <Tap label="清空配对链接" style={s.clear} onPress={clearLink}>
-              <X size={17} color={muted}/>
+          <View style={[s.entry, focus === 'target' && s.focused, submitted && !!error && !validNumber && s.invalid]}>
+            {linkMode ? <Link2 color={muted} size={21}/> : <Monitor color={muted} size={21}/>}
+            <TextInput key={linkMode ? 'link' : 'number'} ref={input} value={value}
+              accessibilityLabel={linkMode ? '配对链接' : '设备代码'} placeholder={linkMode ? '粘贴配对链接' : '9 位设备代码'}
+              placeholderTextColor="#7586A0" secureTextEntry={linkMode} autoCorrect={false} autoCapitalize="none"
+              autoComplete="off" importantForAutofill="no" maxLength={linkMode ? 2048 : 16}
+              keyboardType={linkMode ? 'default' : 'number-pad'} returnKeyType={linkMode || returning ? 'go' : 'next'}
+              onFocus={() => setFocus('target')} onBlur={() => setFocus(undefined)}
+              onSubmitEditing={() => linkMode || returning ? connect() : pin.current?.focus()}
+              onChangeText={v => {
+                setValue(v);
+                setPassword('');
+                setSubmitted(false);
+                if (state.message) send('dismiss');
+              }} style={[ui.textInput, s.entryText]}/>
+            {!!value && <Tap label="清空输入" style={s.clear} onPress={clearEntry}><X size={17} color={muted}/></Tap>}
+            {state.canScan && <Tap label={linkMode ? '使用设备代码' : '使用配对链接'} style={s.mode} onPress={switchEntry}>
+              <Text style={s.modeLabel}>{linkMode ? '设备代码' : '配对链接'}</Text>
             </Tap>}
-            <Tap label="连接" disabled={!valid} onPress={() => connect()} style={[s.go, valid && {backgroundColor:blue}]}>
-              <ArrowRight size={21} color={valid ? 'white' : '#7998C3'}/>
-            </Tap>
           </View>
-          {invalid && <Text style={s.error} accessibilityLiveRegion="polite">请填写完整配对链接。</Text>}
+          {!linkMode && <View style={[s.entry, focus === 'password' && s.focused, submitted && !!error && validNumber && s.invalid]}>
+            <LockKeyhole color={muted} size={21}/>
+            <TextInput ref={pin} accessibilityLabel="连接密码" placeholder={returning ? '免验证，可留空' : '4～8 位连接密码'}
+              placeholderTextColor="#7586A0" secureTextEntry keyboardType="number-pad" autoComplete="off"
+              importantForAutofill="no" maxLength={12} returnKeyType="go" value={password}
+              onFocus={() => setFocus('password')} onBlur={() => setFocus(undefined)}
+              onSubmitEditing={connect} onChangeText={v => {setPassword(v); setSubmitted(false);}}
+              style={[ui.textInput, s.entryText]}/>
+          </View>}
+          {submitted && !!error && <Text style={s.error} accessibilityLiveRegion="polite">{error}</Text>}
+          <Primary title="连接" icon={ArrowRight} onPress={connect} disabled={!value.trim()}/>
         </View>
       </View>
       <View style={split && {flex:1}}>
@@ -146,14 +179,16 @@ const s = StyleSheet.create({
   quick:{gap:6, marginBottom:17},
   quickHead:{flexDirection:'row', alignItems:'center', justifyContent:'space-between', paddingHorizontal:3},
   shell:{backgroundColor:'white', borderRadius:25, overflow:'hidden'},
-  manual:{padding:15},
+  manual:{padding:15, gap:10},
   entry:{flexDirection:'row', alignItems:'center', borderRadius:16, paddingLeft:14, paddingRight:5,
     minHeight:56, gap:7, backgroundColor:'#F2F6FC', borderWidth:1.5, borderColor:'#F2F6FC'},
   entryText:{flex:1, minWidth:0},
   focused:{borderColor:'#639CFF', backgroundColor:'#F6FAFF'},
-  go:{backgroundColor:'#E2EBF9', width:44, borderRadius:13},
+  invalid:{borderColor:'#DA7883'},
+  mode:{paddingHorizontal:8},
+  modeLabel:{color:blue, fontSize:14, fontWeight:'600'},
   clear:{width:26},
-  error:{color:'#AA364B', marginTop:10, marginLeft:4, fontSize:14},
+  error:{color:'#AA364B', marginLeft:4, fontSize:14},
   name:{flex:1, textAlign:'right', fontSize:15, paddingLeft:4},
   edit:{width:36, marginLeft:-5, marginRight:-9},
 });

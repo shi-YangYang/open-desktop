@@ -35,6 +35,7 @@ type grant struct {
 	Session string               `json:"session"`
 	Token   string               `json:"token"`
 	Claim   string               `json:"claim"`
+	Number  string               `json:"number,omitempty"`
 }
 
 // Async close and reconnects must keep the exact transport (including
@@ -92,19 +93,39 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 	case 403:
 		return loginRequired
 	case 401, 410:
+		if op == "share" && resp.StatusCode == 401 {
+			if resp.Header.Get("X-Spark-Activation") == "owner" {
+				return ErrOwnerSetup
+			}
+			return ErrActivationRequired
+		}
 		if op == "start" {
 			return errors.New("中转密钥不正确")
 		}
 		return expired
+	case 404:
+		if op == "share" || op == "join" || op == "share-password" {
+			return errors.New("中转服务尚不支持设备代码，请先升级中转服务")
+		}
+		return errors.New("中转服务未找到对应功能")
 	case 409:
+		if op == "share" {
+			return errors.New("本机已有连接，请先结束当前会话")
+		}
 		return errors.New("设备离线、正在使用或另一端未同意绑定")
 	case 422:
+		if op == "join" {
+			return errors.New("设备代码或连接密码不正确，或共享已结束。多次输错请稍后再试")
+		}
 		return errors.New("设备验证码错误或已过期，请重新获取")
 	case 428:
 		return errors.New("请刷新设备列表，输入被控电脑上的验证码")
 	case 423:
 		return errors.New("管理策略不允许此操作，请检查设备权限或更新客户端")
 	case 429:
+		if op == "share" {
+			return errors.New("暂时无法开启共享，请稍后再试")
+		}
 		if op == "start" && resp.Header.Get("Retry-After") == "60" {
 			return errors.New("中转密钥尝试次数过多，请稍后再试")
 		}
@@ -162,14 +183,19 @@ func openHost(a *Account, server, ownerKey string) (*Link, error) {
 	if err = enroll(access.ctx, endpoint, "start", ownerKey, access.token, nil, &g); err != nil {
 		return nil, err
 	}
-	if !g.valid() || len(g.Claim) != 43 {
+	return startInvitation(access, endpoint, u.Host, g, &invitation{})
+}
+
+func startInvitation(access permission, endpoint, host string, g grant, offer *invitation) (*Link, error) {
+	if !g.valid() || !isLoginToken(g.Claim) {
 		return nil, errors.New("中转配对信息无效")
 	}
 	var key [32]byte
 	rand.Read(key[:])
-	invite := url.URL{Scheme: scheme, Host: u.Host, RawQuery: url.Values{"device": {g.Device}, "claim": {g.Claim}}.Encode(), Fragment: encoding.EncodeToString(key[:])}
+	invite := url.URL{Scheme: scheme, Host: host, RawQuery: url.Values{"device": {g.Device}, "claim": {g.Claim}}.Encode(), Fragment: encoding.EncodeToString(key[:])}
 	g.Claim = ""
-	return access.protect(start(endpoint, g, key, invite.String(), false)), nil
+	offer.value = invite.String()
+	return access.protect(startRole(endpoint, g, key, offer, true, false, nil)), nil
 }
 
 func OpenViewer(link string, relayOnly bool) (*Link, error) {
@@ -211,12 +237,26 @@ func openViewer(a *Account, link string, relayOnly bool) (*Link, error) {
 
 func (l *Link) waitForViewer(ctx context.Context) error {
 	for ctx.Err() == nil {
-		var result struct{ Ready bool }
+		var result struct {
+			Ready  bool
+			Public string
+		}
 		err := l.post(ctx, "poll", map[string]string{"device": l.grant.Device}, &result)
 		if err != nil {
 			return err
 		}
 		if result.Ready {
+			if result.Public != "" {
+				offer := l.invite.Load()
+				if offer == nil || offer.private == nil {
+					return badPacket
+				}
+				key, err := numberKey(offer.private, result.Public, l.grant, true)
+				if err != nil {
+					return err
+				}
+				l.key = key
+			}
 			return nil
 		}
 	}

@@ -292,6 +292,7 @@ func (g *gateway) setLogin(policy loginPolicy, expected string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	a.policy, a.provider = policy, next
+	g.activation = deviceCode{}
 	a.revision = fmt.Sprintf(`"%s"`, secret())
 	if !changed || !old.Enabled && !policy.Enabled {
 		return nil

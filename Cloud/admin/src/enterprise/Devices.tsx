@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { newActivationCode } from '../api'
 import { ShieldCheck, Unlink } from 'lucide-react'
 import { permissions, sessionLabel, when, type AccessChange, type Directory, type Rights } from '../model'
-import { Button, Confirmation, PolicySwitch, Status, type DialogProps } from '@ui'
+import { Button, Confirmation, message, PolicySwitch, Status, type DialogProps } from '@ui'
 import { describe, usePage } from './Records'
 
 interface DeviceProps {
+  enterprise: boolean
   directory: Directory
   review: (change: AccessChange) => void
   stale: boolean
@@ -19,7 +21,28 @@ function Endpoint({ name, online }: { name: string; online: boolean }) {
   )
 }
 
-export function Devices({ directory, review, stale }: DeviceProps) {
+function Activation({ stale }: { stale: boolean }) {
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!code) return
+    const id = setTimeout(() => setCode(''), 300_000)
+    return () => clearTimeout(id)
+  }, [code])
+  async function generate() {
+    setBusy(true)
+    try { setCode(await newActivationCode()) }
+    catch (error) { message.error(error instanceof Error ? error.message : '生成激活码失败') }
+    finally { setBusy(false) }
+  }
+  if (!code) return <Button variant="primary" busy={busy} disabled={stale} onClick={generate}>生成本机激活码</Button>
+  return <div className="activation-code">
+    <div><output aria-label="本机激活码">{code}</output><small>首次开启共享时输入，5 分钟内可用一次。</small></div>
+    <Button variant="ghost" onClick={() => setCode('')}>隐藏</Button>
+  </div>
+}
+
+export function Devices({ directory, review, stale, enterprise }: DeviceProps) {
   const { boundOnly, revision, devices } = directory
   const page = usePage(devices, (d, q) => [d.host, d.viewer, d.id].some(s => s.toLowerCase().includes(q)), '搜索设备名称或绑定编号')
   return (
@@ -29,6 +52,7 @@ export function Devices({ directory, review, stale }: DeviceProps) {
           <h2><ShieldCheck size={19} aria-hidden />{boundOnly ? '仅限已绑定设备' : '允许一次性邀请'}</h2>
           <small>{boundOnly ? '新设备配对前需要先恢复一次性邀请。' : '设备权限仅限制已绑定连接。如需强制执行，请限制接入范围。'}</small>
         </div>
+        {!boundOnly && !enterprise && <Activation stale={stale} />}
         <Button disabled={stale} onClick={() => review({ kind: 'access', revision, boundOnly: !boundOnly })}>
           {boundOnly ? '允许一次性邀请' : '仅允许已绑定设备'}
         </Button>
@@ -90,7 +114,7 @@ export function AccessDialog({ action, directory, stale, busy, error, warning, c
       {action.kind === 'access' ? (
         <p className="dialog-text">{action.boundOnly
           ? '所有一次性邀请和通过邀请建立的连接将立即失效。新设备将无法配对。'
-          : '持有共享密钥的用户可以发起新邀请。一次性会话不受已绑定设备权限的限制。'}</p>
+          : '完成企业登录或首次激活的电脑可以发起新邀请。一次性会话不受已绑定设备权限的限制。'}</p>
       ) : (
         <>
           <p className="dialog-text">{action.device.viewer} → {action.device.host} · {sessionLabel(action.device.id)}</p>
