@@ -30,7 +30,6 @@ var httpClient = &http.Client{Timeout: 14 * time.Second, CheckRedirect: func(*ht
 type grant struct {
 	display string               // host-only display restriction for a returning device
 	binding string               // local identity of a previously bound device, never supplied by the relay
-	Audit   bool                 `json:"audit"`
 	Rights  *devicepolicy.Rights `json:"rights"`
 	Device  string               `json:"device"`
 	Session string               `json:"session"`
@@ -38,7 +37,7 @@ type grant struct {
 	Claim   string               `json:"claim"`
 }
 
-// Async close/audit and reconnects must keep the exact transport (including
+// Async close and reconnects must keep the exact transport (including
 // its TLS trust roots) that the session was created with.
 func sessionClient() *http.Client {
 	transport := httpClient.Transport

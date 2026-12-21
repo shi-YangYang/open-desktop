@@ -207,10 +207,6 @@ func TestDingTalkApplicationSettings(t *testing.T) {
 	if !strings.Contains(overview.Body.String(), `"hasClientSecret":true`) || strings.Contains(overview.Body.String(), `"clientSecret":`) {
 		t.Fatal("expected a secret-presence indicator only")
 	}
-	audit := c.call("GET", "/v1/admin/audit", "", "", "", session, 200)
-	if !strings.Contains(audit.Body.String(), "dingtalk-config") {
-		t.Fatal("preparing the application is not a login shutdown")
-	}
 	raw, err := os.ReadFile(c.g.login.path)
 	if err != nil || strings.Contains(string(raw), "mock-app") || strings.Contains(string(raw), "clientSecret") {
 		t.Fatal("missing or unprotected application settings")
@@ -405,7 +401,6 @@ func TestLoginExpiry(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("unattended lease did not close the session")
 		}
-		// The expiry timer closes done before it finishes writing the audit log.
 		synctest.Wait()
 		c.call("POST", "/v1/auth/heartbeat", "", login, "", nil, 401)
 	})

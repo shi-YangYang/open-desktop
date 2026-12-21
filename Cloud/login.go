@@ -228,7 +228,6 @@ func (g *gateway) finishLogin(w http.ResponseWriter, r *http.Request) {
 	l := &lease{expires: now.Add(leaseWindow)}
 	a.leases[key] = l
 	l.timer = time.AfterFunc(time.Until(l.expires), func() {
-		defer g.history.flush()
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if a.leases[key] == l && !time.Now().Before(l.expires) {

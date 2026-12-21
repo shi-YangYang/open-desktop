@@ -25,7 +25,6 @@ type invitation struct {
 type Link struct {
 	renewal         atomic.Pointer[approvalRenewal]
 	renewalReady    chan struct{}
-	reported        atomic.Uint32
 	client          *http.Client
 	dialer          *websocket.Dialer
 	ctx             context.Context
@@ -484,7 +483,6 @@ func (l *Link) Send(kind, body string, data []byte) error {
 				c.useRelay()
 				return err
 			}
-			l.recordUsage(kind, body)
 			return nil
 		}
 	}
@@ -492,7 +490,6 @@ func (l *Link) Send(kind, body string, data []byte) error {
 		c.stop()
 		return err
 	}
-	l.recordUsage(kind, body)
 	return nil
 }
 

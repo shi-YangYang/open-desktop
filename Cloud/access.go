@@ -97,11 +97,6 @@ func (a *console) access(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	g.mu.Unlock()
-	action := "invites-enabled"
-	if p.BoundOnly {
-		action = "bound-only"
-	}
-	a.record(r, auditEvent{Action: action})
 	w.WriteHeader(204)
 }
 
@@ -139,7 +134,6 @@ func (a *console) editDevice(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "解除绑定失败")
 			return
 		}
-		a.record(r, auditEvent{Action: "revoke", Binding: id})
 	} else if *input.Rights != e.rights() {
 		record := e.deviceRecord
 		record.Rights = input.Rights
@@ -150,7 +144,6 @@ func (a *console) editDevice(w http.ResponseWriter, r *http.Request) {
 		}
 		e.deviceRecord = record
 		g.resetDevice(e)
-		a.record(r, auditEvent{Action: "policy", Binding: id, Rights: input.Rights})
 	}
 	w.WriteHeader(204)
 }

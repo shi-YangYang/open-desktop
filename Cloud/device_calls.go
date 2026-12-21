@@ -39,14 +39,11 @@ func (g *gateway) deviceBusy(e *deviceEntry, now time.Time) bool {
 // it; on wake, check the request identity again before consuming the grant.
 func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, caller deviceCaller, e *deviceEntry, now time.Time) (int, any) {
 	side, login := caller.side, caller.login
-	actor := deviceRoles[side]
-	event := func(action string) { g.history.add(auditEvent{Actor: actor, Action: action, Binding: e.ID}) }
 	rights := e.rights()
 	switch op {
 	case "disconnect":
 		g.resetDevice(e)
 		e.codeRequired = true
-		event("disconnect")
 		return 204, nil
 	case "device-code":
 		if side != hostSide || !rights.Enabled || !e.codeRequired || e.canReturn(now) {
@@ -92,7 +89,6 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 			id:         in.Request, token: digest(in.Token), login: login,
 			expires: now.Add(requestWindow), changed: make(chan struct{}),
 		}
-		event("request")
 		return 204, nil
 	}
 	if q == nil || q.id != in.Request || !now.Before(q.expires) {
@@ -117,7 +113,6 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 			g.remove(q.room)
 			g.mu.Unlock()
 		}
-		event("cancel")
 		return 204, nil
 	case "accept", "automatic", "verified", "decline":
 		if side != hostSide || q.room != nil {
@@ -126,7 +121,6 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 		if op == "decline" {
 			e.pending = nil
 			close(q.changed)
-			event("decline")
 			return 204, nil
 		}
 		if op == "verified" || op == "accept" && e.codeRequired {
@@ -146,7 +140,6 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 
 func (g *gateway) armDevice(e *deviceEntry, caller deviceCaller, in deviceInput, now time.Time) (int, any) {
 	side, login := caller.side, caller.login
-	actor := deviceRoles[side]
 	if side != hostSide || in.Hours != 0 && !slices.Contains([]int{1, 8, 24}, in.Hours) {
 		return 403, nil
 	}
@@ -159,7 +152,6 @@ func (g *gateway) armDevice(e *deviceEntry, caller deviceCaller, in deviceInput,
 			}
 		}
 		g.mu.Unlock()
-		g.history.add(auditEvent{Actor: actor, Action: "disarm", Binding: e.ID})
 		return 204, nil
 	}
 	if !validProof(in.Token) {
@@ -189,7 +181,6 @@ func (g *gateway) armDevice(e *deviceEntry, caller deviceCaller, in deviceInput,
 		g.mu.Unlock()
 	}
 	e.arm = arm
-	g.history.add(auditEvent{Actor: actor, Action: "arm", Binding: e.ID, Hours: in.Hours})
 	if e.arm.renewable {
 		return 200, map[string]bool{"renewable": true}
 	}
@@ -203,7 +194,6 @@ func (g *gateway) cancelCollected(binding string, login [32]byte, in deviceInput
 	defer g.mu.Unlock()
 	for _, room := range g.devices {
 		if room.binding == binding && room.request == in.Request && room.viewerLogin == login && matches(room.viewer, in.Token) {
-			g.history.add(auditEvent{Actor: "viewer", Action: "cancel", Binding: binding})
 			g.remove(room)
 			return 204, nil
 		}
@@ -252,7 +242,7 @@ func (g *gateway) approveDevice(e *deviceEntry, caller deviceCaller, op string, 
 	token := secret()
 	p := &pairing{
 		id: uuid.NewString(), session: uuid.NewString(), binding: e.ID, request: q.id,
-		audit: g.admin != nil, rights: rights, created: now.UTC(), expiry: now.Add(boundSessionLimit), connectBy: q.expires,
+		rights: rights, created: now.UTC(), expiry: now.Add(boundSessionLimit), connectBy: q.expires,
 		host: digest(token), viewer: q.token, hostLogin: login, viewerLogin: q.login,
 		claimed: make(chan struct{}), done: make(chan struct{}),
 	}
@@ -267,11 +257,10 @@ func (g *gateway) approveDevice(e *deviceEntry, caller deviceCaller, op string, 
 	g.devices[p.id] = p
 	p.timer = time.AfterFunc(time.Until(p.deadline()), func() { g.expire(p) })
 	q.room = p
-	g.roomEvent(p, "host", op)
 	close(q.changed)
 	return 200, deviceGrant(p, token)
 }
 
 func deviceGrant(p *pairing, token string) any {
-	return map[string]any{"device": p.id, "session": p.session, "token": token, "rights": p.rights, "audit": p.audit}
+	return map[string]any{"device": p.id, "session": p.session, "token": token, "rights": p.rights}
 }

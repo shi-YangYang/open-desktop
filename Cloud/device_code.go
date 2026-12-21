@@ -19,8 +19,7 @@ func (e *deviceEntry) canReturn(now time.Time) bool {
 	return e.arm.present && now.Before(e.arm.until) && e.rights().Allows("unattended")
 }
 
-// Only an authenticated host can issue a code. Neither the directory nor
-// the audit log returns the code to the viewer.
+// Only an authenticated host can issue a code. The directory never returns it to the viewer.
 func (e *deviceEntry) issueCode(host [32]byte, now time.Time) (int, any) {
 	n, err := rand.Int(rand.Reader, big.NewInt(100000000))
 	if err != nil {

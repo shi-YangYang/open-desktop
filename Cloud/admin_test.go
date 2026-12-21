@@ -94,7 +94,7 @@ func packageForm(t *testing.T, manifest update.Manifest, pkg []byte) (string, *b
 func (c *consoleTester) upload(manifest update.Manifest, pkg []byte, want int) {
 	c.t.Helper()
 	content, body := packageForm(c.t, manifest, pkg)
-	c.do("POST", "/v1/admin/releases", content, body, want)
+	c.do("POST", "/v1/admin/releases?version="+manifest.Version, content, body, want)
 }
 
 func TestAbortedRelease(t *testing.T) {
@@ -114,7 +114,7 @@ func TestAbortedRelease(t *testing.T) {
 	upload := func(ctx context.Context, want int) {
 		t.Helper()
 		content, body := packageForm(t, m, data)
-		req := httptest.NewRequestWithContext(ctx, "POST", "/v1/admin/releases", body)
+		req := httptest.NewRequestWithContext(ctx, "POST", "/v1/admin/releases?version="+m.Version, body)
 		req.Header.Set("Content-Type", content)
 		resp := httptest.NewRecorder()
 		admin.upload(resp, req)
@@ -239,7 +239,17 @@ func TestReleaseLifecycle(t *testing.T) {
 	bad.Version = "9.0.0"
 	c.upload(bad, payload, 400)
 	c.upload(m, []byte("mismatch!"), 400)
+	for _, query := range []string{"", "?version=1.2", "?version=1.2.1", "?version=1.2.0&target=windows-amd64"} {
+		content, form := packageForm(t, m, payload)
+		c.do("POST", "/v1/admin/releases"+query, content, form, 400)
+	}
+	c.do("GET", path, "", nil, 204)
 	c.upload(m, payload, 204)
+	download := path + "/" + m.Version + "/manifest.json"
+	original, err := json.MarshalIndent(m, "", "  ")
+	if err != nil || !bytes.Equal(c.do("GET", download, "", nil, 200), append(original, '\n')) {
+		t.Fatal("downloaded manifest differs from signed Release file")
+	}
 	page := func() string { return string(c.do("GET", "/download", "", nil, 200)) }
 	if html := page(); !strings.Contains(html, path+"/"+m.SHA256) || strings.Contains(html, "/myadmin") {
 		t.Fatal("the public download page should show the release, not the console")
@@ -263,6 +273,7 @@ func TestReleaseLifecycle(t *testing.T) {
 	}
 	c.upload(lower, nil, 400)
 	c.upload(lower, payload, 204)
+	c.do("GET", download, "", nil, 404)
 	if got, err := update.Decode(bytes.NewReader(c.do("GET", path, "", nil, 200)), pub); err != nil || got != lower {
 		t.Fatal("latest publication was not offered")
 	}
@@ -273,6 +284,7 @@ func TestReleaseLifecycle(t *testing.T) {
 	c.do("POST", "/v1/admin/releases/android-arm64/0.1.0/withdraw", "", nil, 204)
 	c.do("GET", path, "", nil, 204)
 	c.do("GET", path+"/"+m.SHA256, "", nil, 404)
+	c.do("GET", path+"/"+lower.Version+"/manifest.json", "", nil, 404)
 	if strings.Contains(page(), m.SHA256) {
 		t.Fatal("withdrawn release is still listed")
 	}
@@ -296,6 +308,83 @@ func TestReleaseLifecycle(t *testing.T) {
 	c.do("POST", "/v1/admin/logout", "", nil, 204)
 	c.do("GET", "/v1/admin/overview", "", nil, 401)
 	t.Log("signed publication in both directions, integrity rejection, restart, withdrawal, re-list, iOS link and logout passed")
+}
+
+func TestReleaseReplacement(t *testing.T) {
+	dir := t.TempDir()
+	g := newGateway(secret())
+	admin := secret()
+	if err := g.configureAdmin(admin, dir); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := g.admin.releases
+	repo.key = pub
+	srv := httptest.NewServer(g.handler())
+	defer srv.Close()
+	client := &consoleTester{t, srv.URL, srv.Client(), admin, nil}
+	client.do("POST", "/v1/admin/login", "", nil, 204)
+	signed := func(target, version string, body []byte) update.Manifest {
+		t.Helper()
+		sum := sha256.Sum256(body)
+		m := update.Manifest{Product: update.Product, Target: target, Version: version, Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:])}
+		if err := m.Sign(priv); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	oldData, newData := []byte("old package"), []byte("new package")
+	old := signed("windows-amd64", "0.1.0", oldData)
+	next := signed(old.Target, "0.1.1", newData)
+	other := signed("linux-amd64", "0.1.0", oldData)
+	client.upload(old, oldData, 204)
+	client.upload(other, oldData, 204)
+	stale := repo.object(signed(old.Target, "0.0.9", []byte("orphan")))
+	unrelated := filepath.Join(dir, old.Target+"-manual.bin")
+	for _, path := range []string{stale, unrelated} {
+		if err := os.WriteFile(path, []byte("orphan"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := "/v1/releases/" + old.Target + "/"
+	client.upload(next, oldData, 400)
+	if b := client.do("GET", base+old.SHA256, "", nil, 200); !bytes.Equal(b, oldData) {
+		t.Fatal("failed upload replaced a working package")
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatal("cleanup ran before publication succeeded", err)
+	}
+
+	client.upload(next, newData, 204)
+	for _, path := range []string{repo.object(old), stale} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("obsolete package still present: %s", path)
+		}
+	}
+	client.do("GET", base+old.SHA256, "", nil, 404)
+	client.do("GET", base+old.Version+"/manifest.json", "", nil, 404)
+	client.do("GET", base+next.Version+"/manifest.json", "", nil, 200)
+	for path, want := range map[string]string{
+		repo.object(next): string(newData), repo.object(other): string(oldData), unrelated: "orphan",
+	} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != want {
+			t.Fatalf("cleanup touched %s: %v", path, err)
+		}
+	}
+	// Republishing the same bytes with a different signed version must keep the shared object.
+	shared := signed(old.Target, "0.1.2", newData)
+	client.upload(shared, newData, 204)
+	if b := client.do("GET", base+shared.SHA256, "", nil, 200); !bytes.Equal(b, newData) {
+		t.Fatal("reused package deleted")
+	}
+	stored, err := newRepository(dir, pub)
+	if err != nil || stored.byTarget[old.Target].Manifest != shared || stored.byTarget[other.Target].Manifest != other {
+		t.Fatal("unexpected published versions after restart", err)
+	}
+	t.Log("failed replacement kept old bytes; successful replacement removed old and orphan objects, retired both old URLs, and retained the other system and shared bytes after restart")
 }
 
 func TestAdminEndsActiveRoom(t *testing.T) {

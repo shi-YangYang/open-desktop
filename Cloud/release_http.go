@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -13,6 +14,12 @@ import (
 )
 
 func (a *console) upload(w http.ResponseWriter, req *http.Request) {
+	query := req.URL.Query()
+	version := query.Get("version")
+	if _, err := update.Number(version); err != nil {
+		fail(w, http.StatusBadRequest, "请填写版本号，例如 0.1.1")
+		return
+	}
 	r := a.releases
 	select {
 	case r.uploading <- struct{}{}:
@@ -40,6 +47,16 @@ func (a *console) upload(w http.ResponseWriter, req *http.Request) {
 	}
 	if e != nil {
 		fail(w, 400, e.Error())
+		return
+	}
+	// Compare the operator's input with the signed data before staging bytes.
+	// The supplied version never overrides any field of the signed manifest.
+	if version != m.Version {
+		fail(w, http.StatusBadRequest, "填写的版本号与签名清单不一致")
+		return
+	}
+	if target := query.Get("target"); target != "" && target != m.Target {
+		fail(w, http.StatusBadRequest, "在线更新清单与所选系统不一致")
 		return
 	}
 	tmp := ""
@@ -75,7 +92,6 @@ func (a *console) upload(w http.ResponseWriter, req *http.Request) {
 		fail(w, 500, "版本保存失败")
 		return
 	}
-	a.record(req, auditEvent{Action: "publish", Release: m.Target + " · " + m.Version})
 	w.WriteHeader(204)
 }
 
@@ -90,7 +106,6 @@ func (a *console) withdraw(w http.ResponseWriter, req *http.Request) {
 		fail(w, 500, "下架失败")
 		return
 	}
-	a.record(req, auditEvent{Action: "withdraw", Release: target + " · " + version})
 	w.WriteHeader(204)
 }
 
@@ -110,6 +125,20 @@ func (r *repository) latest(w http.ResponseWriter, req *http.Request) {
 	r.mu.RLock()
 	item, ok := r.byTarget[target]
 	r.mu.RUnlock()
+	// A link from the admin page must never download a newer manifest
+	// alongside the selected version's installer. Match the signer's JSON format.
+	if version := req.PathValue("version"); version != "" {
+		if !ok || !item.Live || item.Manifest.Version != version {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="`+item.Manifest.Filename()+`.json"`)
+		w.Header().Set("Content-Type", "application/json")
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", "  ")
+		_ = encoder.Encode(item.Manifest)
+		return
+	}
 	if !ok || !item.Live {
 		w.WriteHeader(204)
 		return

@@ -20,8 +20,6 @@ const reconnectWindow = 5 * time.Minute
 // The HTTPS token authorizes only one role on one device. The independent
 // media key in the invitation fragment never passes through this service.
 type pairing struct {
-	audit                  bool
-	reported               [2]uint32
 	rights                 devicepolicy.Rights
 	created                time.Time
 	toViewer, toHost       atomic.Uint64
@@ -95,7 +93,7 @@ func (g *gateway) begin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claim, host := secret(), secret()
-	p := &pairing{audit: g.admin != nil, created: time.Now().UTC(), id: uuid.NewString(), session: uuid.NewString(), claim: digest(claim), host: digest(host), claimed: make(chan struct{}), done: make(chan struct{}), expiry: time.Now().Add(5 * time.Minute)}
+	p := &pairing{created: time.Now().UTC(), id: uuid.NewString(), session: uuid.NewString(), claim: digest(claim), host: digest(host), claimed: make(chan struct{}), done: make(chan struct{}), expiry: time.Now().Add(5 * time.Minute)}
 	g.mu.Lock()
 	// A start request might have been admitted just before shutdown.
 	if g.draining {
@@ -122,8 +120,7 @@ func (g *gateway) begin(w http.ResponseWriter, r *http.Request) {
 	g.devices[p.id] = p
 	p.timer = time.AfterFunc(time.Until(p.expiry), func() { g.expire(p) })
 	g.mu.Unlock()
-	g.roomEvent(p, "host", "invite")
-	respond(w, map[string]any{"device": p.id, "session": p.session, "claim": claim, "token": host, "audit": p.audit})
+	respond(w, map[string]any{"device": p.id, "session": p.session, "claim": claim, "token": host})
 }
 
 type enrollment struct{ Device, Secret string }
@@ -163,8 +160,7 @@ func (g *gateway) claim(w http.ResponseWriter, r *http.Request) {
 	p.awaitingPeers(now)
 	close(p.claimed)
 	g.mu.Unlock()
-	g.roomEvent(p, "viewer", "claim")
-	respond(w, map[string]any{"device": p.id, "session": p.session, "token": token, "audit": p.audit})
+	respond(w, map[string]any{"device": p.id, "session": p.session, "token": token})
 }
 
 func (g *gateway) access(w http.ResponseWriter, r *http.Request, allowViewer bool) *pairing {
@@ -202,19 +198,11 @@ func (g *gateway) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.mu.Lock()
-	if g.devices[p.id] == p {
-		actor := "host"
-		if authorized(r, p.viewer) {
-			actor = "viewer"
-		}
-		g.roomEvent(p, actor, "stop")
-	}
 	g.remove(p)
 	g.mu.Unlock()
 	w.WriteHeader(204)
 }
 func (g *gateway) expire(p *pairing) {
-	defer g.history.flush()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !time.Now().Before(p.deadline()) {
@@ -228,7 +216,6 @@ func (g *gateway) remove(p *pairing) {
 		return
 	}
 	delete(g.devices, p.id)
-	g.roomEvent(p, "service", "closed")
 	p.timer.Stop()
 	close(p.done)
 	if p.room != nil {

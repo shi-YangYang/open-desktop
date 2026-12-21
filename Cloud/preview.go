@@ -101,15 +101,9 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 	room.peers[index] = socket
 	if room.peers[1-index] != nil {
 		p.joined()
-		action := "connected"
-		if p.joins > 1 {
-			action = "reconnected"
-		}
-		g.roomEvent(p, "service", action)
 		close(room.ready)
 	}
 	g.mu.Unlock()
-	g.history.flush()
 	defer func() { g.mu.Lock(); g.detach(p, room); g.mu.Unlock() }()
 	select {
 	case <-room.ready:

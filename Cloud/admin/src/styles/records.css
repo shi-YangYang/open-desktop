@@ -7,8 +7,7 @@
 .recoveries { display: block; margin-top: 3px; font-size: var(--xs); color: var(--muted); }
 .filters span { font-size: var(--xs); opacity: .87; }
 .empty { display: grid; justify-items: center; padding: 20px var(--space) 36px; text-align: center; }
-.platform > span, .empty > span { display: grid; place-items: center; border-radius: 11px; }
-.empty > span { width: 48px; height: 48px; border-radius: 16px; background: var(--hover); color: #7389a1; }
+.empty > span { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 16px; background: var(--hover); color: #7389a1; }
 .empty strong { margin: var(--space) 0 4px; }
 .empty small { font-size: var(--sm); }
 
@@ -25,20 +24,9 @@
 .records tr > :last-child { text-align: right; padding-right: var(--pad); }
 .records td:last-child .button { margin-right: -10px; }
 .records tbody tr:hover { background: var(--hover); }
-.session-id, .platform { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--ink); }
+.session-id { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--ink); }
 .session-id { font-family: var(--mono); font-size: var(--md); }
 .session-id svg { color: #6e86a9; }
-.release-table { table-layout: fixed; }
-.release-table th:nth-child(1) { width: 26%; }
-.release-table th:nth-child(2) { width: 28%; }
-.release-table th:nth-child(3) { width: 18%; }
-.release-table th:nth-child(4) { width: 16%; }
-.release-table td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
-.release-table small { display: block; font-weight: 400; margin-top: 2px; }
-.release-table .platform { font-size: var(--md); }
-.platform > span { color: var(--blue); background: var(--ice); width: 37px; height: 37px; flex-shrink: 0; }
-.platform:has(.lucide-smartphone, .lucide-tablet-smartphone) > span { color: var(--green); background: var(--mint); }
-.release-notes { margin-top: 6px; white-space: pre-wrap; }
 
 @media (max-width: 790px) {
   .records table, .records tbody { display: block; }
@@ -53,7 +41,7 @@
   }
   .records tbody tr > * { padding: 0; border: none; }
   .records tr > :first-child { grid-column: 1/3; }
-  .records .session-table td:nth-child(2), .records .release-table td:nth-child(4) {
+  .records .session-table td:nth-child(2) {
     grid-area: 1/3;
     text-align: right;
   }
@@ -64,15 +52,10 @@
     color: var(--muted);
     font-size: var(--xs);
   }
-  .session-table td:nth-child(4), .release-table td:nth-child(3) { grid-column: 2/-1; }
+  .session-table td:nth-child(4) { grid-column: 2/-1; }
   .session-table td:nth-child(5) { grid-column: 1/3; align-self: center; }
   .session-table td:nth-child(5)::before { display: inline; margin-right: 6px; }
-  .release-table td:last-child { grid-column: 3; }
-  .release-table td:last-child:empty { display: none; }
-  .release-table td:nth-child(2) { grid-column: 1; }
   .records td[data-title] { align-self: start; }
-  .records tr:has(.platform) { grid-template-columns: minmax(0, 1fr) auto auto; }
-  .release-table td:nth-child(3) { grid-column: 2; }
 }
 @media (max-width: 550px) {
   .filters { width: 100%; gap: 2px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -84,18 +67,6 @@
     min-height: 40px;
     border-radius: 8px;
   }
-  .records tr:has(.platform) { grid-template-columns: 1fr auto; }
-  .release-table tr > :first-child { grid-column: 1; }
-  .records .release-table td:nth-child(4) { grid-area: 1/2; }
-  .release-table td:nth-child(2), .release-table td:nth-child(3) { grid-column: 1/-1; }
-  .release-table td:nth-child(2)::before, .release-table td:nth-child(3)::before {
-    display: inline;
-    margin-right: 8px;
-  }
-  .release-table td small { display: inline; margin-left: var(--space); }
-  .release-table td:last-child { grid-area: 3/2; }
-  .release-table td:nth-child(3) { grid-column: 1; align-self: center; }
-  .records .release-table tr { gap: var(--tight); }
 }
 @media (max-width: 375px) {
   .filters .button { gap: 0; padding-inline: 1px; }
@@ -104,6 +75,6 @@
   .session-table tr > :first-child { grid-column: 1; }
   .records .session-table td:nth-child(2) { grid-area: 1/2; }
   .session-table td[data-title] { grid-column: 1; }
-  .session-table td[data-title]::before, .release-table td:nth-child(3)::before { display: block; }
+  .session-table td[data-title]::before { display: block; }
   .session-table td:last-child { grid-area: 4/2; }
 }

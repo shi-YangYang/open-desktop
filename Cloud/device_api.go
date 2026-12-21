@@ -95,7 +95,6 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 		if err := g.unbind(e); err != nil {
 			return http.StatusInternalServerError, nil
 		}
-		g.history.add(auditEvent{Actor: deviceRoles[side], Action: op, Binding: e.ID})
 		return http.StatusNoContent, nil
 	}
 	caller := deviceCaller{

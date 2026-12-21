@@ -1,32 +1,46 @@
 import { useEffect, useRef, useState } from 'react'
-import { bytes, platforms, type Manifest, type Release, type PublishJob, type UploadProgress } from '../model'
-import { versionIssue } from './preflight'
+import { CheckCircle2, FileJson, Package, UploadCloud } from 'lucide-react'
 import { Button, Dialog, Message, type DialogProps } from '@ui'
-
-// Validate only what is needed for the preview and file picker. The server
-// verifies the original signed bytes, platform rules and package integrity.
-async function preview(file: File): Promise<Manifest> {
-  if (file.size > 16 * 1024) throw new Error()
-  const m = JSON.parse(await file.text())
-  if (m?.product !== 'spark-sharkode' || typeof m.target !== 'string' || !Object.hasOwn(platforms, m.target)
-      || !m.version || typeof m.version !== 'string' || !m.signature || typeof m.signature !== 'string'
-      || (m.notes !== undefined && typeof m.notes !== 'string')) throw new Error()
-  if (m.target === 'ios') {
-    if (typeof m.store !== 'string' || !m.store) throw new Error()
-  } else if (!Number.isInteger(m.size) || m.size <= 0 || m.size > 256 * 1024 * 1024) throw new Error()
-  return m
-}
+import { bytes, platforms, targets, type Release, type PublishJob, type Target, type UploadProgress } from '../model'
+import { packageTypes, releaseName, selectFiles, type Selection } from './preflight'
+import { releasePlan, type Progress } from './queue'
+import { BatchQueue } from './BatchQueue'
 
 interface PublishProps extends DialogProps {
+  target?: Target
   releases: Release[]
   publish: (job: PublishJob) => Promise<void>
   clearError: () => void
+}
+
+function FileSlot({ id, accept, hint, file, choose }: {
+  id: 'installer' | 'manifest'
+  accept: string
+  hint: string
+  file?: File
+  choose: (files: FileList | null) => void
+}) {
+  const isPackage = id === 'installer'
+  const Icon = isPackage ? Package : FileJson
+  const title = isPackage ? '安装包' : '在线更新清单（含签名）'
+  return (
+    <label className="release-slot" htmlFor={id}>
+      <Icon size={21} aria-hidden />
+      <span><strong>{title}</strong><code>{file?.name ?? hint}</code></span>
+      <span>{file ? '更换' : '选择'}</span>
+      <input id={id} type="file" accept={accept} aria-label={title} onChange={event => {
+        choose(event.currentTarget.files)
+        event.currentTarget.value = ''
+      }} />
+    </label>
+  )
 }
 
 function Transfer({ progress }: { progress: UploadProgress }) {
   if (progress.phase === 'verify') {
     return <p role="status" className="transfer">传输完成，服务器正在验证发布内容…</p>
   }
+  if (progress.phase !== 'transfer') return null
   const percent = progress.total ? Math.min(100, Math.floor(progress.sent * 100 / progress.total)) : undefined
   return (
     <div className="transfer">
@@ -39,89 +53,141 @@ function Transfer({ progress }: { progress: UploadProgress }) {
   )
 }
 
-export function Publish({ busy, warning, error, close, publish, clearError, releases }: PublishProps) {
-  const [file, setFile] = useState<File>()
-  const [manifest, setManifest] = useState<Manifest>()
-  const [installer, setInstaller] = useState<File>()
-  const [invalid, setInvalid] = useState(false)
-  const [progress, setProgress] = useState<UploadProgress>()
+export function Publish({ target, busy, warning, error, close, publish, clearError, releases }: PublishProps) {
+  const platform = target && platforms[target]
+  const [files, setFiles] = useState<Selection>({})
+  const [inputs, setInputs] = useState<Record<string, string>>({})
+  const [invalid, setInvalid] = useState('')
+  const [checking, setChecking] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [progress, setProgress] = useState<Progress>({})
   const current = useRef<AbortController | null>(null)
   useEffect(() => () => current.current?.abort(), [])
 
-  useEffect(() => {
-    if (!file) return
-    let canceled = false
-    preview(file).then(
-      data => { if (!canceled) setManifest(data) },
-      () => { if (!canceled) setInvalid(true) },
-    )
-    return () => { canceled = true }
-  }, [file])
-
-  const platform = manifest && platforms[manifest.target]
-  const previous = releases.find(item => item.manifest.target === manifest?.target)
-  const conflict = manifest ? versionIssue(manifest, previous) : ''
-  let issue = invalid ? '请选择发布工具生成的签名 JSON 清单（最大 16 KiB）。' : conflict
-  if (!issue && installer && manifest && platform) {
-    if (!installer.name.toLowerCase().endsWith(platform.ext)) issue = '请选择 ' + platform.ext + ' 格式的安装包。'
-    else if (installer.size !== manifest.size) issue = '安装包大小与清单不符，请重新选择。'
+  async function choose(selection: FileList | null) {
+    if (!selection?.length || busy || current.current) return
+    clearError()
+    setInvalid('')
+    const controller = new AbortController()
+    current.current = controller
+    setChecking(true)
+    try {
+      const picked = await selectFiles([...selection], files, controller.signal, target)
+      setFiles({ ...files, ...picked })
+      const next = { ...progress }
+      for (const t of targets) if (picked[t]) delete next[t]
+      setProgress(next)
+    } catch (e) {
+      if (!controller.signal.aborted) setInvalid(e instanceof SyntaxError ? '无法解析 JSON，请选择签名清单。' : (e as Error).message)
+    } finally {
+      current.current = null
+      setChecking(false)
+    }
   }
-  const ready = manifest && !issue && (manifest.target === 'ios' || installer)
+
+  function remove(t: Target) {
+    clearError()
+    setInvalid('')
+    setFiles({ ...files, [t]: undefined })
+    setProgress({ ...progress, [t]: undefined })
+  }
+
+  const plan = releasePlan(files, releases, progress, inputs, !target)
+  const ready = plan.uploads.length > 0 && !checking && !invalid
+  const active = Object.values(progress).find(state => state?.phase === 'transfer' || state?.phase === 'verify')
+  const single = target && files[target]
+  const previous = releases.find(item => item.manifest.target === target)
+  const manifest = single?.manifest?.data
+  const expected = target ? releaseName(target, manifest?.version) : ''
+  const issue = invalid || (target && plan.rows[0]?.issue)
+  const picker = target ? '一起选择两个文件' : '选择多个文件'
+  const retry = plan.rows.some(row => row.state?.phase === 'failed' || row.state?.phase === 'done')
+
+  async function submit() {
+    if (current.current || !ready) return
+    const controller = new AbortController()
+    current.current = controller
+    try {
+      await publish({
+        kind: 'publish', uploads: plan.uploads, signal: controller.signal,
+        progress: (t, state) => setProgress(prev => ({ ...prev, [t]: state })),
+      })
+    } finally {
+      current.current = null
+    }
+  }
 
   return (
-    <Dialog warning={warning} title="发布客户端版本" busy={busy} close={close}>
-      <form onSubmit={async event => {
+    <Dialog warning={warning} title={platform ? `发布 ${platform.name} · ${platform.arch}` : '批量更新'} busy={busy} close={close}>
+      <form className="publish-form" data-batch={!target} onDragOver={event => {
         event.preventDefault()
-        if (current.current || !file || !ready) return
-        const files = new FormData()
-        files.append('manifest', file)
-        if (installer && manifest.target !== 'ios') files.append('package', installer)
-        const controller = new AbortController()
-        current.current = controller
-        setProgress({ phase: 'transfer', sent: 0 })
-        try {
-          await publish({ kind: 'publish', files, signal: controller.signal, progress: setProgress })
-        } finally {
-          current.current = null
-          setProgress(undefined)
-        }
+        if (!busy && !checking) setDragging(true)
+      }} onDragLeave={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false)
+      }} onDrop={event => {
+        event.preventDefault()
+        setDragging(false)
+        void choose(event.dataTransfer.files)
+      }} onSubmit={event => {
+        event.preventDefault()
+        void submit()
       }}>
-        <p className="dialog-text">每个平台只保留一个在架版本。请勿上传私钥或私密文件。</p>
-        <label htmlFor="manifest">签名清单 <small>JSON</small></label>
-        <input type="file" id="manifest" required disabled={busy} accept=".json,application/json"
-          onChange={e => {
-            setFile(e.target.files?.[0])
-            setInvalid(false)
-            setManifest(undefined)
-            setInstaller(undefined)
-            clearError()
-          }} />
-        {file && !manifest && !invalid && <p role="status">正在读取清单…</p>}
-        {manifest && platform && (
-          <div className="preview">
-            <strong>{platform.name} · {platform.arch} · v{manifest.version}</strong>
-            <p>{platform.ext ? bytes(manifest.size) : manifest.store}</p>
-            {previous && <p>{previous.live ? '当前在架' : '上次发布（已下架）'}：v{previous.manifest.version}</p>}
-            {manifest.notes && <p>{manifest.notes}</p>}
-          </div>
-        )}
-        {platform?.ext && (
-          <>
-            <label htmlFor="installer">安装包 <small>{platform.ext} · 最大 256 MiB</small></label>
-            <input type="file" id="installer" required disabled={busy || !!conflict} accept={platform.ext} onChange={e => {
-              setInstaller(e.target.files?.[0])
-              clearError()
-            }} />
-          </>
-        )}
-        {progress && <Transfer progress={progress} />}
-        <Message type="error">{issue || error}</Message>
+        <div className="release-versions">
+          {plan.fields.map(field => (
+            <label key={field.key} className="policy-field">
+              <strong>{field.label}</strong>
+              <input aria-label={field.label} name={field.key} placeholder="请输入版本号，例如 0.1.1"
+                required autoComplete="off" spellCheck={false} autoCapitalize="none"
+                disabled={busy || field.disabled} value={field.value} aria-invalid={!!field.issue}
+                onChange={event => {
+                  clearError()
+                  setInputs({ ...inputs, [field.key]: event.currentTarget.value })
+                }} />
+              {field.issue && <span className="issue" role="alert">{field.issue}</span>}
+            </label>
+          ))}
+        </div>
+        <fieldset className="release-picker" aria-label="发布文件" disabled={busy || checking} data-dragging={dragging}>
+          {(!platform || platform.ext) && (
+            <label className="release-both">
+              <UploadCloud size={20} aria-hidden />{picker}<span>或拖入此处</span>
+              {!target && <small>每个系统选择安装包和同名 .json 签名清单</small>}
+              <input type="file" multiple accept={[...(platform ? [platform.ext] : packageTypes), '.json'].join(',')}
+                aria-label={picker} onChange={event => {
+                  void choose(event.currentTarget.files)
+                  event.currentTarget.value = ''
+                }} />
+            </label>
+          )}
+          {platform ? <>
+            {platform.ext
+              ? <FileSlot id="installer" file={single?.installer} choose={choose} hint={expected} accept={platform.ext} />
+              : <p className="dialog-text">上传包含 App Store 或 TestFlight 链接的签名清单。</p>}
+            <FileSlot id="manifest" file={single?.manifest?.file} choose={choose}
+              hint={(single?.installer?.name ?? expected) + '.json'} accept=".json,application/json" />
+          </> : <BatchQueue rows={plan.rows} remove={remove} />}
+        </fieldset>
+        <div className="release-check" role="status">
+          {previous && <span>{previous.live ? '当前' : '已下架'} v{previous.manifest.version}</span>}
+          {checking ? '正在核对文件…' : issue ? <strong className="issue">{issue}</strong>
+            : manifest ? <strong>{!plan.rows[0]?.missing && <CheckCircle2 size={15} aria-hidden />}v{manifest.version}
+              {platform?.ext ? ` · ${bytes(manifest.size)} · ${plan.rows[0]?.missing || '文件匹配'}` : ' · 商店更新'}</strong>
+            : single?.installer ? '待选择在线更新清单' : null}
+        </div>
+        {manifest && !issue && (manifest.store || manifest.notes) && <div className="release-preview">
+          {manifest.store && <p>{manifest.store}</p>}
+          {manifest.notes && <p>{manifest.notes}</p>}
+        </div>}
+        {active && <Transfer progress={active} />}
+        <Message type="error">{error}</Message>
         <div className="dialog-actions">
+          {(!target || previous?.live) && <small>发布成功后自动删除该系统的旧版文件。</small>}
           {busy
-            ? <Button onClick={() => current.current?.abort()} disabled={progress?.phase !== 'transfer'}>停止上传</Button>
+            ? <Button onClick={() => current.current?.abort()} disabled={active?.phase !== 'transfer'}>停止上传</Button>
             : <Button onClick={close}>取消</Button>}
           <Button type="submit" variant="primary" disabled={!ready} busy={busy}>
-            {!busy ? '验证并发布' : progress?.phase === 'verify' ? '正在验证…' : '正在上传…'}
+            {busy ? active?.phase === 'verify' ? '正在验证…' : '正在上传…'
+              : target ? '验证并发布' : retry ? '重试未发布项' : '批量发布'}
           </Button>
         </div>
       </form>

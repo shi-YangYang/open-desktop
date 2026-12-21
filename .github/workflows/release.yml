@@ -114,14 +114,20 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          files=(SHA256SUMS)
+          files=()
           for file in "$VERSION-windows-amd64.exe" "$VERSION-darwin-arm64.dmg" \
                       "$VERSION-linux-amd64.deb" \
                       "$ANDROID_VERSION-android-arm64.apk"; do
-            files+=("open-desktop-$file" "open-desktop-$file.json")
+            package="open-desktop-$file"
+            test -s "$package"
+            test -s "$package.json"
+            checksum=$(sha256sum "$package" | cut -d' ' -f1)
+            jq -e --arg hash "$checksum" '.sha256 == $hash' "$package.json" >/dev/null || {
+              echo "::error::$package 与签名更新清单不匹配"
+              exit 1
+            }
+            files+=("$package" "$package.json")
           done
-          for file in "${files[@]}"; do test -s "$file"; done
-          sha256sum --check SHA256SUMS
 
           # Do not reuse an existing tag or overwrite another draft.
           tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')

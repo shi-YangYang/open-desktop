@@ -227,7 +227,6 @@ func (g *gateway) bind(r *http.Request, in deviceInput, login [32]byte, scope st
 		}
 		now := time.Now()
 		d.entries[v.ID] = &deviceEntry{deviceRecord: v, seen: [2]time.Time{now, now}}
-		g.history.add(auditEvent{Actor: "peers", Action: "bind", Binding: v.ID, Room: p.id})
 		reg.complete = true
 		close(reg.ready)
 	}

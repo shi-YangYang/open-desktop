@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -190,10 +191,39 @@ func (r *repository) publish(ctx context.Context, m update.Manifest, tmp string)
 		}
 		return e
 	}
-	if old.Live && old.Manifest.Size > 0 && !shared {
-		os.Remove(r.object(old.Manifest))
+	if m.Size > 0 {
+		r.prunePackages(m)
 	}
 	return nil
+}
+
+// Called under the publication lock, only after the new index is committed.
+// Sweep only this target's content objects, including leftovers from a previous
+// interrupted cleanup. A new version may still reference exactly the same bytes.
+func (r *repository) prunePackages(current update.Manifest) {
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		log.Printf("release cleanup: %v", err)
+		return
+	}
+	keep := filepath.Base(r.object(current))
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == keep || !entry.Type().IsRegular() {
+			continue
+		}
+		suffix, ok := strings.CutPrefix(name, current.Target+"-")
+		if !ok {
+			continue
+		}
+		sum, ok := strings.CutSuffix(suffix, ".bin")
+		if !ok || len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "" {
+			continue
+		}
+		if err := os.Remove(filepath.Join(r.dir, name)); err != nil && !os.IsNotExist(err) {
+			log.Printf("release cleanup: %v", err)
+		}
+	}
 }
 
 func (r *repository) withdraw(target, version string) error {

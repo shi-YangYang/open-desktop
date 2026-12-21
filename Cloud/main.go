@@ -23,7 +23,6 @@ type gateway struct {
 	login            logins
 	registry         directory
 	accessPolicy     accessPolicy
-	history          auditBook
 	toViewer, toHost atomic.Uint64
 	mu               sync.Mutex
 	draining         bool
@@ -67,7 +66,6 @@ func (g *gateway) handler() http.Handler {
 		g.inFlight.Add(1)
 		g.mu.Unlock()
 		defer g.inFlight.Done()
-		defer g.history.flush()
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -81,7 +79,6 @@ func (g *gateway) shutdown(ctx context.Context, server *http.Server) error {
 		g.remove(p)
 	}
 	g.mu.Unlock()
-	g.history.flush()
 	err := server.Shutdown(ctx)
 	if err != nil {
 		_ = server.Close()

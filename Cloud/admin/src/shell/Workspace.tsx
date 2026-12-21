@@ -1,11 +1,10 @@
 import { useLayoutEffect, useState } from 'react'
-import { Clock3, Plus, RefreshCw } from 'lucide-react'
+import { Clock3, RefreshCw } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { activePage, views } from './navigation'
 import { ConfirmLogin, LoginPolicy } from '../settings/LoginPolicy'
 import { AccessDialog, Devices } from '../enterprise/Devices'
-import { Audit } from '../enterprise/Audit'
-import type { AccessChange, Command, LoginChange, Removal } from '../model'
+import type { AccessChange, Command, LoginChange, Removal, Target } from '../model'
 import type { Dashboard, useAdmin } from '../useAdmin'
 import { Button, message, Message, Spinner, Status } from '@ui'
 import { Metrics } from '../overview/Metrics'
@@ -16,7 +15,7 @@ import { Confirm } from '../Confirm'
 import { Releases } from '../releases/Releases'
 import { Publish } from '../releases/Publish'
 
-type Panel = AccessChange | Removal | LoginChange | { kind: 'publish' }
+type Panel = AccessChange | Removal | LoginChange | { kind: 'publish'; target?: Target }
 type WorkspaceProps = ReturnType<typeof useAdmin> & { screen: Dashboard }
 
 const notices = { access: '接入范围已更新', policy: '设备权限已保存', revoke: '绑定已解除', dingtalk: '登录设置已保存', end: '会话已结束', withdraw: '版本已下架', publish: '新版本已发布' }
@@ -31,7 +30,7 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
 
   const { data, samples, syncError } = screen
   const overview = view === 'overview'
-  const missing = view === 'devices' && !data.directory || view === 'audit' && !data.audit
+  const missing = view === 'devices' && !data.directory
 
   function show(panel?: Panel) {
     clearError()
@@ -41,7 +40,8 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
   async function apply(action: Exclude<Command, { kind: 'login' | 'logout' }>) {
     if (await submit(action)) {
       setDialog(undefined)
-      message.success(notices[action.kind])
+      message.success(action.kind === 'publish' && action.uploads.length > 1
+        ? `已发布 ${action.uploads.length} 个系统的新版本` : notices[action.kind])
     }
   }
 
@@ -67,11 +67,6 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
             >
               {!refreshing && <RefreshCw aria-hidden size={16} />}
             </Button>
-            {view === 'releases' && (
-              <Button variant="primary" id="add" onClick={() => show({ kind: 'publish' })}>
-                <Plus size={17} aria-hidden />发布版本
-              </Button>
-            )}
           </div>
         </header>
         {!dialog && warning && <Message type="warning">{warning}</Message>}
@@ -93,18 +88,18 @@ export function Workspace({ screen, view, submit, reload, refreshing, busy, erro
         {view === 'devices' && data.directory && (
           <Devices directory={data.directory} review={show} stale={!!syncError} />
         )}
-        {view === 'audit' && data.audit && <Audit log={data.audit} />}
         {view === 'settings' && (
           <LoginPolicy key={data.dingtalk.revision} data={data.dingtalk} review={action => {
             if (action.enabled || data.dingtalk.enabled) show(action)
             else void apply(action)
           }} />
         )}
-        {view === 'releases' && <Releases data={data} withdraw={show} />}
+        {view === 'releases' && <Releases data={data} withdraw={show}
+          publish={target => show({ kind: 'publish', target })} />}
         {(overview || view === 'sessions') && <Sessions sessions={data.sessions} recent={overview} onEnd={id => show({ kind: 'end', id })} />}
       </main>
       {dialog && (dialog.kind === 'publish'
-        ? <Publish {...dialogProps} releases={data.releases} clearError={clearError} publish={apply} />
+        ? <Publish {...dialogProps} target={dialog.target} releases={data.releases} clearError={clearError} publish={apply} />
         : dialog.kind === 'dingtalk'
           ? <ConfirmLogin {...dialogProps} action={dialog} active={data.dingtalk.enabled}
               changed={dialog.revision !== data.dingtalk.revision} proceed={() => apply(dialog)} />

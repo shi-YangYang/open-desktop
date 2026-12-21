@@ -1,12 +1,13 @@
 export const platforms = {
-  'darwin-arm64': { name: 'macOS', arch: 'Apple 芯片', ext: '.dmg' },
   'windows-amd64': { name: 'Windows', arch: 'x64', ext: '.exe' },
+  'darwin-arm64': { name: 'macOS', arch: 'Apple 芯片', ext: '.dmg' },
   'linux-amd64': { name: 'Ubuntu', arch: 'x64', ext: '.deb' },
   'android-arm64': { name: 'Android', arch: 'ARM64', ext: '.apk' },
   ios: { name: 'iOS', arch: 'App Store / TestFlight', ext: '' },
 } as const
 
 export type Target = keyof typeof platforms
+export const targets = Object.keys(platforms) as Target[]
 
 export interface Manifest {
   product: string
@@ -14,6 +15,7 @@ export interface Manifest {
   version: string
   notes?: string
   size: number
+  sha256: string
   store?: string
   signature: string
 }
@@ -93,29 +95,8 @@ export type AccessChange =
   | { kind: 'access'; revision: number; boundOnly: boolean }
   | { kind: 'policy' | 'revoke'; device: Binding }
 
-export interface AuditEvent {
-  id: number
-  at: string
-  action: string
-  actor: string
-  tag?: string
-  binding?: string
-  room?: string
-  reported?: boolean
-  rights?: Rights
-  hours?: number
-  release?: string
-}
-
-export interface HistoryPage {
-  events: AuditEvent[]
-  limit: number
-  writeError: boolean
-}
-
 export interface Overview extends Traffic {
   directory?: Directory
-  audit?: HistoryPage
   dingtalk: DingTalk
   adminExpiresAt: string
   started: string
@@ -133,12 +114,21 @@ export type Removal =
 export type UploadProgress =
   | { phase: 'transfer'; sent: number; total?: number }
   | { phase: 'verify' }
+  | { phase: 'done' }
+  | { phase: 'failed'; reason: string }
+
+export interface ReleaseUpload {
+  target: Target
+  version: string
+  manifest: File
+  installer?: File
+}
 
 export interface PublishJob {
   kind: 'publish'
-  files: FormData
+  uploads: ReleaseUpload[]
   signal: AbortSignal
-  progress: (state: UploadProgress) => void
+  progress: (target: Target, state: UploadProgress) => void
 }
 
 export type Command =

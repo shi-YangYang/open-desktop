@@ -77,35 +77,6 @@ dialog::backdrop { background: #081b386b; backdrop-filter: blur(3px); }
 .transfer strong { color: var(--primary); }
 .transfer progress { width: 100%; height: 8px; accent-color: var(--primary); }
 dialog label { margin-top: var(--gap); }
-dialog input[type="file"] {
-  display: block;
-  width: 100%;
-  font-size: var(--sm);
-  color: var(--muted);
-  cursor: pointer;
-  border: 1px dashed #b3c6d7;
-  border-radius: var(--small-radius);
-  padding: 11px;
-}
-dialog input::file-selector-button {
-  margin-right: var(--space);
-  padding: 6px 12px;
-  color: var(--primary-strong);
-  background: var(--ice);
-  border-radius: 7px;
-  border: 0;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-.preview {
-  margin-top: var(--space);
-  background: var(--hover);
-  padding: var(--space);
-  font-size: var(--sm);
-  border-radius: var(--small-radius);
-}
-.preview p { margin-top: 4px; white-space: pre-wrap; }
 @media (max-width: 720px) {
   .button.remove { min-height: 40px; padding: 6px 12px; }
 }
