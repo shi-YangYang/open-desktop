@@ -26,7 +26,10 @@ type ubuntuDesktop struct {
 func (d *ubuntuDesktop) canControl() bool { return d.input }
 
 func (d *ubuntuDesktop) ready() error {
-	_, err := d.ui.Request("unlocked", nil)
+	reply, err := d.ui.Request("unlocked", nil)
+	if reply.Locked {
+		return errDesktopLocked
+	}
 	return err
 }
 

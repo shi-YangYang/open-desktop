@@ -1,5 +1,6 @@
 """A fresh desktop portal session for each authenticated share."""
 
+import os
 import gi
 gi.require_version("Xdp", "1.0")
 from gi.repository import Gio, GLib, Xdp
@@ -9,6 +10,8 @@ class LockState:
     """Listen for an immediate lock; independently re-check it on the Go timer."""
     def __init__(self, on_lock):
         self.on_lock = on_lock
+        self.same_user_lock = False
+        self.session_id = None
         self.unlocked = False
         self.screen = None
         self.login = None
@@ -34,6 +37,7 @@ class LockState:
             self.on_lock()
 
     def check(self):
+        self.same_user_lock = False
         unlocked = None
         if self.screen:
             try:
@@ -50,10 +54,17 @@ class LockState:
                     "org.freedesktop.DBus.Properties", "GetAll",
                     GLib.Variant("(s)", ("org.freedesktop.login1.Session",)),
                     GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NO_AUTO_START, 500).unpack()[0]
-                unlocked = (unlocked is not False and props.get("Active") and not props.get("LockedHint", True))
+                owner = props.get("User", (None,))[0]
+                session_id = props.get("Id")
+                current = bool(session_id) and props.get("Active") is True and owner == os.getuid()
+                if current and self.session_id is None:
+                    self.session_id = session_id
+                current = current and session_id == self.session_id
+                self.same_user_lock = current and (unlocked is False or props.get("LockedHint") is True)
+                unlocked = current and unlocked is not False and props.get("LockedHint") is False
             except GLib.Error:
-                pass
-        if not unlocked:
+                unlocked = False
+        if not self.login or not unlocked:
             self.lock()
             return False
         self.unlocked = True
@@ -68,6 +79,7 @@ class Portal:
         self.pending = None
         self.peer = None
         self.sources = {}
+        self.wake_pending = False
         self.lock = LockState(self.locked)
         self.video = Video()
         self.portal = Xdp.Portal.new()
@@ -145,6 +157,7 @@ class Portal:
                     failed("系统未提供可用的屏幕，请重新选择显示器。")
                     return
                 self.pending = None
+                self.wake_pending = True
                 self.peer = PeerInput(session) if interactive else None
                 reply(Displays=screens, Video=self.video.avc, Control=interactive)
             except GLib.Error:
@@ -174,9 +187,28 @@ class Portal:
                 Xdp.OutputType.MONITOR | Xdp.OutputType.WINDOW, Xdp.ScreencastFlags.MULTIPLE,
                 Xdp.CursorMode.EMBEDDED, Xdp.PersistMode.NONE, None, self.pending, created, None)
 
+    def wake_display(self):
+        # Mutter exposes transient output power, not the login or idle policy.
+        # Only a verified peer requesting its first permitted frame gets here.
+        bus = self.lock.screen
+        if not bus:
+            return
+        interface = "org.gnome.Mutter.DisplayConfig"
+        props = (interface, "/org/gnome/Mutter/DisplayConfig", "org.freedesktop.DBus.Properties")
+        flags = Gio.DBusCallFlags.NO_AUTO_START
+        try:
+            mode = bus.call_sync(*props, "Get", GLib.Variant("(ss)", (interface, "PowerSaveMode")),
+                                 GLib.VariantType("(v)"), flags, 200).unpack()[0]
+            if mode in (1, 2, 3):
+                value = GLib.Variant("(ssv)", (interface, "PowerSaveMode", GLib.Variant("i", 0)))
+                bus.call_sync(*props, "Set", value, None, flags, 200)
+        except GLib.Error:
+            pass  # Unsupported compositor: keep the authorized stream usable.
+
     def dispatch(self, op, arg, reply):
         if op == "unlocked":
-            reply(Error="" if self.lock.check() else "桌面已锁定或无法确认当前会话。")
+            ready = self.lock.check()
+            reply(Locked=self.lock.same_user_lock, Error="" if ready else "桌面已锁定或无法确认当前会话。")
         elif op == "begin":
             self.begin(arg, reply)
         elif op in ("reset", "end"):
@@ -188,6 +220,9 @@ class Portal:
               self.session.get_session_state() != Xdp.SessionState.ACTIVE):
             reply(Error="屏幕授权已结束。")
         elif op == "frame":
+            if self.wake_pending:
+                self.wake_pending = False
+                self.wake_display()
             self.video.frame(self.session, arg, reply)
         elif op == "input" and self.peer:
             try:

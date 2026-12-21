@@ -23,8 +23,10 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
   const slim = compact || !!recent;
   const number = value.replace(/\s/g, '');
   const validNumber = /^[1-9][0-9]{8}$/.test(number);
-  const returning = validNumber && !state.stale && state.devices.find(row =>
-    row.number === number && row.enabled && row.online && !row.connected && row.canReturn && !row.needsCode);
+  const known = !linkMode && validNumber && !state.stale ? state.devices.find(row =>
+    row.number === number && row.enabled && row.online && !row.connected) : undefined;
+  const hostLocked = known?.hostLocked;
+  const returning = known?.canReturn && !known.needsCode && !hostLocked ? known : undefined;
   const error = linkMode ? (completeInvitation(value) ? '' : '请粘贴完整配对链接。')
     : !validNumber ? '请输入 9 位设备代码。'
     : (!password && returning || /^[0-9]{4,8}$/.test(password)) ? '' : '请输入 4～8 位数字连接密码。';
@@ -44,6 +46,7 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
     requestAnimationFrame(() => input.current?.focus());
   }
   function connect() {
+    if (hostLocked) return;
     if (error) {
       setSubmitted(true);
       if (validNumber && !linkMode) pin.current?.focus();
@@ -126,7 +129,7 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
           </View>
           {!linkMode && <View style={[s.entry, focus === 'password' && s.focused, submitted && !!error && validNumber && s.invalid]}>
             <LockKeyhole color={muted} size={21}/>
-            <TextInput ref={pin} accessibilityLabel="连接密码" placeholder={returning ? '免验证，可留空' : '4～8 位连接密码'}
+            <TextInput ref={pin} accessibilityLabel="连接密码" editable={!hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '4～8 位连接密码'}
               placeholderTextColor="#7586A0" secureTextEntry keyboardType="number-pad" autoComplete="off"
               importantForAutofill="no" maxLength={12} returnKeyType="go" value={password}
               onFocus={() => setFocus('password')} onBlur={() => setFocus(undefined)}
@@ -134,7 +137,7 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
               style={[ui.textInput, s.entryText]}/>
           </View>}
           {submitted && !!error && <Text style={s.error} accessibilityLiveRegion="polite">{error}</Text>}
-          <Primary title="连接" icon={ArrowRight} onPress={connect} disabled={!value.trim()}/>
+          <Primary title={hostLocked ? '等待解锁' : '连接'} icon={ArrowRight} onPress={connect} disabled={!value.trim() || hostLocked}/>
         </View>
       </View>
       <View style={split && {flex:1}}>

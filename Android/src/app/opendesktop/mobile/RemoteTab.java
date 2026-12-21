@@ -45,8 +45,8 @@ final class RemoteTab {
     private final TrendPanel trend;
     final LinearLayout remote;
     private PictureSource[] choices={PictureSource.MAIN};
-    private boolean online,resumeAfterList;
-    private LinearLayout problem;
+    private boolean online,resumeAfterList,desktopLocked;
+    private LinearLayout problem,recovery;
     private TextView reason;
     private Button retry;
     private final RemoteAudio audio=new RemoteAudio();
@@ -85,7 +85,7 @@ final class RemoteTab {
         reason.setMaxLines(4);
         reason.setGravity(Gravity.CENTER);
         problem.addView(reason);
-        LinearLayout recovery=new LinearLayout(host);
+        recovery=new LinearLayout(host);
         retry=button("重试画面",v->select(target));
         recovery.addView(retry);
         recovery.addView(button("选择画面",v->choose()));
@@ -117,7 +117,7 @@ final class RemoteTab {
     JSONObject snapshot() throws JSONException {
         JSONObject state=new JSONObject()
             .put("id",id).put("title",tabName()).put("status",status)
-            .put("online",online).put("frame",current!=null).put("readOnly",readOnly)
+            .put("online",online).put("locked",desktopLocked).put("frame",current!=null).put("readOnly",readOnly)
             .put("paused",inputPaused).put("focused",focused).put("rightClick",fingers.rightClick())
             .put("metrics",trend.metrics).put("detail",true).put("warning",trend.warning)
             .put("sound",canSound).put("playing",audio.enabled()).put("quality",canTune)
@@ -282,9 +282,18 @@ final class RemoteTab {
                         connected();
                         updateInput();
                     });
-                }else if(kind.equals("offline")){
+                }else if(kind.equals("locked")||kind.equals("offline")){
                     decoder.close();pending.clear();
-                    ui(epoch,()->{offline();status(body);});
+                    ui(epoch,()->{
+                        offline();
+                        desktopLocked=kind.equals("locked");
+                        if(desktopLocked){
+                            reason.setText(body);
+                            recovery.setVisibility(View.GONE);
+                            problem.setVisibility(View.VISIBLE);
+                        }
+                        status(desktopLocked?"连接已保留":body);
+                    });
                 }else if(kind.equals("stats")){
                     JSONObject sample=new JSONObject(body);
                     ui(epoch,()->{
@@ -421,6 +430,9 @@ final class RemoteTab {
         fit();showPictureStatus();
     }
     private void connected(){
+        desktopLocked=false;
+        problem.setVisibility(View.GONE);
+        recovery.setVisibility(View.VISIBLE);
         trend.connected();
         online=true;
         host.changed();
@@ -439,6 +451,7 @@ final class RemoteTab {
         host.changed();
     }
     private void offline(){
+        desktopLocked=false;
         canSuspend=false;
         files.reset();
         clipboard.reset();

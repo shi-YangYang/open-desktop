@@ -6,16 +6,46 @@
 #endif
 #include <string.h>
 
+#if TARGET_OS_OSX
+// Updating a file-keychain item can succeed even if the new binary cannot
+// read it. Keep each ad hoc build's credentials in its own ACL-protected
+// account. A signed release from the same team can keep its account on update.
+static NSString *loginScope(void) {
+    static NSString *scope;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SecCodeRef code = NULL;
+        if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess) return;
+        CFDictionaryRef details = NULL;
+        OSStatus status = SecCodeCopySigningInformation(code, kSecCSDefaultFlags, &details);
+        CFRelease(code);
+        if (status != errSecSuccess || !details) return;
+        NSDictionary *info = (NSDictionary *)details;
+        NSString *team = info[(id)kSecCodeInfoTeamIdentifier];
+        NSData *hash = info[(id)kSecCodeInfoUnique];
+        scope = [(team.length ? team : [hash base64EncodedStringWithOptions:0]) copy];
+        CFRelease(details);
+    });
+    return scope;
+}
+#endif
+
 // Login, host identity and device bindings all use this path. A locked vault
 // or a changed app signature must not open a password dialog in the background.
 static void withLoginItem(const char *key, void (^use)(NSMutableDictionary *)) {
     @autoreleasepool {
         NSString *app = NSBundle.mainBundle.bundleIdentifier;
         if (!app.length) return;
+        NSString *account = [NSString stringWithUTF8String:key];
+#if TARGET_OS_OSX
+        NSString *scope = loginScope();
+        if (!scope.length) return;
+        account = [NSString stringWithFormat:@"%@.%@", account, scope];
+#endif
         NSMutableDictionary *query = [NSMutableDictionary dictionaryWithDictionary:@{
             (id)kSecClass: (id)kSecClassGenericPassword,
             (id)kSecAttrService: [app stringByAppendingString:@".login"],
-            (id)kSecAttrAccount: [NSString stringWithUTF8String:key]
+            (id)kSecAttrAccount: account
         }];
 #if TARGET_OS_OSX
         // The desktop distribution uses the file-based login keychain. Its

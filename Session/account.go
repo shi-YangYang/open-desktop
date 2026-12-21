@@ -36,6 +36,8 @@ type Account struct {
 	expires                 time.Time
 	retrying                bool
 	arms                    map[string]approval
+	desktopState            string // protected by mu; never persisted
+	desktopCycle            uint64
 }
 
 // Set by the client build scripts, not by the end user's environment.
@@ -151,6 +153,8 @@ func loginServer(input string) (string, error) {
 
 func (a *Account) reset(reason string) {
 	a.arms = nil
+	a.desktopCycle++
+	a.desktopState = ""
 	if a.cancel != nil {
 		a.cancel()
 	}

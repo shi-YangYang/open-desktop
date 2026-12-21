@@ -31,6 +31,7 @@ type Display struct {
 
 type Reply struct {
 	Pinned       bool
+	Locked       bool
 	ID           uint64
 	Event, Error string
 	Scope        int64

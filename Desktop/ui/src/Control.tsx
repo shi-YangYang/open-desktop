@@ -27,8 +27,10 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
   const [destination, setDestination] = useState('')
   const number = destination.replace(/\s/g, '')
   const linkMode = /[^0-9]/.test(number)
-  const returning = number && devices.find(d => d.role === 'viewer' && d.number === number && d.canReturn &&
-    d.rights.enabled && d.hostOnline && !d.connected && !d.needsCode)
+  const known = number ? devices.find(d => d.role === 'viewer' && d.number === number &&
+    d.rights.enabled && d.hostOnline && !d.connected) : undefined
+  const hostLocked = known?.hostLocked
+  const returning = known?.canReturn && !known.needsCode && !hostLocked ? known : undefined
   const surfaces = useRef<HTMLDivElement>(null)
   const [tabs, setTabs] = useState<Tab[]>([])
   const [active, setActive] = useState<number>()
@@ -130,7 +132,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     </div>
     <form id="control-launch" hidden={active !== undefined} onSubmit={event => {
       event.preventDefault()
-      if (!canOpen || active !== undefined) return
+      if (!canOpen || hostLocked || active !== undefined) return
       const bindName = computer.name.trim() || computer.placeholder
       if (linkMode) {
         if (!destination.trim().startsWith('spark-sharkode://')) {
@@ -174,10 +176,10 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
           {!linkMode && <div className="field">
             <svg className="icon" aria-hidden><use href="#lock" /></svg>
             <input ref={passwordField} id="control-password" type="password" aria-label="连接密码" inputMode="numeric"
-              placeholder={returning ? '免验证，可留空' : '连接密码'} autoComplete="off" />
+              disabled={hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '连接密码'} autoComplete="off" />
           </div>}
         </div>
-        <button id="connect-peer" disabled={!canOpen}>连接<svg className="icon" aria-hidden><use href="#arrow" /></svg></button>
+        <button id="connect-peer" disabled={!canOpen || hostLocked}>{hostLocked ? '等待解锁' : '连接'}<svg className="icon" aria-hidden><use href="#arrow" /></svg></button>
       </div>
     </form>
     <div id="viewers" ref={surfaces} />

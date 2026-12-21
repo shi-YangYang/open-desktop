@@ -123,7 +123,7 @@ final class PhoneClient: ObservableObject {
             data["session"] = selected?.describe()
             data["devices"] = directory.rows.filter { !$0.localHost }.map { row -> [String:Any] in
                 ["id":row.id, "name":row.name, "number":row.number ?? "", "enabled":row.rights.enabled, "online":row.online,
-                 "connected":row.connected == true, "control":row.rights.control,
+                 "connected":row.connected == true, "control":row.rights.control, "hostLocked":row.hostLocked == true,
                  "needsCode":row.needsCode == true, "canReturn":row.returning]
             }
             data["stale"] = !directory.message.isEmpty
@@ -206,7 +206,7 @@ final class PhoneClient: ObservableObject {
             guard let row = directory.rows.first(where: { !$0.localHost && $0.id == id }) else { return }
             if op == "disconnect" { directory.change("disconnect",row) }
             else if op == "forget" { removal = row }
-            else if row.online, row.rights.enabled, row.connected != true, directory.message.isEmpty {
+            else if row.online, row.rights.enabled, row.connected != true, row.hostLocked != true, directory.message.isEmpty {
                 if row.needsCode == true { verification = row }
                 else { connect("",device:row) }
             }
@@ -246,7 +246,7 @@ final class PhoneClient: ObservableObject {
     func verify(_ row: DeviceRow, code: String) {
         guard let latest = directory.rows.first(where: { $0.id == row.id && !$0.localHost }),
               directory.message.isEmpty, latest.online, latest.rights.enabled,
-              latest.connected != true, latest.needsCode == true else {
+              latest.connected != true, latest.hostLocked != true, latest.needsCode == true else {
             message = "设备状态已变更，请重新连接。"
             changed()
             return

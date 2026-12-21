@@ -49,7 +49,7 @@ func (g *gateway) renewApproval(r *http.Request, in enrollment) bool {
 	}
 	e := g.registry.entries[p.approvalDevice()]
 	if e == nil || !e.rights().Allows("unattended") || e.Scope != g.scope() ||
-		!e.arm.renewable || e.arm.login != p.hostLogin || !now.Before(e.arm.until) ||
+		!e.arm.renewable || e.arm.locked || e.arm.login != p.hostLogin || !now.Before(e.arm.until) ||
 		p.approvalProof != e.arm.proof || !matches(e.arm.proof, in.Secret) {
 		return false
 	}

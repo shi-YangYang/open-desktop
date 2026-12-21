@@ -5,7 +5,7 @@ import { command } from './native'
 
 export type Device = {
   id: string; number?: string; host: string; viewer: string; role: 'host' | 'viewer'
-  hostOnline: boolean; viewerOnline: boolean; connected?: boolean
+  hostOnline: boolean; viewerOnline: boolean; connected?: boolean; hostLocked?: boolean
   request?: string; verified?: boolean; needsCode?: boolean; canReturn?: boolean
   trustedUntil?: number; renewable?: boolean
   rights: Record<'enabled' | 'control' | 'clipboard' | 'files' | 'sound' | 'unattended', boolean>
@@ -58,7 +58,7 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
   const { enabled, control, clipboard, files, unattended: reconnect } = row.rights
   const [sound, setSound] = useState(false)
   const returning = host(row) ? trusted(row) : row.canReturn
-  const bits = [!enabled ? '已停用' : row.connected ? '已连接' : online(row) ? '在线' : '离线']
+  const bits = [!enabled ? '已停用' : row.connected ? '已连接' : row.hostLocked ? '已锁屏，解锁后可连接' : online(row) ? '在线' : '离线']
   if (enabled && !control) bits.push('仅查看')
   if (enabled && returning) bits.push(host(row) && !row.renewable ? '固定期限' : '心跳续期')
   const grants = [clipboard && '同步新复制的文本', files && '传文件需确认'].filter(Boolean)
@@ -67,8 +67,8 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
     <span className={'device-status' + (enabled && (online(row) || row.connected) ? ' online' : '')}
       title={trusted(row) ? '免验证码至 ' + expiry.format(row.trustedUntil! * 1000) : undefined}>{bits.join(' · ')}</span>
     <div className="tools">
-      {!host(row) && !row.connected && <button disabled={busy || !enabled || !online(row) || !canView} onClick={connect}>连接</button>}
-      {returning || row.connected
+      {!host(row) && !row.connected && <button disabled={busy || !enabled || !online(row) || row.hostLocked || !canView} onClick={connect}>连接</button>}
+      {returning || row.hostLocked || row.connected
         ? <button className="light disconnect" title="停止心跳续期，下次连接需要验证码" disabled={busy} onClick={() => act('disconnect', row)}>断开连接</button>
         : host(row) && enabled && row.needsCode && !row.request &&
           <button className="light" disabled={busy || locked} onClick={() => act('code', row)}>查看验证码</button>}
@@ -163,7 +163,7 @@ export function Devices({ rows, setRows, local, visible, locked, canView, open, 
         await act(verified(auto) ? 'verified' : 'automatic', auto)
       } else if (connect && canView) {
         const row = list.find(d => d.id === connect)
-        if (!row || row.connected || !row.hostOnline || !row.rights.enabled) return
+        if (!row || row.connected || row.hostLocked || !row.hostOnline || !row.rights.enabled) return
         if (row.needsCode) setCode({ row })
         else open({ device: row.id }, row.host)
       }

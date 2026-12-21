@@ -130,7 +130,7 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, origin, route string) {
 			event := l.Next()
 			if event != nil {
 				switch event.Kind {
-				case "offline", "ended":
+				case "locked", "offline", "ended":
 					canClip.Store(false)
 					p.clip.disable(l)
 				case "aux":

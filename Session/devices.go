@@ -26,6 +26,14 @@ type deviceIdentity struct {
 	Secret  string `json:"secret"`
 	Role    string `json:"role"`
 }
+
+// Keep the body compatible with relays that reject unknown JSON fields.
+// A lock is metadata, not a replacement for a device or approval proof.
+type devicePresence struct {
+	Proofs []map[string]string `json:"proofs"`
+	state  string
+}
+
 type deviceAccess struct {
 	permission
 	endpoint string
@@ -160,14 +168,24 @@ func (a *Account) Devices() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	a.mu.Lock()
 	if len(d.devices) == 0 {
+		if a.desktopState == devicepolicy.DesktopResumed {
+			a.desktopState = ""
+		}
+		a.mu.Unlock()
 		return "[]", nil
 	}
-	proofs := make([]map[string]string, 0, len(d.devices))
+	cycle := a.desktopCycle
+	presence := devicePresence{state: a.desktopState}
 	for _, v := range d.devices {
-		arm := a.approvalFor(v.ID)
-		proofs = append(proofs, map[string]string{"id": v.ID, "token": v.Token, "approval": arm.proof})
+		proof := ""
+		if presence.state != devicepolicy.DesktopLocked {
+			proof = a.validApproval(v.ID).proof
+		}
+		presence.Proofs = append(presence.Proofs, map[string]string{"id": v.ID, "token": v.Token, "approval": proof})
 	}
+	a.mu.Unlock()
 	var rows []struct {
 		Connected    bool                `json:"connected,omitempty"`
 		Number       string              `json:"number,omitempty"`
@@ -182,10 +200,11 @@ func (a *Account) Devices() (string, error) {
 		NeedsCode    bool                `json:"needsCode,omitempty"`
 		TrustedUntil int64               `json:"trustedUntil,omitempty"`
 		Renewable    bool                `json:"renewable,omitempty"`
+		HostLocked   bool                `json:"hostLocked,omitempty"`
 		HostOnline   bool                `json:"hostOnline"`
 		ViewerOnline bool                `json:"viewerOnline"`
 	}
-	err = enroll(d.ctx, d.endpoint, "presence", "", d.token, map[string]any{"proofs": proofs}, &rows)
+	err = enroll(d.ctx, d.endpoint, "presence", "", d.token, presence, &rows)
 	if err != nil {
 		return "", err
 	}
@@ -194,6 +213,42 @@ func (a *Account) Devices() (string, error) {
 	}
 	seen := map[string]bool{}
 	for i, v := range rows {
+		own, err := d.lookup(v.ID)
+		if err != nil || v.Role != own.Role || seen[v.ID] {
+			return "", invalidResponse
+		}
+		rows[i].Number = own.Number
+		seen[v.ID] = true
+		// Old relays ignore the header. Never accept a queued request that
+		// predates the unlock, even if a pre-lock poll completes late.
+		if v.Role == "host" && v.Request != "" && presence.state != "" {
+			_, err = a.AnswerDevice(v.ID, v.Request, false)
+			if err != nil && !errors.Is(err, expired) {
+				return "", err
+			}
+			rows[i].Request, rows[i].Verified = "", false
+		}
+	}
+	a.mu.Lock()
+	if cycle == a.desktopCycle && presence.state == devicepolicy.DesktopResumed && a.desktopState == presence.state {
+		// The server only returns TrustedUntil for the matching host proof.
+		// A cached device row or a poll from before the lock cannot resume it.
+		for _, row := range rows {
+			if row.Role == "host" && row.Connected && row.CanReturn && row.Rights.Allows("unattended") && row.TrustedUntil > time.Now().Unix() {
+				if arm := a.validApproval(row.ID); arm.renewable {
+					arm.confirmedCycle = cycle
+					a.arms[row.ID] = arm
+				}
+			}
+		}
+		a.desktopState = ""
+	}
+	blocked := cycle != a.desktopCycle || a.desktopState != "" || presence.state == devicepolicy.DesktopLocked
+	a.mu.Unlock()
+	for i, v := range rows {
+		if blocked && v.Role == "host" {
+			rows[i].Request, rows[i].Verified = "", false
+		}
 		arm := a.approvalFor(v.ID)
 		if v.Role != "host" || arm.proof == "" || v.TrustedUntil <= time.Now().Unix() {
 			rows[i].TrustedUntil = 0
@@ -204,12 +259,6 @@ func (a *Account) Devices() (string, error) {
 		if v.Role == "host" {
 			rows[i].CanReturn = rows[i].TrustedUntil > 0
 		}
-		own, err := d.lookup(v.ID)
-		if err != nil || v.Role != own.Role || seen[v.ID] {
-			return "", invalidResponse
-		}
-		rows[i].Number = own.Number
-		seen[v.ID] = true
 	}
 	for _, v := range d.devices {
 		if !seen[v.ID] {
@@ -286,9 +335,15 @@ func (a *Account) answerDevice(id, request, op string) (*Link, error) {
 	if op == "decline" {
 		return nil, enroll(d.ctx, d.endpoint, op, v.Token, d.token, data, nil)
 	}
+	if !a.desktopReady() {
+		return nil, noDevice
+	}
 	var g grant
 	if err = enroll(d.ctx, d.endpoint, op, v.Token, d.token, data, &g); err != nil {
 		return nil, err
+	}
+	if !a.desktopReady() {
+		return nil, noDevice
 	}
 	return d.join(v, g, request, nil)
 }

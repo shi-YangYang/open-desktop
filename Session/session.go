@@ -39,21 +39,27 @@ type Link struct {
 	key          [32]byte
 	host         bool
 	events       chan *Event
+	desktopMu    sync.Mutex // serialize local lock notifications with transport teardown
 	active       atomic.Pointer[connection]
 }
 
 type connection struct {
 	*wire
-	owner       *Link
-	extended    atomic.Bool
-	stats       telemetry
-	ctx         context.Context
-	cancel      context.CancelFunc
-	flow        window
-	frameMu     sync.Mutex
-	lastSample  float64
-	paused      bool // under frameMu; late frames must not restart a paused picture
-	lastPicture atomic.Pointer[time.Time]
+	owner               *Link
+	extended            atomic.Bool
+	stats               telemetry
+	lockAware           atomic.Bool
+	held                atomic.Bool
+	parked              atomic.Bool
+	restoring, checking bool // host only, under owner.desktopMu
+	presenceAttempts    int  // per hold, under owner.desktopMu
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	flow                window
+	frameMu             sync.Mutex
+	lastSample          float64
+	paused              bool // under frameMu; late frames must not restart a paused picture
+	lastPicture         atomic.Pointer[time.Time]
 }
 
 func start(endpoint string, g grant, key [32]byte, invite string) *Link {
@@ -184,7 +190,14 @@ func (l *Link) run() {
 				l.emit(&Event{Kind: "connected"})
 				started := time.Now()
 				err = c.serve()
+				l.desktopMu.Lock()
 				l.active.Store(nil)
+				l.desktopMu.Unlock()
+				// Only this live authenticated channel may wait for the OS.
+				// Never replace it with a newly dialled socket during a lock.
+				if c.held.Load() {
+					err = expired
+				}
 				limit = time.Now().Add(connectWindow)
 				if time.Since(started) > 10*time.Second {
 					backoff = time.Second
@@ -277,13 +290,16 @@ func (c *connection) watch() {
 		case <-c.ctx.Done():
 			return
 		case now := <-tick.C:
+			if c.held.Load() {
+				lastStats = now
+			}
 			if !c.owner.host && c.stats.ready.Load() && now.Sub(lastStats) >= time.Second {
 				c.publishStats(now, now.Sub(lastStats))
 				lastStats = now
 			}
 			// A healthy socket or a stream of input receipts is not proof that
 			// video is still arriving. Recover only after a target was selected.
-			if last := c.lastPicture.Load(); last != nil && now.Sub(*last) > 4*time.Second {
+			if last := c.lastPicture.Load(); last != nil && !c.held.Load() && now.Sub(*last) > 4*time.Second {
 				if now.Sub(*last) > 9*time.Second {
 					c.stop()
 					return
@@ -315,6 +331,9 @@ func (c *connection) watch() {
 }
 
 func (c *connection) handle(e *Event) error {
+	if handled, err := c.handleDesktopState(e); handled {
+		return err
+	}
 	if !c.owner.permitted(e.Kind, e.Body) {
 		// An out-of-policy message from a peer has no effect on the host.
 		return nil
@@ -342,9 +361,17 @@ func (c *connection) handle(e *Event) error {
 			return badPacket
 		}
 		if !c.owner.host {
-			var m struct{ Type string }
+			var m struct {
+				Type        string
+				PauseOnLock bool
+			}
 			if !c.stats.ready.Load() && json.Unmarshal([]byte(e.Body), &m) == nil && m.Type == "hello" {
 				c.stats.ready.Store(true)
+				if m.PauseOnLock && c.lockAware.CompareAndSwap(false, true) {
+					if err := c.send("lockAware", "", nil); err != nil {
+						return err
+					}
+				}
 			}
 			c.stats.received.Add(uint64(len(e.Body)))
 		}
@@ -402,6 +429,11 @@ func (l *Link) Send(kind, body string, data []byte) error {
 	if c == nil || c.ctx.Err() != nil {
 		return errors.New("连接已断开")
 	}
+	// Only transport keepalives and the internal state exchange are allowed
+	// while parked. Drop stale UI, capture and file work; never queue it.
+	if c.held.Load() {
+		return nil
+	}
 	if len(body) > maxBody || len(data) > maxVideo {
 		return badPacket
 	}
@@ -439,6 +471,10 @@ func (l *Link) Send(kind, body string, data []byte) error {
 		switch kind {
 		case "select":
 			c.frameMu.Lock()
+			if c.held.Load() {
+				c.frameMu.Unlock()
+				return nil
+			}
 			c.paused = false
 			now := time.Now()
 			c.lastPicture.Store(&now)

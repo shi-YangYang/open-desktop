@@ -54,6 +54,9 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 		}
 		return e.issueCode(login, now)
 	case "request", "accept", "collect", "automatic", "verified":
+		if e.hostLocked(now) {
+			return 423, devicepolicy.DesktopLocked
+		}
 		if !rights.Enabled || !caller.policyAware || (op == "automatic" || op == "verified") && !rights.Unattended {
 			return 423, nil
 		}

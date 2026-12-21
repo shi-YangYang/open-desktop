@@ -15,8 +15,12 @@ type deviceCode struct {
 	left         int
 }
 
+func (e *deviceEntry) hostLocked(now time.Time) bool {
+	return e.arm.locked && now.Before(e.arm.until) && e.rights().Allows("unattended")
+}
+
 func (e *deviceEntry) canReturn(now time.Time) bool {
-	return e.arm.present && now.Before(e.arm.until) && e.rights().Allows("unattended")
+	return e.arm.present && !e.arm.locked && now.Before(e.arm.until) && e.rights().Allows("unattended")
 }
 
 func numericPassword() (string, error) {

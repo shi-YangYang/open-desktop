@@ -65,6 +65,7 @@ type deviceEntry struct {
 type unattended struct {
 	renewable    bool
 	present      bool
+	locked       bool // volatile; only visible to the still-authorized viewer
 	login, proof [32]byte
 	until        time.Time
 }
@@ -83,6 +84,7 @@ type deviceView struct {
 	Host         string              `json:"host"`
 	Viewer       string              `json:"viewer"`
 	Created      time.Time           `json:"created"`
+	HostLocked   bool                `json:"hostLocked,omitempty"`
 	HostOnline   bool                `json:"hostOnline"`
 	ViewerOnline bool                `json:"viewerOnline"`
 	Role         string              `json:"role,omitempty"`

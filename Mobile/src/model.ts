@@ -10,6 +10,7 @@ export type Device = {
   online: boolean;
   control: boolean;
   connected: boolean;
+  hostLocked?: boolean;
   needsCode: boolean;
   canReturn: boolean;
 };
@@ -28,6 +29,7 @@ export type Session = {
   detail?: boolean;
   warning?: boolean;
   online: boolean;
+  locked?: boolean;
   frame: boolean;
   readOnly: boolean;
   paused: boolean;

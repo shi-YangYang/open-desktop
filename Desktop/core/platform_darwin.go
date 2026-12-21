@@ -109,7 +109,20 @@ func initPlatform(ctx context.Context, p *panel) (func(), error) {
 	}
 	d := &macDesktop{}
 	p.desktop = d
-	p.interactive = func() error { _, err := macCall("unlocked", ""); return err }
+	p.interactive = func() error {
+		state, err := macCall("unlocked", "")
+		if err != nil {
+			return err
+		}
+		switch state {
+		case "ready":
+			return nil
+		case "locked":
+			return errDesktopLocked
+		default:
+			return errors.New("无法确认当前 Mac 用户会话。")
+		}
+	}
 	p.prepare = func(automatic bool) error {
 		if automatic {
 			return nil

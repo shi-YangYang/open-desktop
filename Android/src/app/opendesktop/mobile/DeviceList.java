@@ -95,7 +95,7 @@ final class DeviceList {
                     .put("name", row.getString("host")).put("enabled", rights.getBoolean("enabled"))
                     .put("control", rights.getBoolean("control")).put("online", row.getBoolean("hostOnline"))
                     .put("connected", row.optBoolean("connected")).put("canReturn", row.optBoolean("canReturn"))
-                    .put("needsCode", row.optBoolean("needsCode")));
+                    .put("hostLocked", row.optBoolean("hostLocked")).put("needsCode", row.optBoolean("needsCode")));
             }
             rows=fresh;
             stale=false;
@@ -113,7 +113,7 @@ final class DeviceList {
             if("forget".equals(action)) remove(id,name);
             else if("disconnect".equals(action)) disconnect(id);
             else if("join".equals(action) && !stale && row.optBoolean("online")
-                && row.optBoolean("enabled") && !row.optBoolean("connected")) {
+                && row.optBoolean("enabled") && !row.optBoolean("connected") && !row.optBoolean("hostLocked")) {
                 if(row.optBoolean("needsCode")) verify(id,name);
                 else host.connectDevice(id,name,"");
             }

@@ -370,7 +370,8 @@ export class Viewer {
       if (this.online && this.info && !this.backgrounded && !this.suspended) this.trend.update(JSON.parse(body))
     } else if (kind === 'aux') {
       this.aux(JSON.parse(body))
-    } else if (kind === 'offline') {
+    } else if (kind === 'locked' || kind === 'offline') {
+      this.editor.close()
       this.setFocus(false)
       this.files?.dispose()
       this.files = null
@@ -382,7 +383,6 @@ export class Viewer {
       this.online = false
       this.targets.disabled = this.find<HTMLButtonElement>('.reload').disabled = true
       this.picker.button.hidden = true
-      this.find<HTMLInputElement>('.type-text input').value = ''
       this.clear(body)
     } else if (kind === 'ended') this.close(body)
     else if (kind === 'problem') {
@@ -751,7 +751,7 @@ export class Viewer {
     )
   }
   updateInput() {
-    const locked = this.readOnly || this.inputPaused
+    const locked = !this.online || this.readOnly || this.inputPaused
     const toggle = this.find('.pause-input'),
       state = this.find('.input-state')
     this.find('.focus-view').hidden = !this.online

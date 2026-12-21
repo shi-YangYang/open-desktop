@@ -220,8 +220,13 @@ func (h *host) run(ctx context.Context, l *session.Link, status reportHost) {
 		if e == nil || ctx.Err() != nil {
 			return
 		}
+		// Queued messages from the previous picture (including files and
+		// clipboard) are invalid on both sides of a lock transition.
+		if l.DesktopPaused() && e.Kind != "desktopPause" && e.Kind != "desktopResume" && e.Kind != "ended" {
+			continue
+		}
 		switch e.Kind {
-		case "connected":
+		case "connected", "desktopResume":
 			if managed != nil {
 				status(hostConnected, "请在本机选择要共享的屏幕")
 				if err := managed.beginShare(ctx, l); err != nil {
@@ -229,7 +234,7 @@ func (h *host) run(ctx context.Context, l *session.Link, status reportHost) {
 					return
 				}
 			}
-			if h.options.Virtual != "" {
+			if h.options.Virtual != "" && e.Kind == "connected" {
 				if h.virtual == nil {
 					status(hostInactive, "未找到可用虚拟显示器")
 					return
@@ -247,14 +252,25 @@ func (h *host) run(ctx context.Context, l *session.Link, status reportHost) {
 			}
 			known = map[string]bool{mainDisplay: true}
 			h.reset()
-			status(hostConnected, "已配对，等待选择画面")
-		case "offline":
-			if h.options.Virtual != "" {
-				status(hostInactive, "连接中断，显示已恢复")
+			if e.Kind == "desktopResume" && !l.FinishDesktopResume() {
+				status(hostInactive, "原连接已失效")
 				return
 			}
+			status(hostConnected, "已配对，等待选择画面")
+		case "offline", "desktopPause":
+			if e.Kind == "offline" {
+				if h.options.Virtual != "" {
+					status(hostInactive, "连接中断，显示已恢复")
+					return
+				}
+				h.options = shareOptions{}
+			} else {
+				// Retain the exact display restriction. Never re-enable a tool
+				// the owner disabled, nor carry a pending transfer across lock.
+				h.options.Sound = h.audio != nil && h.audio.allowed(l)
+				h.options.Clipboard = h.clip != nil && h.clip.enabled(l)
+			}
 			extended = false
-			h.options = shareOptions{}
 			if h.audio != nil {
 				h.audio.detach(l)
 			}
@@ -269,7 +285,14 @@ func (h *host) run(ctx context.Context, l *session.Link, status reportHost) {
 			if managed != nil {
 				managed.endShare()
 			}
-			status(hostInactive, e.Body)
+			if e.Kind == "desktopPause" {
+				if !l.FinishDesktopPause() {
+					return
+				}
+				status(hostConnected, "电脑已锁屏，已暂停共享")
+			} else {
+				status(hostInactive, e.Body)
+			}
 		case "ended":
 			status(hostInactive, e.Body)
 			return

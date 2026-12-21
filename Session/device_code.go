@@ -35,7 +35,7 @@ func (a *Account) DeviceCode(id string) (string, error) {
 		return "", err
 	}
 	v, err := d.lookup(id)
-	if err != nil || v.Role != "host" {
+	if err != nil || v.Role != "host" || !a.desktopReady() {
 		return "", noDevice
 	}
 	var result struct{ Code string }

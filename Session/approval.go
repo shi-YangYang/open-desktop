@@ -9,11 +9,12 @@ import (
 )
 
 type approval struct {
-	proof     string
-	display   string // retain the host-selected virtual display, never widen it on reconnect
-	until     time.Time
-	renewable bool
-	revoked   chan struct{}
+	proof          string
+	display        string // retain the host-selected virtual display, never widen it on reconnect
+	until          time.Time
+	renewable      bool
+	revoked        chan struct{}
+	confirmedCycle uint64 // presence confirmed this live pair after native unlock
 }
 
 // Called with a.mu held. A local revoke takes effect even if the relay is down.
@@ -24,9 +25,38 @@ func (a *Account) discardApproval(id string) {
 	}
 }
 
+// A lock stops desktop access. Keep only completed, time-limited rolling
+// approvals, never pending grants or a fresh deadline. A held transport
+// must pass a new presence check after the OS reports an unlock.
+func (a *Account) SetDesktopLocked(locked bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if locked {
+		if a.desktopState != devicepolicy.DesktopLocked {
+			a.desktopCycle++
+		}
+		a.desktopState = devicepolicy.DesktopLocked
+		for id, arm := range a.arms {
+			if !arm.renewable || arm.proof == "" || !time.Now().Before(arm.until) {
+				a.discardApproval(id)
+			}
+		}
+	} else if a.desktopState == devicepolicy.DesktopLocked {
+		a.desktopState = devicepolicy.DesktopResumed
+	}
+}
+
 func (a *Account) approvalFor(id string) approval {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.desktopState != "" {
+		return approval{}
+	}
+	return a.validApproval(id)
+}
+
+// Called with a.mu held.
+func (a *Account) validApproval(id string) approval {
 	arm := a.arms[id]
 	if time.Now().Before(arm.until) {
 		return arm
@@ -39,6 +69,12 @@ func (a *Account) clearApproval(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.discardApproval(id)
+}
+
+func (a *Account) desktopReady() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.desktopState == ""
 }
 
 // ClearApprovals is used on a local stop, logout or application exit. Nothing
@@ -106,6 +142,10 @@ func (a *Account) authorize(id string, hours int, l *Link, display string) error
 	// replacement invalidates it even when the acknowledgement is late.
 	arm := approval{display: display, until: time.Now().Add(time.Duration(hours) * time.Hour), revoked: make(chan struct{})}
 	a.mu.Lock()
+	if a.desktopState == devicepolicy.DesktopLocked || ctx.Err() != nil {
+		a.mu.Unlock()
+		return noDevice
+	}
 	if a.arms == nil {
 		a.arms = map[string]approval{}
 	}
@@ -184,7 +224,11 @@ func (a *Account) enforceApproval(l *Link, id string, arm approval) {
 			l.Close()
 			return
 		case <-time.After(time.Until(arm.until)):
-			next := a.approvalFor(id)
+			// An old timer may fire while the transport is paused. Honor the
+			// last confirmed deadline, without making the proof usable.
+			a.mu.Lock()
+			next := a.validApproval(id)
+			a.mu.Unlock()
 			if next.proof != arm.proof {
 				l.Close()
 				return
@@ -206,10 +250,14 @@ func (r *approvalRenewal) watch(c *connection) {
 	tick := time.NewTicker(renewEvery)
 	defer tick.Stop()
 	for {
-		if c.ctx.Err() != nil || r.account.approvalFor(r.id).proof != r.proof {
+		if c.ctx.Err() != nil {
 			return
 		}
-		r.heartbeat(c)
+		// A parked transport is not user activity. Keep the timer, but do
+		// not renew or extend the approval while desktop access is paused.
+		if !c.held.Load() && r.account.approvalFor(r.id).proof == r.proof {
+			r.heartbeat(c)
+		}
 		select {
 		case <-c.ctx.Done():
 			return
@@ -237,7 +285,8 @@ func (r *approvalRenewal) heartbeat(c *connection) {
 	defer a.mu.Unlock()
 	arm := a.arms[r.id]
 	until := sent.Add(devicepolicy.ApprovalWindow)
-	if arm.proof == r.proof && arm.renewable && time.Now().Before(arm.until) && until.After(arm.until) {
+	if !c.held.Load() && a.desktopState == "" && ctx.Err() == nil && arm.proof == r.proof && arm.renewable &&
+		time.Now().Before(arm.until) && until.After(arm.until) {
 		arm.until = until
 		a.arms[r.id] = arm
 	}

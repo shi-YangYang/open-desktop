@@ -8,12 +8,13 @@ function status(row: Device, stale: boolean) {
   if (stale) return '状态更新中…';
   if (!row.enabled) return '已停用';
   if (!row.online && !row.connected) return '离线';
+  if (row.hostLocked && !row.connected) return '已锁屏，解锁后可连接';
   return [row.connected ? '已连接' : '在线', !row.control && '仅查看']
     .filter(Boolean).join(' · ');
 }
 
 export function Computer({row, stale, quick}: {row: Device; stale: boolean; quick?: boolean}) {
-  const live = !stale && row.enabled && row.online;
+  const live = !stale && row.enabled && row.online && !row.hostLocked;
   const title = row.connected ? '断开连接' : row.needsCode ? '验证连接' : row.control ? '连接' : '查看';
   const join = () => send('join', {id: row.id});
   const disconnect = () => send('disconnect', {id: row.id});
@@ -40,7 +41,7 @@ export function Computer({row, stale, quick}: {row: Device; stale: boolean; quic
       <Tap label="解除绑定" style={s.inline} onPress={() => send('forget', {id:row.id})}>
         <Text style={{color:muted, fontSize:14}}>解除绑定</Text>
       </Tap>
-      {row.canReturn && !row.connected &&
+      {(row.canReturn || row.hostLocked) && !row.connected &&
         <Tap label="断开连接" style={s.inline} onPress={disconnect}>
           <Text style={{color:red, fontSize:14}}>断开连接</Text>
         </Tap>}

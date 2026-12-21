@@ -57,6 +57,9 @@ func (g *gateway) deviceRoutes(mux *http.ServeMux) {
 				respond(w, result)
 				return
 			}
+			if status == http.StatusLocked && result == devicepolicy.DesktopLocked {
+				w.Header().Set(devicepolicy.DesktopStateHeader, devicepolicy.DesktopLocked)
+			}
 			w.WriteHeader(status)
 		})
 	}
@@ -75,7 +78,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	}
 	now := time.Now()
 	if op == "presence" {
-		return g.presence(in.Proofs, login, scope, now)
+		return g.presence(in.Proofs, login, scope, now, r.Header.Get(devicepolicy.DesktopStateHeader))
 	}
 	if !deviceID(in.ID) {
 		return 400, nil
@@ -108,7 +111,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	return g.deviceCall(r.Context(), op, in, caller, e, now)
 }
 
-func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, now time.Time) (int, any) {
+func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, now time.Time, state string) (int, any) {
 	if len(proofs) > 16 {
 		return 400, nil
 	}
@@ -135,13 +138,25 @@ func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, n
 		e.seen[side] = now
 		row := e.view(now)
 		if side == hostSide {
-			e.arm.present = now.Before(e.arm.until) && e.arm.login == login && matches(e.arm.proof, proof.Approval)
+			// Only the bound host can report a lock. A rapid lock/unlock can
+			// happen entirely between polls; invalidate pending calls either way.
+			if state == devicepolicy.DesktopLocked || state == devicepolicy.DesktopResumed {
+				if q := e.pending; q != nil && q.room == nil {
+					e.pending = nil
+					close(q.changed)
+				}
+			}
+			current := now.Before(e.arm.until) && e.arm.login == login
+			e.arm.locked = state == devicepolicy.DesktopLocked && current && e.arm.renewable &&
+				(e.arm.present || e.arm.locked)
+			e.arm.present = state != devicepolicy.DesktopLocked && current && matches(e.arm.proof, proof.Approval)
 			if e.arm.present {
 				row.TrustedUntil = e.arm.until.Unix()
 			}
 		}
+		row.HostLocked = side == viewerSide && row.HostOnline && e.hostLocked(now)
 		row.CanReturn = e.canReturn(now)
-		row.NeedsCode = e.codeRequired && !row.CanReturn
+		row.NeedsCode = e.codeRequired && !row.CanReturn && !row.HostLocked
 		row.Connected = active[e.ID]
 		row.Role = deviceRoles[side]
 		if q := e.pending; side == hostSide && q != nil && q.room == nil && now.Before(q.expires) {

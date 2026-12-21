@@ -41,7 +41,7 @@ struct DeviceRow: Identifiable, Decodable, Equatable, Sendable {
     let request: String?
     let trustedUntil: Int64?
     let renewable: Bool?
-    let needsCode, canReturn, verified, connected: Bool?
+    let needsCode, canReturn, verified, connected, hostLocked: Bool?
     var localHost: Bool { role == "host" }
     var name: String { localHost ? viewer : host }
     var online: Bool { localHost ? viewerOnline : hostOnline }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -40,6 +41,7 @@ type panel struct {
 	side        sideChannel
 	audio       audioHub
 	virtual     virtualService
+	accessMu    sync.Mutex
 	interactive func() error
 	link        *session.Link
 	cancel      context.CancelFunc
@@ -47,20 +49,30 @@ type panel struct {
 	qr          string
 }
 
+// Only a confirmed lock of the current local session is temporary. Unknown
+// desktops, a user switch and explicit stops still revoke the local window.
+var errDesktopLocked = errors.New("桌面已锁定")
+
 // Check before opening a share and after the network request.
 // Continue checking while a tab is paused: there may be no capture calls.
 func (p *panel) desktopReady() bool {
-	if p.interactive == nil || p.interactive() == nil {
+	if p.interactive == nil {
 		return true
 	}
-	p.mu.Lock()
-	active := p.link != nil || p.opening
-	p.account.ClearApprovals()
-	p.mu.Unlock()
-	if active {
-		p.stop()
+	p.accessMu.Lock()
+	defer p.accessMu.Unlock()
+	if err := p.interactive(); err != nil {
+		p.endHosting(nil, err)
+		return false
 	}
-	return false
+	p.account.SetDesktopLocked(false)
+	p.mu.Lock()
+	l := p.link
+	p.mu.Unlock()
+	if l != nil {
+		l.ResumeAfterUnlock()
+	}
+	return true
 }
 
 func (p *panel) watchDesktop(ctx context.Context) {
@@ -85,10 +97,31 @@ func (p *panel) stopSharing(shown *hostBarState) {
 	})
 }
 
-// Check the native owner's identity and detach the matching link atomically.
-func (p *panel) stopWhen(matches func() bool) {
+func (p *panel) stopWhen(matches func() bool) { p.endHosting(matches, nil) }
+
+// Only an existing, authorized and pause-aware peer may keep a transport.
+// Pending invitations, user switches and explicit stops still end the link.
+func (p *panel) endHosting(matches func() bool, cause error) {
 	p.mu.Lock()
 	if matches != nil && !matches() {
+		p.mu.Unlock()
+		return
+	}
+	if p.account != nil {
+		if cause == errDesktopLocked {
+			p.account.SetDesktopLocked(true)
+			if p.link != nil && p.bar.mode != hostInactive && p.link.PauseForLock() {
+				p.qr = ""
+				p.status = "电脑已锁屏，已暂停共享"
+				p.setBarLocked(hostConnected)
+				p.mu.Unlock()
+				return
+			}
+		} else {
+			p.account.ClearApprovals()
+		}
+	}
+	if cause != nil && p.link == nil && !p.opening {
 		p.mu.Unlock()
 		return
 	}
@@ -96,9 +129,6 @@ func (p *panel) stopWhen(matches func() bool) {
 	p.setBarLocked(hostInactive)
 	p.opening = false
 	p.trusted = false
-	if p.account != nil {
-		p.account.ClearApprovals()
-	}
 	p.binding = ""
 	if p.cancel != nil {
 		p.cancel()
@@ -112,6 +142,9 @@ func (p *panel) stopWhen(matches func() bool) {
 	}
 	p.cancel, p.link, p.done = nil, nil, nil
 	p.qr, p.status = "", "已停止共享"
+	if cause == errDesktopLocked {
+		p.status = "本次共享已因锁屏结束"
+	}
 	p.mu.Unlock()
 	if done != nil {
 		<-done

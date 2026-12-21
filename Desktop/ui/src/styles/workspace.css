@@ -1,5 +1,7 @@
 #account { display: contents; }
-#startup { align-self: center; justify-self: center; padding: 20px; }
+#startup { display: grid; min-height: 100dvh; place-items: center; padding: 20px; }
+#startup[role="status"] { color: var(--blue); animation: reveal-startup .12s .2s backwards; }
+@keyframes reveal-startup { from { opacity: 0; } }
 #desktop {
   --column: 740px;
   background: var(--surface);

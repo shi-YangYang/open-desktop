@@ -81,7 +81,13 @@ func initPlatform(ctx context.Context, p *panel) (func(), error) {
 					if shown.since.UnixNano() == ev.Scope {
 						p.stopSharing(&shown)
 					}
-				case "locked", "error":
+				case "locked":
+					// The portal has already closed. Recheck logind to distinguish
+					// a lock from a user switch and handle a rapid unlock too.
+					if p.desktopReady() {
+						p.endHosting(nil, errDesktopLocked)
+					}
+				case "error":
 					p.stop()
 				}
 			}

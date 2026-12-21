@@ -129,3 +129,97 @@ func TestDeviceDisconnectOnlySelectedBinding(t *testing.T) {
 		t.Fatal("window did not expire at its deadline")
 	}
 }
+
+func TestLockOnlySuspendsAnExistingWindow(t *testing.T) {
+	f := pairWithReconnect(t, true)
+	read := func(a *session.Account) deviceView {
+		t.Helper()
+		raw, err := a.Devices()
+		var rows []deviceView
+		if err != nil || json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 1 {
+			t.Fatal("missing binding", err)
+		}
+		return rows[0]
+	}
+	deadline := read(f.host).TrustedUntil
+	if deadline == 0 {
+		t.Fatal("missing initial approval")
+	}
+	req, pending, _ := f.request()
+	f.host.SetDesktopLocked(true)
+	if _, err := f.host.OpenAuthorized(f.device, req); err == nil {
+		t.Fatal("used a proof while locked")
+	}
+	if r := read(f.host); r.TrustedUntil != 0 || r.Request != "" {
+		t.Fatal("locked host advertised access")
+	}
+	if reply := <-pending; reply.err == nil {
+		t.Fatal("queued request survived the lock")
+	}
+	if r := read(f.viewer); !r.HostLocked || r.CanReturn || r.NeedsCode {
+		t.Fatal("viewer should wait for OS authentication, not enter a pairing code")
+	}
+	call, err := f.viewer.RequestDevice(f.device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call.AwaitConnection(); err == nil || !strings.Contains(err.Error(), "锁屏") {
+		t.Fatal("request was not rejected at the relay", err)
+	}
+	f.host.SetDesktopLocked(false)
+	if r := read(f.host); r.TrustedUntil != deadline || r.Request != "" {
+		t.Fatal("unlock renewed the deadline or replayed a request")
+	}
+	if r := read(f.viewer); r.HostLocked || !r.CanReturn || r.NeedsCode {
+		t.Fatal("existing approval unavailable after unlock")
+	}
+	req, done, _ := f.request()
+	host, err := f.host.OpenAuthorized(f.device, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	peer := <-done
+	if peer.err != nil {
+		t.Fatal(peer.err)
+	}
+	defer peer.link.Close()
+	next(t, host, "connected")
+	next(t, peer.link, "connected")
+	if host.ReconnectDisplay() != "virtual-office" {
+		t.Fatal("display scope changed")
+	}
+}
+
+func TestLockBetweenPollsAndRevokeWhileLocked(t *testing.T) {
+	f := pairWithReconnect(t, true)
+	req, done, _ := f.request()
+	f.host.SetDesktopLocked(true)
+	f.host.SetDesktopLocked(false)
+	if _, err := f.host.OpenAuthorized(f.device, req); err == nil {
+		t.Fatal("previous request was accepted before presence refresh")
+	}
+	if _, err := f.host.Devices(); err != nil {
+		t.Fatal(err)
+	}
+	if reply := <-done; reply.err == nil {
+		t.Fatal("old request survived a rapid lock/unlock")
+	}
+	f.host.SetDesktopLocked(true)
+	if _, err := f.host.Devices(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.viewer.DisconnectDevice(f.device); err != nil {
+		t.Fatal(err)
+	}
+	f.host.SetDesktopLocked(false)
+	if _, err := f.host.Devices(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.viewer.Devices()
+	var rows []deviceView
+	if err != nil || json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 1 ||
+		rows[0].HostLocked || rows[0].CanReturn || !rows[0].NeedsCode {
+		t.Fatal("unlock restored revoked access", err)
+	}
+}

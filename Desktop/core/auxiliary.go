@@ -43,7 +43,7 @@ func (h *host) capabilities(l *session.Link) object {
 	}
 	return object{
 		"type": "hello", "bindDevice": h.options.Reconnect, "readOnly": !h.allowsControl(l),
-		"virtual": h.options.Virtual != "", "suspend": true, "keyboard": keyboard, "tune": true,
+		"virtual": h.options.Virtual != "", "suspend": true, "pauseOnLock": true, "keyboard": keyboard, "tune": true,
 		"sound": h.audio != nil && h.audio.allowed(l), "clipboard": h.clip != nil && h.clip.enabled(l),
 	}
 }

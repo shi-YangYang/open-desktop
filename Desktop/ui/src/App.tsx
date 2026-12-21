@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Message, Messages } from '@ui'
+import { Message, Messages, Spinner } from '@ui'
 import { Login, Settings, type Account } from './Account'
 import { Control, type ControlHandle } from './Control'
 import { Devices, type Device } from './Devices'
@@ -89,14 +89,13 @@ function App({ boot }: { boot: Boot }) {
     <Messages key={account?.phase === 'ready' ? 'workspace' : 'login'} />
     <Message type="warning">{offline ? '本机服务暂时无响应，正在重试。' : ''}</Message>
     {boot.platform === 'darwin' && <div data-tauri-drag-region="" aria-hidden="true" />}
-    {account?.phase === 'ready'
+    {!account
+      ? <div id="startup" role="status" aria-label={offline ? '正在重试' : '正在连接'}><Spinner /></div>
+      : account.phase === 'ready'
       ? <Workspace key={account.server} boot={boot} {...session} account={account} />
       : <div id="gate" className="access-page">
           <div className="access-scene"><div className="brand">Open Desktop</div></div>
-          <div id="account">
-            {account ? <Login account={account} busy={busy} action={action} /> :
-              <p id="startup" role="status">{offline ? '正在重试…' : '正在读取服务配置…'}</p>}
-          </div>
+          <div id="account"><Login account={account} busy={busy} action={action} /></div>
         </div>}
   </>
 }

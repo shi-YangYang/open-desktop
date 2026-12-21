@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import IOKit.pwr_mgt
 
 // The Go caller is a background goroutine. Copy its arguments before returning
 // and reply once, without ever asking the AppKit thread to wait on the network.
@@ -25,36 +26,68 @@ private final class MacDriver {
     private var readOnly = true
     private var sound: SystemSound?
     private var revision = 0
+    private var wakeID: IOPMAssertionID = 0
+
+    // A one-shot remote display request is not a system login. Never
+    // synthesize a keystroke or keep the display awake in the background.
+    private func wakeRemoteDisplay() {
+        guard CGDisplayIsAsleep(CGMainDisplayID()) != 0 else { return }
+        _ = IOPMAssertionDeclareUserActivity("Open Desktop" as CFString, kIOPMUserActiveRemote, &wakeID)
+    }
 
     private struct Input: Decodable { let frame:UUID; let gesture:Gesture }
     private struct Selection: Decodable { let target:String; let settings:PictureSettings; let token:UInt }
 
-    private func requireDesktop() throws {
+    private enum DesktopState: String { case ready, locked, unavailable }
+
+    private func desktopState() -> DesktopState {
         guard let state = CGSessionCopyCurrentDictionary() as? [String:Any],
               state[kCGSessionOnConsoleKey] as? Bool == true,
               state[kCGSessionLoginDoneKey] as? Bool == true,
-              state["CGSSessionScreenIsLocked"] as? Bool != true,
-              let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-              app != "com.apple.loginwindow", app != "com.apple.ScreenSaver.Engine"
-        else { throw LinkError("请先在本机解锁当前用户的桌面。") }
+              state[kCGSessionUserIDKey] as? uid_t == geteuid()
+        else { return .unavailable }
+        if state["CGSSessionScreenIsLocked"] as? Bool == true { return .locked }
+        // An ordinary foreground process (for example the Android emulator)
+        // may have no bundle identifier. That alone does not mean a locked Mac.
+        guard let app = NSWorkspace.shared.frontmostApplication else { return .unavailable }
+        if app.bundleIdentifier == "com.apple.loginwindow" ||
+           app.bundleIdentifier == "com.apple.ScreenSaver.Engine" { return .locked }
+        return .ready
+    }
+
+    private func requireDesktop() throws {
+        guard desktopState() == .ready else { throw LinkError("请先在本机解锁当前用户的桌面。") }
     }
 
     private func permissions(input:Bool, prompt:Bool) throws {
         try requireDesktop()
-        guard CGPreflightScreenCaptureAccess() || (prompt && CGRequestScreenCaptureAccess()) else {
-            throw LinkError("请在系统设置中允许屏幕录制后重新打开应用。")
+        // Remember only that we asked, never the grant. A denied or stale
+        // permission must not open a new system sheet on every retry.
+        func askOnce(_ key: String, _ request: () -> Void) {
+            guard prompt, !UserDefaults.standard.bool(forKey:key) else { return }
+            UserDefaults.standard.set(true, forKey:key)
+            request()
         }
-        if input {
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true]
-            guard desktop.inputEnabled || (prompt && AXIsProcessTrustedWithOptions(options as CFDictionary)) else {
-                throw LinkError("请在系统设置 › 隐私与安全性 › 辅助功能中授权。")
+        if !CGPreflightScreenCaptureAccess() {
+            askOnce("didRequestScreenCapture") { _ = CGRequestScreenCaptureAccess() }
+            guard CGPreflightScreenCaptureAccess() else {
+                throw LinkError("请在「录屏与系统录音」中允许 Open Desktop。已开启时，请移除旧项，重新添加当前应用并重启应用。")
+            }
+        }
+        if input && !desktop.inputEnabled {
+            askOnce("didRequestAccessibility") {
+                let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true]
+                _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+            }
+            guard desktop.inputEnabled else {
+                throw LinkError("请在「辅助功能」中允许 Open Desktop。已开启时，请移除旧项并重新添加当前应用。")
             }
         }
     }
 
     func execute(_ op:String, _ body:String) async throws -> String {
         switch op {
-        case "unlocked": try requireDesktop()
+        case "unlocked": return desktopState().rawValue
         case "permissions": try permissions(input:true, prompt:true)
         case "begin":
             try permissions(input:body == "true", prompt:false)
@@ -151,8 +184,13 @@ private final class MacDriver {
         var lastPicture = ContinuousClock.now
         var nextSweep = lastPicture + .seconds(1)
         var lastJPEG: Data?
+        var wakePending = true
         while !Task.isCancelled, epoch == revision {
             try permissions(input:!readOnly, prompt:false)
+            if wakePending {
+                wakeRemoteDisplay()
+                wakePending = false
+            }
             let budget = SparkMacBudget(token)
             guard budget.bitrate > 0 else { return }
             if budget.wantsFrame == 0 {

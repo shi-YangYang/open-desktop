@@ -85,9 +85,13 @@ export function useSession() {
       try {
         const first = await command<Account>('account', undefined, AbortSignal.timeout(5000))
         if (disposed) return
-        setAccount(first)
-        if (first.phase === 'server' && first.server && !first.error) await action('connect', first.server)
-        else await refresh()
+        // A configured server is an intermediate state, not a login prompt.
+        if (first.phase === 'server' && first.server && !first.error) {
+          await action('connect', first.server)
+        } else {
+          setAccount(first)
+          await refresh()
+        }
       } catch { setOffline(true) }
       if (!disposed) timer = setInterval(() => { if (!pending.current) void refresh() }, 1500)
     }

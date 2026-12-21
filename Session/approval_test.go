@@ -100,3 +100,30 @@ func TestApprovalLateReply(t *testing.T) {
 		}
 	})
 }
+
+func TestLockDoesNotExtendTheLocalDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := NewAccount()
+		until := time.Now().Add(time.Minute)
+		a.arms = map[string]approval{
+			"paired":  {proof: "local", until: until, renewable: true, revoked: make(chan struct{})},
+			"fixed":   {proof: "fixed", until: until, revoked: make(chan struct{})},
+			"pending": {until: until, revoked: make(chan struct{})},
+		}
+		client := &http.Client{Transport: heartbeatStub(func(*http.Request) *http.Response {
+			a.SetDesktopLocked(true)
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ttlMs":86400000}`))}
+		})}
+		r := approvalRenewal{account: a, id: "paired", proof: "local"}
+		r.heartbeat(&connection{ctx: t.Context(), owner: &Link{client: client, endpoint: "https://relay.example.invalid"}})
+		if len(a.arms) != 1 || !a.arms["paired"].until.Equal(until) || a.approvalFor("paired").proof != "" {
+			t.Fatal("a lock leaked a proof, kept a pending grant, or allowed a late renewal")
+		}
+		time.Sleep(time.Minute)
+		a.SetDesktopLocked(true)
+		a.SetDesktopLocked(false)
+		if len(a.arms) != 0 {
+			t.Fatal("expired approval survived the lock")
+		}
+	})
+}

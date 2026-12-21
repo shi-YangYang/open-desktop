@@ -129,7 +129,7 @@ final class Viewer: ObservableObject {
                             default: break
                             }
                         }
-                    case "offline":
+                    case "offline", "locked":
                         clipboard.reset();files.reset()
                         player.stop();listening=false;supportsSound=false
                         statistics = ""

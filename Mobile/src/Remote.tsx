@@ -161,9 +161,9 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
         {a.detail && <ChevronRight color={muted} size={14}/>}
       </Tap>}
     </View>
-    <Tap label={a.focused ? '还原' : '专注'} disabled={!a.online} style={s.circle} onPress={() => run('focus')}>
+    {!a.locked && <Tap label={a.focused ? '还原' : '专注'} disabled={!a.online} style={s.circle} onPress={() => run('focus')}>
       {a.focused ? <Expand color={blue} size={20}/> : <Focus color={blue} size={20}/>}
-    </Tap>
+    </Tap>}
     <Tap label="结束本次" style={s.stop} onPress={() => run('end')}>
       <CircleStop size={17} color={red}/><Text style={s.stopText}>结束</Text>
     </Tap>
@@ -174,7 +174,7 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
     <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
       showsVerticalScrollIndicator={false} contentContainerStyle={[s.dock, short && {paddingTop:1}]}>
       <Notice text={a.message}/>
-      {!a.focused && <>
+      {!a.focused && !a.locked && <>
         {a.transfer?.state ? <FileProgress transfer={a.transfer} run={run}/> : null}
         {control && keys && a.frame && <KeyBar active={a} run={run}/>}
         {short ? <ScrollView horizontal contentContainerStyle={[s.tools, s.toolbar]} keyboardShouldPersistTaps="handled">

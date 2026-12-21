@@ -65,6 +65,9 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Spark-Policy", "1")
+	if presence, ok := data.(devicePresence); ok && presence.state != "" {
+		req.Header.Set(devicepolicy.DesktopStateHeader, presence.state)
+	}
 	if op == "arm" {
 		req.Header.Set(devicepolicy.RollingApprovalHeader, "1")
 	}
@@ -120,6 +123,9 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 	case 428:
 		return errors.New("请刷新设备列表，输入被控电脑上的验证码")
 	case 423:
+		if resp.Header.Get(devicepolicy.DesktopStateHeader) == devicepolicy.DesktopLocked {
+			return errors.New("电脑已锁屏，解锁后可重新连接")
+		}
 		return errors.New("管理策略不允许此操作，请检查设备权限或更新客户端")
 	case 429:
 		if op == "share" {

@@ -17,8 +17,9 @@ func wakeDisplayForView() {
 	now := time.Now()
 	idle := now.Sub(viewWake.last)
 	viewWake.last = now
-	if idle > 3*time.Second {
+	if idle > 3*time.Second && captureDesktopAccess() == nil {
 		// A one-shot display request leaves the user's persistent power policy intact.
-		syscall.NewLazyDLL("kernel32.dll").NewProc("SetThreadExecutionState").Call(2)
+		const displayRequired = 0x00000002
+		syscall.NewLazyDLL("kernel32.dll").NewProc("SetThreadExecutionState").Call(displayRequired)
 	}
 }

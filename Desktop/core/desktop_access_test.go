@@ -13,7 +13,7 @@ import (
 func TestLockedDesktopStopsBeforeAccepting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p := &panel{account: session.NewAccount(), opening: true, trusted: true, cancel: cancel, interactive: func() error { return errors.New("locked") }}
+	p := &panel{account: session.NewAccount(), opening: true, trusted: true, cancel: cancel, interactive: func() error { return errDesktopLocked }}
 	defer p.account.Close()
 	w := httptest.NewRecorder()
 	p.openHost(w, httptest.NewRequest("POST", "/devices", nil), "", true, shareOptions{}, func() (*session.Link, error) {
