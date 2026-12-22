@@ -29,7 +29,7 @@ import org.json.JSONObject;
 
 public final class Main extends Activity implements DefaultHardwareBackBtnHandler {
     private static final int SCAN=11,CAMERA=12,MAX_TABS=4;
-    private static final int SESSION_FLAGS=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_SECURE;
+    private static final int SESSION_FLAGS=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
     private final ArrayList<RemoteTab> tabs=new ArrayList<>();
     private LinearLayout root;
     private ReactHost react;
@@ -321,7 +321,6 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
             })
             .setOnDismissListener(d->{if(d==tabEditor){editing=null;tabEditor=null;}})
             .create();
-        tabEditor.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         tabEditor.show();
         value.requestFocus();
     }
@@ -376,7 +375,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         PausedSession.start(this,deadline,new ResultReceiver(new Handler(getMainLooper())){
             @Override protected void onReceiveResult(int code,Bundle data){
                 // A late action from an old notification cannot end a new session.
-                if(away&&returnBy==deadline)disconnectAll("远程连接已断开。");
+                if(away&&returnBy==deadline)disconnectAll("");
             }
         });
     }

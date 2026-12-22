@@ -20,8 +20,8 @@ public final class PausedSession extends Service {
             .putExtra("until",deadline).putExtra("result",callback);
         try{context.startForegroundService(intent);}
         catch(IllegalStateException|SecurityException denied){
-            // Some systems disallow service startup during the transition.
-            // The activity still enforces the same deadline if it survives.
+            // Without a service there is no task-removal callback.
+            callback.send(0,null);
         }
     }
 
@@ -58,16 +58,26 @@ public final class PausedSession extends Service {
         long left=until-SystemClock.elapsedRealtime();
         if(left<=0||callback==null){end();return START_NOT_STICKY;}
         try{startForeground(NOTICE,notice(left));}
-        catch(IllegalStateException|SecurityException denied){stopSelf(startId);}
+        catch(IllegalStateException|SecurityException denied){end();}
         return START_NOT_STICKY;
     }
 
-    private void end(){
-        if(callback!=null)callback.send(0,null);
+    private void disconnect(){
+        ResultReceiver pending=callback;
         callback=null;
+        if(pending!=null)pending.send(0,null);
+    }
+    private void end(){
+        disconnect();
         stopSelf();
     }
+    // Removing the task ends all tabs immediately, not after the background grace period.
     @Override public void onTaskRemoved(Intent root){end();}
+    @Override public void onDestroy(){
+        // A normal foreground return clears Main.returnBy before stopping this service.
+        disconnect();
+        super.onDestroy();
+    }
     @Override public void onTimeout(int startId){end();}
     @Override public void onTimeout(int startId,int type){end();}
     @Override public IBinder onBind(Intent intent){return null;}

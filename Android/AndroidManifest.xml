@@ -15,7 +15,7 @@
         android:usesCleartextTraffic="false" android:allowBackup="false">
         <provider android:name=".UpdatePackage" android:authorities="${applicationId}.update"
             android:exported="false" android:grantUriPermissions="true"/>
-        <service android:name=".PausedSession" android:exported="false"
+        <service android:name=".PausedSession" android:exported="false" android:stopWithTask="false"
             android:foregroundServiceType="shortService"/>
         <activity android:name=".PairScanner" android:exported="false"/>
         <activity android:name=".Main" android:enableOnBackInvokedCallback="false" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"

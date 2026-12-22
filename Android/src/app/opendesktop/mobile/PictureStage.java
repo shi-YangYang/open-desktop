@@ -11,7 +11,7 @@ import android.view.SurfaceView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
-/** One crop for both the secure video layer and the static JPEG fallback. */
+/** One crop for both the video layer and the static JPEG fallback. */
 final class PictureStage extends FrameLayout implements SurfaceHolder.Callback {
     private final SurfaceView video;
     private final ImageView still;
@@ -38,7 +38,6 @@ final class PictureStage extends FrameLayout implements SurfaceHolder.Callback {
         setBackgroundColor(Color.BLACK);
         setContentDescription("远程画面，双指捏合缩放、滑动平移");
         video=new SurfaceView(context);
-        video.setSecure(true);
         video.setPivotX(0);video.setPivotY(0);
         video.getHolder().addCallback(this);
         still=new ImageView(context);

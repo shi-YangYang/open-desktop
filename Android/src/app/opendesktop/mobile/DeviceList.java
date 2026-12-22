@@ -140,7 +140,6 @@ final class DeviceList {
             field.setText("");
             if(confirmation==d)confirmation=null;
         });
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         field.requestFocus();
         dialog.show();
