@@ -3,7 +3,7 @@ import {BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, Scroll
 import {
   Activity, ArrowUp, AudioLines, Check, ChevronRight, CircleStop, Clipboard, Expand,
   FileUp, Focus, Keyboard as Keys, Maximize, Monitor, Mouse, Pause, Play, Plus,
-  Scaling, Settings, SlidersHorizontal, VolumeX, X, type LucideIcon,
+  RotateCw, Scaling, Settings, SlidersHorizontal, VolumeX, X, type LucideIcon,
 } from 'lucide-react-native';
 import {blue, ink, line, mist, muted, Notice, red, styles as ui, Tap} from './ui';
 import {send, type Session, type AppState, type Tool, type Transfer} from './model';
@@ -15,9 +15,9 @@ const shortcuts = [
 ];
 type Dispatch = (tool: Tool, value?: string) => void;
 
-export function SessionTabs({state}: {state: AppState}) {
+export function SessionTabs({state, children}: {state: AppState; children?: React.ReactNode}) {
   return <View style={s.tabLine}>
-    <ScrollView horizontal contentContainerStyle={s.tabs} showsHorizontalScrollIndicator={false}>
+    <ScrollView horizontal style={{flex:1}} contentContainerStyle={s.tabs} showsHorizontalScrollIndicator={false}>
       {state.session && <Tap label="连接另一台电脑" onPress={() => send('home')} style={s.plus}>
         <Plus size={19} color={blue}/>
       </Tap>}
@@ -30,6 +30,7 @@ export function SessionTabs({state}: {state: AppState}) {
         </Tap>;
       })}
     </ScrollView>
+    {children}
   </View>;
 }
 
@@ -172,6 +173,14 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
       onPress={() => run('clipboard')}/>}
     {a.files && <Command layout={layout} title="发送文件" icon={FileUp} onPress={() => run('file')} disabled={!!a.transfer?.state}/>}
   </>;
+  const showTabs = !wide && !a.focused && !short;
+  const rotate = <Tap label={wide ? '切换到竖屏' : '切换到横屏'} style={s.rotate} onPress={() => {
+    if (!wide) {Keyboard.dismiss(); setKeys(false);}
+    run('orientation', wide ? 'portrait' : 'landscape');
+  }}>
+    {(wide || showTabs) && <RotateCw size={17} color={blue}/>}
+    <Text style={s.rotateText}>{wide ? '竖屏' : '横屏'}</Text>
+  </Tap>;
   const header = <View style={[s.header, (short || wide) && s.shortHeader, wide && s.floatingHeader]}>
     {(wide || short && !a.focused) && <Tap label="切换或添加电脑" style={s.circle} onPress={() => send('home')}
       longPress={() => send('rename', {id:a.id})}>
@@ -183,11 +192,12 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
         onPress={() => run('stats')}>
         <Activity color={a.warning ? red : blue} size={14}/>
         <Text style={[s.caption, {color:a.warning ? red : muted}]} numberOfLines={1}>
-          {wide ? a.metrics.split(' · ', 2).join(' · ') : a.metrics}
+          {showTabs ? a.metrics : a.metrics.split(' · ', 2).join(' · ')}
         </Text>
         {a.detail && <ChevronRight color={muted} size={14}/>}
       </Tap>}
     </View>
+    {!showTabs && rotate}
     {!wide && !a.locked && <Tap label={a.focused ? '还原' : '专注'} disabled={!a.online} style={s.circle} onPress={() => run('focus')}>
       {a.focused ? <Expand color={blue} size={20}/> : <Focus color={blue} size={20}/>}
     </Tap>}
@@ -222,7 +232,7 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
     </View>;
   }
   return <View style={s.root} onLayout={e => setShort(e.nativeEvent.layout.height < 242)}>
-    {!a.focused && !short && <SessionTabs state={state}/>}
+    {showTabs && <SessionTabs state={state}>{rotate}</SessionTabs>}
     {header}
     <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
       showsVerticalScrollIndicator={false} contentContainerStyle={[s.dock, short && {paddingTop:1}]}>
@@ -244,17 +254,18 @@ const s = StyleSheet.create({
     borderWidth:1, borderColor:'rgba(255,255,255,.34)'},
   badge:{position:'absolute', right:-3, top:-3, width:9, height:9, backgroundColor:'#39D9BB', borderRadius:5},
   overlay:{flex:1, padding:12, gap:10, alignItems:'flex-end'},
-  topLine:{flexDirection:'row', gap:10, alignItems:'center', justifyContent:'flex-end', width:'100%', maxWidth:388},
+  topLine:{flexDirection:'row', gap:10, alignItems:'center', justifyContent:'flex-end', width:'100%', maxWidth:456},
   floatingHeader:{backgroundColor:'#FFF', flex:1, minHeight:48, borderRadius:16, paddingHorizontal:5,
     borderColor:'#D9E4F2', borderWidth:StyleSheet.hairlineWidth},
-  menu:{width:'100%', maxWidth:388, flexGrow:0},
+  menu:{width:'100%', maxWidth:456, flexGrow:0},
   menuContent:{gap:10},
   buttons:{flexDirection:'row', flexWrap:'wrap', justifyContent:'flex-end', gap:8},
   floating:{width:'23.4%', minHeight:64, borderRadius:16, backgroundColor:'#FFF',
     borderColor:'#D9E4F2', borderWidth:StyleSheet.hairlineWidth},
   keyRow:{width:'100%', maxHeight:'100%', flexDirection:'row', alignItems:'flex-start', gap:10,
     marginTop:'auto', alignSelf:'center', maxWidth:840},
-  tabLine:{backgroundColor:'#FFF', borderBottomWidth:StyleSheet.hairlineWidth, borderColor:line},
+  tabLine:{flexDirection:'row', alignItems:'center', paddingRight:12, backgroundColor:'#FFF',
+    borderBottomWidth:StyleSheet.hairlineWidth, borderColor:line},
   tabs:{alignItems:'center', gap:6, paddingVertical:4, paddingHorizontal:12},
   plus:{width:44},
   tab:{paddingHorizontal:13},
@@ -265,6 +276,8 @@ const s = StyleSheet.create({
   shortHeader:{paddingTop:0, minHeight:52},
   title:{color:ink, fontSize:14, fontWeight:'600'},
   circle:{backgroundColor:mist, width:44},
+  rotate:{backgroundColor:mist, paddingHorizontal:9},
+  rotateText:{fontSize:14, color:blue, fontWeight:'600'},
   stop:{backgroundColor:'#FFEBEE', paddingHorizontal:11},
   stopText:{fontSize:14, color:red, fontWeight:'600'},
   tools:{gap:8, flexDirection:'row'},

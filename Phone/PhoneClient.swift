@@ -35,8 +35,16 @@ final class PhoneClient: ObservableObject {
     private var updateTask: Task<Void,Never>?
     private var store: URL?
     @Published private(set) var ready = false
+    weak var surface: UIView?
+    private var manualOrientation = false
     @Published private(set) var selected: PhoneSession? {
-        didSet { toolsOpen = false }
+        didSet {
+            toolsOpen = false
+            if manualOrientation {
+                manualOrientation = false
+                surface?.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .all))
+            }
+        }
     }
     @Published private(set) var toolsOpen = false
     private var landscape = false
@@ -304,6 +312,16 @@ final class PhoneClient: ObservableObject {
         switch tool {
         case "end": viewer.disconnect()
         case "focus": tab.hardware = false; tab.focused.toggle()
+        case "orientation":
+            guard let scene = surface?.window?.windowScene else { return }
+            tab.hardware = false
+            manualOrientation = true
+            let target: UIInterfaceOrientationMask = value == "landscape" ? .landscape : .portrait
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { [weak self, weak tab] _ in
+                guard let self, let tab, self.selected === tab else { return }
+                self.manualOrientation = false
+                tab.viewer.error = "当前窗口无法旋转，请在全屏下重试。"
+            }
         case "fit": tab.fill = value == "fill"
         case "pause": tab.hardware = false; viewer.toggleInputPause()
         case "source": panel = .source

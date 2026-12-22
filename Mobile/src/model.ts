@@ -93,7 +93,7 @@ type Intent = {
   remote: {id: string; tool: Tool; value?: string};
 };
 export type Tool =
-  | 'tools' | 'focus' | 'end' | 'source' | 'retry' | 'quality' | 'zoom' | 'fit' | 'stats' | 'hardware'
+  | 'tools' | 'orientation' | 'focus' | 'end' | 'source' | 'retry' | 'quality' | 'zoom' | 'fit' | 'stats' | 'hardware'
   | 'pause' | 'rightClick' | 'key' | 'text' | 'clipboard' | 'sound' | 'file' | 'accept' | 'save' | 'cancel';
 export function send<K extends keyof Intent>(action: K, ...args: Intent[K] extends void ? [] : [Intent[K]]) {
   Spark.dispatch(action, JSON.stringify(args[0] ?? {}));

@@ -26,7 +26,7 @@ private struct MobileWorkspace: View {
                         .id(tab.id)
                         .allowsHitTesting(!client.toolsOpen)
                 }
-                MobileSurface()
+                MobileSurface(client: client)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .frame(width: collapsed ? 48 : nil, height: collapsed ? 48 : nil)
                     .clipped()

@@ -1,6 +1,7 @@
 package app.opendesktop.mobile;
 
 import android.app.AlertDialog;
+import android.content.pm.ActivityInfo;
 import android.graphics.*;
 import android.view.*;
 import android.widget.*;
@@ -37,6 +38,7 @@ final class RemoteTab {
     final String id=UUID.randomUUID().toString();
     private boolean focused,canSound,canTune;
     boolean landscape,toolsOpen;
+    int orientation=ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     private String status="";
     private volatile int generation;
     private volatile PictureSource target=PictureSource.MAIN;
@@ -141,6 +143,12 @@ final class RemoteTab {
         switch(tool){
         case "end":disconnect("");return;
         case "focus":setFocus(!focused);break;
+        case "orientation":
+            releaseKeyboard();
+            orientation="landscape".equals(value)?ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                :ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            host.arrangeControls();
+            break;
         case "stats":if(!trend.metrics.isEmpty())trend.show();break;
         case "pause":toggleInputPause();break;
         case "rightClick":

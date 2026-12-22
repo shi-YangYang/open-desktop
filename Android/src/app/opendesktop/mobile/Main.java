@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -316,7 +317,11 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         tabEditor.show();
         value.requestFocus();
     }
-    void arrangeControls(){root.select(selected);}
+    void arrangeControls(){
+        root.select(selected);
+        int orientation=selected==null?ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED:selected.orientation;
+        if(getRequestedOrientation()!=orientation)setRequestedOrientation(orientation);
+    }
     private void renderTabs(){
         arrangeControls();
         workspace.devices.showing(selected==null);
