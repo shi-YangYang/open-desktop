@@ -31,7 +31,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
     private static final int SCAN=11,CAMERA=12,MAX_TABS=4;
     private static final int SESSION_FLAGS=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
     private final ArrayList<RemoteTab> tabs=new ArrayList<>();
-    private LinearLayout root;
+    private RemoteLayout root;
     private ReactHost react;
     private ReactSurface surface;
     private SparkPackage.Module module;
@@ -83,22 +83,14 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         // an orphaned code or pass it through the React navigation state.
         getIntent().setData(null).replaceExtras((Bundle)null);
         canScan=PairScanner.available();
-        root=column();
-        root.setBackgroundColor(ClientStyle.CANVAS);
         getWindow().setStatusBarColor(ClientStyle.CANVAS);
         getWindow().setNavigationBarColor(ClientStyle.CANVAS);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        root.setOnApplyWindowInsetsListener((view,b)->{
-            view.setPadding(b.getSystemWindowInsetLeft(),b.getSystemWindowInsetTop(),
-                b.getSystemWindowInsetRight(),b.getSystemWindowInsetBottom());
-            return b;
-        });
-
         workspace=new ClientWorkspace(this);
         access=new ClientAccess(this);
         react=((MainApplication)getApplication()).getReactHost();
         surface=react.createSurface(this,"OpenDesktop",null);
-        root.addView(surface.getView(),new LinearLayout.LayoutParams(-1,0,1));
+        root=new RemoteLayout(this,surface.getView());
         setContentView(root);
         surface.start();
     }
@@ -277,7 +269,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         if(getCurrentFocus()!=null)getCurrentFocus().clearFocus();
         String label=title.isEmpty()?"桌面 "+(++serial):title;
         RemoteTab tab=new RemoteTab(this,access,workspace,label,device);
-        root.addView(tab.remote,root.indexOfChild(surface.getView()),new LinearLayout.LayoutParams(-1,-2));
+        root.addView(tab.remote,0);
         tabs.add(tab);
         notice("");
         getWindow().addFlags(SESSION_FLAGS);
@@ -324,7 +316,9 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         tabEditor.show();
         value.requestFocus();
     }
+    void arrangeControls(){root.select(selected);}
     private void renderTabs(){
+        arrangeControls();
         workspace.devices.showing(selected==null);
         if(tabs.isEmpty()){
             cancelPause();
@@ -353,7 +347,8 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
     @Override public void onConfigurationChanged(android.content.res.Configuration next){
         super.onConfigurationChanged(next);
         react.onConfigurationChanged(this);
-        for(RemoteTab tab:tabs)tab.adjustKeyboard(next);
+        for(RemoteTab tab:tabs)tab.configure(next);
+        arrangeControls();
     }
     private boolean locked(){
         return !getSystemService(PowerManager.class).isInteractive()

@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {BackHandler, Keyboard, Platform, ScrollView, StatusBar, StyleSheet, Text, View} from 'react-native';
+import {BackHandler, Keyboard, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {MD3LightTheme, PaperProvider} from 'react-native-paper';
 import {Laptop, MonitorSmartphone, Settings2} from 'lucide-react-native';
 import {useMobileState, send, type AppState, type Page} from './model';
@@ -80,8 +80,8 @@ function Workspace({state}: {state: AppState}) {
 export default function App() {
   const state = useMobileState();
   return <PaperProvider theme={theme}>
-    <StatusBar barStyle="dark-content"/>
-    <View style={s.root}>
+    {/* Native hosts own the system bars and safe area, including on rotation. */}
+    <View style={[s.root, state?.session?.landscape && {backgroundColor:'transparent'}]}>
       {!state ? <Loading/> : state.phase !== 'ready' ? <Access key={state.phase} state={state}/> :
         state.session ? <Remote key={state.session.id} state={state} active={state.session}/> :
         <Workspace state={state}/>}

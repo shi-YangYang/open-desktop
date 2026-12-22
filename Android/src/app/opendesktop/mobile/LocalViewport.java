@@ -9,17 +9,26 @@ final class LocalViewport {
     private float scale=1,focusX=.5f,focusY=.5f;
     private float middleX,middleY,lastX,lastY,lastSpan;
     private int contacts;
-    private boolean browsing;
+    private boolean browsing,fill;
 
     float scale(){return scale;}
+    boolean filling(){return fill;}
+    void reset(boolean cover){
+        fill=cover;
+        scale=1;
+        focusX=focusY=.5f;
+    }
     void zoom(float value){
+        fill=false;
         scale=Math.max(1,Math.min(4,value));
         if(scale==1)focusX=focusY=.5f;
     }
 
     void layout(int w,int h,int imageWidth,int imageHeight){
         middleX=w/2f;middleY=h/2f;
-        float fit=Math.min((float)w/imageWidth,(float)h/imageHeight);
+        float sx=(float)w/imageWidth,sy=(float)h/imageHeight;
+        float fit=Math.min(sx,sy);
+        if(fill)scale=Math.max(sx,sy)/fit;
         float width=imageWidth*fit*scale,height=imageHeight*fit*scale;
         float x=origin(w,width,focusX),y=origin(h,height,focusY);
         picture.set(x,y,x+width,y+height);

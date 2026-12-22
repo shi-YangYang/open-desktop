@@ -63,6 +63,11 @@ final class PictureStage extends FrameLayout implements SurfaceHolder.Callback {
     // to the controls; zoom and pan never change the layout of the page.
     @Override protected void onMeasure(int widthSpec,int heightSpec){
         int width=MeasureSpec.getSize(widthSpec),height=MeasureSpec.getSize(heightSpec);
+        if(controlsHeight==0){
+            super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY));
+            return;
+        }
         int available=height-Math.min(controlsHeight,height*2/3);
         double scale=Math.min((double)width/sourceWidth,(double)available/sourceHeight);
         int w=(int)Math.round(sourceWidth*scale),h=(int)Math.round(sourceHeight*scale);

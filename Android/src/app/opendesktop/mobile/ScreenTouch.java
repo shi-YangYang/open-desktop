@@ -139,7 +139,8 @@ final class ScreenTouch {
             startY = lastY = midY;
             span = distance;
             lastUpdate = 0;
-            motion = viewport.scale() > 1 ? Motion.LOCAL : Motion.TWO;
+            // Automatic landscape fill is not a manual zoom. Preserve two-finger scrolling.
+            motion = !viewport.filling() && viewport.scale() > 1 ? Motion.LOCAL : Motion.TWO;
             viewport.local(e, false);
             return false;
         }

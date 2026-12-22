@@ -20,7 +20,9 @@ struct MobileSurface: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIView {
-        context.coordinator.factory.rootViewFactory.view(withModuleName: "OpenDesktop")
+        let view = context.coordinator.factory.rootViewFactory.view(withModuleName: "OpenDesktop")
+        view.backgroundColor = .clear
+        return view
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {}

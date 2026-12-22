@@ -9,6 +9,7 @@ final class PhoneSession: ObservableObject, Identifiable {
     var alias = ""
     var label: String { alias.isEmpty ? title : alias }
     @Published var focused = false
+    @Published var fill = true
     @Published var hardware = false
     @Published var aspect: CGFloat = 16.0 / 9
     private var tokens = Set<AnyCancellable>()

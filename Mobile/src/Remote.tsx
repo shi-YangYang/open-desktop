@@ -1,9 +1,9 @@
 import React, {useEffect, useState} from 'react';
-import {BackHandler, Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {
   Activity, ArrowUp, AudioLines, Check, ChevronRight, CircleStop, Clipboard, Expand,
   FileUp, Focus, Keyboard as Keys, Maximize, Monitor, Mouse, Pause, Play, Plus,
-  Scaling, SlidersHorizontal, VolumeX, type LucideIcon,
+  Scaling, Settings, SlidersHorizontal, VolumeX, X, type LucideIcon,
 } from 'lucide-react-native';
 import {blue, ink, line, mist, muted, Notice, red, styles as ui, Tap} from './ui';
 import {send, type Session, type AppState, type Tool, type Transfer} from './model';
@@ -33,12 +33,12 @@ export function SessionTabs({state}: {state: AppState}) {
   </View>;
 }
 
-function Command({title, icon: Icon, active, disabled, onPress, compact}: {
-  title: string; icon: LucideIcon; active?: boolean; disabled?: boolean; onPress: () => void; compact: boolean;
+function Command({title, icon: Icon, active, disabled, onPress, layout}: {
+  title: string; icon: LucideIcon; active?: boolean; disabled?: boolean; onPress: () => void; layout: 'dock' | 'compact' | 'floating';
 }) {
   const color = active ? blue : ink;
   return <Tap label={title} disabled={disabled} selected={active} onPress={onPress}
-    style={[compact ? s.compactCommand : s.command, active && s.selected, disabled && {opacity:.42}]}>
+    style={[layout === 'floating' ? s.floating : layout === 'compact' ? s.compactCommand : s.command, active && s.selected, disabled && {opacity:.42}]}>
     <View style={s.commandInner}>
       <Icon size={20} strokeWidth={1.9} color={color}/>
       <Text style={[s.caption, {color}]}>{title}</Text>
@@ -71,6 +71,7 @@ function KeyBar({run, active}: {run: Dispatch; active: Session}) {
       <TextInput style={[ui.textInput, {flex:1}]} autoCorrect={false} onChangeText={setText}
         accessibilityLabel="输入到远程电脑" placeholder="输入到远程电脑" placeholderTextColor={muted}
         value={text} editable={active.frame} onSubmitEditing={submit} maxLength={1024}
+        autoFocus={active.landscape} disableFullscreenUI={active.landscape}
         autoComplete="off" importantForAutofill="no" returnKeyType="send" submitBehavior="submit"/>
       <Tap label="输入" disabled={!text} onPress={submit} style={[s.circle, {backgroundColor:text ? blue : '#95B9F1'}]}>
         <ArrowUp size={20} color="#FFF"/>
@@ -102,72 +103,124 @@ function FileProgress({transfer:t, run}: {transfer: Transfer; run: Dispatch}) {
   </View>;
 }
 
-// Only commands and infrequent metadata updates are sent to RN. The native
-// video surface above this dock and the gesture recognizers never use JS.
+// Video and input always stay native. In landscape the native host sizes this
+// surface to the settings button until it needs to intercept taps on the menu.
 export function Remote({state, active:a}: {state:AppState; active:Session}) {
   const [keys, setKeys] = useState(false);
   const [short, setShort] = useState(false);
-  const run: Dispatch = (tool, value) => send('remote', {id:a.id, tool, value});
-  const control = a.online && !a.readOnly && !a.paused;
+  const wide = !!a.landscape;
+  const menu = wide && !!a.toolsOpen;
+  const layout = wide ? 'floating' : short ? 'compact' : 'dock';
+  const control = a.online && !a.readOnly && !a.paused && !a.locked;
+  const fit = a.fill || (a.zoom ?? 1) > 1;
+  const close = () => {
+    Keyboard.dismiss();
+    setKeys(false);
+    send('remote', {id:a.id, tool:'tools', value:'close'});
+  };
+  const run: Dispatch = (tool, value) => {
+    if (menu && tool !== 'key' && tool !== 'text') close();
+    send('remote', {id:a.id, tool, value});
+  };
   useEffect(() => {
-    if (!control || a.focused || !a.frame) {setKeys(false); Keyboard.dismiss();}
-  }, [control, a.focused, a.frame]);
+    if (!control || !a.frame || (wide ? !menu : a.focused)) {
+      setKeys(false);
+      Keyboard.dismiss();
+    }
+  }, [control, wide, menu, a.focused, a.frame]);
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (menu) {close(); return true;}
       if (a.rightClick) {send('remote', {id:a.id, tool:'rightClick', value:'off'}); return true;}
       if (keys) {setKeys(false); return true;}
-      if (a.focused) {send('remote', {id:a.id, tool:'focus'}); return true;}
+      if (!wide && a.focused) {send('remote', {id:a.id, tool:'focus'}); return true;}
       send('home');
       return true;
     });
     return () => back.remove();
-  }, [a.id, a.focused, a.rightClick, keys]);
+  }, [a.id, a.focused, a.rightClick, keys, wide, menu]);
+  if (wide && !menu) {
+    return <Tap label="远控设置" style={[s.gear, a.rightClick && {backgroundColor:blue}]}
+      onPress={() => run('tools', 'open')}>
+      <Settings color="#FFF" size={24}/>
+      {(a.paused || !!a.transfer?.state || !!a.message) && <View style={s.badge}/>}
+    </Tap>;
+  }
   const toolbar = <>
-    {control && <Command compact={short} title={a.rightClick ? '取消右键' : '右键'} icon={Mouse}
+    {control && <Command layout={layout} title={a.rightClick ? '取消右键' : '右键'} icon={Mouse}
       active={a.rightClick} disabled={!a.frame} onPress={() => {
         Keyboard.dismiss();
         setKeys(false);
         run('rightClick', a.rightClick ? 'off' : 'on');
       }}/>}
-    {control && <Command compact={short} title="键盘" icon={Keys} disabled={!a.frame} active={keys}
+    {control && <Command layout={layout} title="键盘" icon={Keys} disabled={!a.frame} active={keys}
       onPress={() => {
         Keyboard.dismiss();
-        if (a.rightClick) run('rightClick', 'off');
+        if (a.rightClick) send('remote', {id:a.id, tool:'rightClick', value:'off'});
         setKeys(!keys);
       }}/>}
-    {a.online && !a.readOnly && <Command compact={short} title={a.paused ? '恢复键鼠' : '暂停键鼠'}
+    {a.online && !a.readOnly && <Command layout={layout} title={a.paused ? '恢复键鼠' : '暂停键鼠'}
       icon={a.paused ? Play : Pause} active={a.paused} onPress={() => run('pause')}/>}
-    <Command compact={short} title="画面" icon={Monitor} onPress={() => run('source')} disabled={!a.online}/>
-    {a.quality && <Command compact={short} title="画质" icon={SlidersHorizontal} onPress={() => run('quality')}/>}
-    {a.zoom !== undefined && <Command compact={short} title="缩放" icon={Scaling} disabled={!a.frame} onPress={() => run('zoom')}/>}
-    {(a.zoom ?? 1) > 1 && <Command compact={short} title="适应画面" icon={Maximize} onPress={() => run('fit')}/>}
-    {a.sound && <Command compact={short} title={a.playing ? '静音' : '声音'} icon={a.playing ? AudioLines : VolumeX}
+    <Command layout={layout} title="画面" icon={Monitor} onPress={() => run('source')} disabled={!a.online}/>
+    {a.quality && <Command layout={layout} title="画质" icon={SlidersHorizontal} onPress={() => run('quality')}/>}
+    {a.zoom !== undefined && <Command layout={layout} title="缩放" icon={Scaling} disabled={!a.frame} onPress={() => run('zoom')}/>}
+    {(wide || fit) && <Command layout={layout} title={fit ? '适应画面' : '铺满屏幕'}
+      icon={fit ? Maximize : Expand} disabled={!a.frame} onPress={() => run('fit', fit ? 'fit' : 'fill')}/>}
+    {a.sound && <Command layout={layout} title={a.playing ? '静音' : '声音'} icon={a.playing ? AudioLines : VolumeX}
       active={a.playing} onPress={() => run('sound')}/>}
-    {!!a.clipboard && <Command compact={short} title={a.clipboard} icon={Clipboard} active={a.clipboard !== '剪贴板'}
+    {!!a.clipboard && <Command layout={layout} title={a.clipboard} icon={Clipboard} active={a.clipboard !== '剪贴板'}
       onPress={() => run('clipboard')}/>}
-    {a.files && <Command compact={short} title="发送文件" icon={FileUp} onPress={() => run('file')} disabled={!!a.transfer?.state}/>}
+    {a.files && <Command layout={layout} title="发送文件" icon={FileUp} onPress={() => run('file')} disabled={!!a.transfer?.state}/>}
   </>;
-  const header = <View style={[s.header, short && s.shortHeader]}>
-    {short && !a.focused && <Tap label="切换或添加电脑" style={s.circle} onPress={() => send('home')}
+  const header = <View style={[s.header, (short || wide) && s.shortHeader, wide && s.floatingHeader]}>
+    {(wide || short && !a.focused) && <Tap label="切换或添加电脑" style={s.circle} onPress={() => send('home')}
       longPress={() => send('rename', {id:a.id})}>
       <Monitor size={19} color={blue}/>
     </Tap>}
     <View style={{flex:1, paddingRight:4}}>
-      <Text numberOfLines={1} style={s.title}>{a.status}</Text>
+      <Text numberOfLines={1} style={s.title}>{wide && a.frame ? a.title : a.status}</Text>
       {!!a.metrics && <Tap label="网络详情" disabled={!a.detail} style={{alignItems:'flex-start', minHeight:short ? 23 : 31}}
         onPress={() => run('stats')}>
         <Activity color={a.warning ? red : blue} size={14}/>
-        <Text style={[s.caption, {color:a.warning ? red : muted}]} numberOfLines={1}>{a.metrics}</Text>
+        <Text style={[s.caption, {color:a.warning ? red : muted}]} numberOfLines={1}>
+          {wide ? a.metrics.split(' · ', 2).join(' · ') : a.metrics}
+        </Text>
         {a.detail && <ChevronRight color={muted} size={14}/>}
       </Tap>}
     </View>
-    {!a.locked && <Tap label={a.focused ? '还原' : '专注'} disabled={!a.online} style={s.circle} onPress={() => run('focus')}>
+    {!wide && !a.locked && <Tap label={a.focused ? '还原' : '专注'} disabled={!a.online} style={s.circle} onPress={() => run('focus')}>
       {a.focused ? <Expand color={blue} size={20}/> : <Focus color={blue} size={20}/>}
     </Tap>}
     <Tap label="结束本次" style={s.stop} onPress={() => run('end')}>
       <CircleStop size={17} color={red}/><Text style={s.stopText}>结束</Text>
     </Tap>
   </View>;
+  if (wide) {
+    const dismiss = <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close}/>;
+    const hide = <Tap label="收起设置" style={s.gear} onPress={close}><X color="#FFF" size={24}/></Tap>;
+    if (keys && control && a.frame) {
+      return <KeyboardAvoidingView style={s.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {dismiss}
+        <View style={s.keyRow}>
+          <ScrollView style={{flex:1}} keyboardShouldPersistTaps="always">
+            <KeyBar active={a} run={run}/>
+          </ScrollView>
+          {hide}
+        </View>
+      </KeyboardAvoidingView>;
+    }
+    return <View style={s.overlay}>
+      {dismiss}
+      <View style={s.topLine} pointerEvents="box-none">{header}{hide}</View>
+      <ScrollView style={s.menu} contentContainerStyle={s.menuContent}>
+        <Notice text={a.message}/>
+        {!a.locked && <>
+          {a.transfer?.state ? <FileProgress transfer={a.transfer} run={run}/> : null}
+          <View style={s.buttons}>{toolbar}</View>
+        </>}
+      </ScrollView>
+    </View>;
+  }
   return <View style={s.root} onLayout={e => setShort(e.nativeEvent.layout.height < 242)}>
     {!a.focused && !short && <SessionTabs state={state}/>}
     {header}
@@ -187,6 +240,20 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
 
 const s = StyleSheet.create({
   root:{flex:1},
+  gear:{width:48, height:48, borderRadius:24, backgroundColor:'rgba(13,30,58,.84)',
+    borderWidth:1, borderColor:'rgba(255,255,255,.34)'},
+  badge:{position:'absolute', right:-3, top:-3, width:9, height:9, backgroundColor:'#39D9BB', borderRadius:5},
+  overlay:{flex:1, padding:12, gap:10, alignItems:'flex-end'},
+  topLine:{flexDirection:'row', gap:10, alignItems:'center', justifyContent:'flex-end', width:'100%', maxWidth:388},
+  floatingHeader:{backgroundColor:'#FFF', flex:1, minHeight:48, borderRadius:16, paddingHorizontal:5,
+    borderColor:'#D9E4F2', borderWidth:StyleSheet.hairlineWidth},
+  menu:{width:'100%', maxWidth:388, flexGrow:0},
+  menuContent:{gap:10},
+  buttons:{flexDirection:'row', flexWrap:'wrap', justifyContent:'flex-end', gap:8},
+  floating:{width:'23.4%', minHeight:64, borderRadius:16, backgroundColor:'#FFF',
+    borderColor:'#D9E4F2', borderWidth:StyleSheet.hairlineWidth},
+  keyRow:{width:'100%', maxHeight:'100%', flexDirection:'row', alignItems:'flex-start', gap:10,
+    marginTop:'auto', alignSelf:'center', maxWidth:840},
   tabLine:{backgroundColor:'#FFF', borderBottomWidth:StyleSheet.hairlineWidth, borderColor:line},
   tabs:{alignItems:'center', gap:6, paddingVertical:4, paddingHorizontal:12},
   plus:{width:44},

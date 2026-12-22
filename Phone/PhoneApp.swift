@@ -16,15 +16,29 @@ private struct MobileWorkspace: View {
 
     var body: some View {
         GeometryReader { area in
-            VStack(spacing: 0) {
+            let wide = client.selected != nil && area.size.width > area.size.height
+            let collapsed = wide && !client.toolsOpen
+            // AnyLayout preserves the React root and the active connection.
+            let layout = wide ? AnyLayout(ZStackLayout(alignment: .topTrailing)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
                 if let tab = client.selected {
-                    PictureArea(tab: tab, size: area.size).id(tab.id)
+                    PictureArea(tab: tab, size: area.size, wide: wide)
+                        .id(tab.id)
+                        .allowsHitTesting(!client.toolsOpen)
                 }
-                MobileSurface().frame(maxWidth: .infinity, maxHeight: .infinity)
+                MobileSurface()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: collapsed ? 48 : nil, height: collapsed ? 48 : nil)
+                    .clipped()
+                    .padding(collapsed ? 12 : 0)
             }
+            .onChange(of: wide, initial: true) { _, value in client.orientRemote(landscape: value) }
+            .statusBarHidden(wide)
+            .persistentSystemOverlays(wide ? .hidden : .automatic)
             .frame(width: area.size.width, height: area.size.height)
             .background(Color(red: 0.957, green: 0.969, blue: 0.988).ignoresSafeArea())
         }
+        .ignoresSafeArea(.keyboard, edges: client.selected == nil ? [] : .bottom)
         .onReceive(NotificationCenter.default.publisher(for: .init("SparkMobileCommand"))) {
             client.receive($0)
         }
@@ -82,13 +96,27 @@ private struct MobileWorkspace: View {
 private struct PictureArea: View {
     @ObservedObject var tab: PhoneSession
     let size: CGSize
+    let wide: Bool
 
     var body: some View {
-        let dock: CGFloat = tab.focused ? 64 : (size.height < 440 ? 122 : 245)
-        let height = min(size.width / tab.aspect, size.height - min(dock, size.height * 0.6))
-        SessionPicture(tab: tab, model: tab.viewer)
-            .frame(width: height * tab.aspect, height: height)
-            .clipped()
+        if wide {
+            GeometryReader { screen in
+                let width = screen.size.width, height = screen.size.height
+                let pictureHeight = tab.fill ? max(width / tab.aspect, height) : min(width / tab.aspect, height)
+                // The touch field must stay attached to the uncropped image.
+                SessionPicture(tab: tab, model: tab.viewer)
+                    .frame(width: pictureHeight * tab.aspect, height: pictureHeight)
+                    .frame(width: width, height: height)
+                    .background(.black)
+                    .clipped()
+            }.ignoresSafeArea()
+        } else {
+            let dock: CGFloat = tab.focused ? 64 : (size.height < 440 ? 122 : 245)
+            let height = min(size.width / tab.aspect, size.height - min(dock, size.height * 0.6))
+            SessionPicture(tab: tab, model: tab.viewer)
+                .frame(width: height * tab.aspect, height: height)
+                .clipped()
+        }
     }
 }
 

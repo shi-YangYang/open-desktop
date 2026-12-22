@@ -35,7 +35,11 @@ final class PhoneClient: ObservableObject {
     private var updateTask: Task<Void,Never>?
     private var store: URL?
     @Published private(set) var ready = false
-    @Published private(set) var selected: PhoneSession?
+    @Published private(set) var selected: PhoneSession? {
+        didSet { toolsOpen = false }
+    }
+    @Published private(set) var toolsOpen = false
+    private var landscape = false
     @Published var panel: Panel?
     @Published var verification: DeviceRow?
     @Published var removal: DeviceRow?
@@ -93,6 +97,14 @@ final class PhoneClient: ObservableObject {
         changed()
     }
 
+    func orientRemote(landscape: Bool) {
+        self.landscape = landscape
+        toolsOpen = false
+        selected?.fill = true
+        selected?.viewer.touch.reset()
+        changed()
+    }
+
     // Coalesce the account, directory, tab and file state before crossing to JS.
     func changed() {
         guard mounted, !scheduled else { return }
@@ -120,7 +132,13 @@ final class PhoneClient: ObservableObject {
         ]
         if account.ready {
             data["tabs"] = sessionList.map { ["id":$0.id, "title":$0.label] }
-            data["session"] = selected?.describe()
+            if let tab = selected {
+                var snapshot = tab.describe()
+                snapshot["landscape"] = landscape
+                snapshot["toolsOpen"] = toolsOpen
+                snapshot["fill"] = landscape && tab.fill
+                data["session"] = snapshot
+            }
             data["devices"] = directory.rows.filter { !$0.localHost }.map { row -> [String:Any] in
                 ["id":row.id, "name":row.name, "number":row.number ?? "", "enabled":row.rights.enabled, "online":row.online,
                  "connected":row.connected == true, "control":row.rights.control, "hostLocked":row.hostLocked == true,
@@ -278,10 +296,15 @@ final class PhoneClient: ObservableObject {
     private func command(_ tab: PhoneSession, _ tool: String, _ value: String) {
         let viewer = tab.viewer
         let files = viewer.files
+        if tool == "tools" {
+            toolsOpen = landscape && value == "open"
+            return
+        }
         if tool != "rightClick", viewer.touch.rightClick { viewer.touch.reset() }
         switch tool {
         case "end": viewer.disconnect()
         case "focus": tab.hardware = false; tab.focused.toggle()
+        case "fit": tab.fill = value == "fill"
         case "pause": tab.hardware = false; viewer.toggleInputPause()
         case "source": panel = .source
         case "quality": if viewer.canTune { panel = .picture }

@@ -35,7 +35,8 @@ final class RemoteTab {
     private volatile int inputRevision;
     private String pictureLabel="";
     final String id=UUID.randomUUID().toString();
-    private boolean focused,compact,canSound,canTune;
+    private boolean focused,canSound,canTune;
+    boolean landscape,toolsOpen;
     private String status="";
     private volatile int generation;
     private volatile PictureSource target=PictureSource.MAIN;
@@ -111,7 +112,7 @@ final class RemoteTab {
             if(event.getAction()==KeyEvent.ACTION_DOWN)action("manualKey",chord);
             return true;
         });
-        adjustKeyboard(host.getResources().getConfiguration());
+        configure(host.getResources().getConfiguration());
     }
 
     JSONObject snapshot() throws JSONException {
@@ -121,6 +122,7 @@ final class RemoteTab {
             .put("paused",inputPaused).put("focused",focused).put("rightClick",fingers.rightClick())
             .put("metrics",trend.metrics).put("detail",true).put("warning",trend.warning)
             .put("sound",canSound).put("playing",audio.enabled()).put("quality",canTune)
+            .put("landscape",landscape).put("toolsOpen",toolsOpen).put("fill",viewport.filling())
             .put("zoom",viewport.scale()).put("clipboard",clipboard.title())
             .put("hardware",stage.hasFocus());
         files.describe(state);
@@ -129,6 +131,12 @@ final class RemoteTab {
 
     void command(String tool,String value){
         if(closed||!visible)return;
+        if(tool.equals("tools")){
+            toolsOpen=landscape&&value.equals("open");
+            host.arrangeControls();
+            host.changed();
+            return;
+        }
         if(!tool.equals("rightClick")&&fingers.rightClick())fingers.reset();
         switch(tool){
         case "end":disconnect("");return;
@@ -140,7 +148,13 @@ final class RemoteTab {
             break;
         case "source":choose();break;
         case "zoom":chooseZoom();break;
-        case "fit":setZoom(1);break;
+        case "fit":
+            if(current!=null){
+                fingers.reset();
+                viewport.reset(landscape&&"fill".equals(value));
+                fit();
+            }
+            break;
         case "quality":
             if(online&&canTune)settings.show(host,()->send("aux",settings.encode()));
             break;
@@ -168,8 +182,14 @@ final class RemoteTab {
         host.changed();
     }
 
-    void adjustKeyboard(android.content.res.Configuration layout){
-        compact=layout.screenWidthDp>layout.screenHeightDp&&layout.screenHeightDp<480;
+    void configure(android.content.res.Configuration layout){
+        boolean wide=layout.orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        if(landscape!=wide){
+            landscape=wide;
+            toolsOpen=false;
+            fingers.reset();
+            viewport.reset(wide);
+        }
         updateInput();
     }
     private void leaveFocus(){setFocus(false);}
@@ -190,7 +210,7 @@ final class RemoteTab {
         updateInput();
     }
     private void updateInput(){
-        stage.reserveControls(dp(focused?61:compact?110:250));
+        stage.reserveControls(landscape?0:dp(focused?61:250));
         if(current!=null)showPictureStatus();
         host.changed();
     }
@@ -216,6 +236,7 @@ final class RemoteTab {
         if(closed||show==visible)return;
         visible=show;
         if(!show){
+            toolsOpen=false;
             leaveFocus();
             clearFrame();
             settings.dismiss();
@@ -404,9 +425,8 @@ final class RemoteTab {
         current=next.frame;imageWidth=w;imageHeight=h;
         if(resize){
             stage.frameSize(w,h);
-            fit();host.changed();
             pictureLabel="中转 · "+w+" × "+h;
-            showPictureStatus();
+            fit();host.changed();
         }
         send("shown",current.optString("id"));
     }
@@ -415,6 +435,7 @@ final class RemoteTab {
         if(w==0||h==0||imageHeight==0||imageWidth==0)return;
         viewport.layout(w,h,imageWidth,imageHeight);
         stage.fit(picture,imageWidth,imageHeight);
+        if(current!=null)showPictureStatus();
     }
     private void chooseZoom(){
         if(current==null||!visible)return;
@@ -427,7 +448,7 @@ final class RemoteTab {
         if(current==null||!visible)return;
         fingers.reset();
         viewport.zoom(scale);
-        fit();showPictureStatus();
+        fit();
     }
     private void connected(){
         desktopLocked=false;
@@ -488,7 +509,7 @@ final class RemoteTab {
         if(!next.in(choices)){pausePicture("画面列表已变更，请重新选择。");return;}
         clearFrame();
         if(!next.same(target)){
-            viewport.zoom(1);
+            viewport.reset(landscape);
         }
         target=next;
         resumeAfterList=false;
@@ -543,8 +564,13 @@ final class RemoteTab {
     }
 
     private boolean touch(View v,MotionEvent e){
+        if(toolsOpen){
+            // A tap in the display-cutout inset is outside the React surface.
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN)command("tools","close");
+            return true;
+        }
         if(current==null||!visible||picture.isEmpty())return false;
-        if(fingers.handle(e,canInput())){fit();showPictureStatus();}
+        if(fingers.handle(e,canInput()))fit();
         return true;
     }
 
