@@ -6,8 +6,8 @@ set -euo pipefail
 export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
 
 tools="$ANDROID_HOME/build-tools/35.0.0"
-unsigned=${1:-build/packages/android-arm64.unsigned.apk}
-signed=${2:-build/packages/android-arm64.apk}
+unsigned=${1:-build/packages/opendesktop.unsigned.apk}
+signed=${2:-build/packages/opendesktop.apk}
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

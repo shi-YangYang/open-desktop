@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"regexp"
 	"strconv"
@@ -94,7 +93,7 @@ type Manifest struct {
 var appleURL = regexp.MustCompile(`^https://(apps\.apple\.com/([a-zA-Z]{2}/)?app/([A-Za-z0-9%._~-]+/)?id[0-9]{5,18}|testflight\.apple\.com/join/[a-zA-Z0-9]{6,32})$`)
 
 func (m Manifest) Filename() string {
-	return fmt.Sprintf("open-desktop-%s-%s%s", m.Version, m.Target, Extension(m.Target))
+	return "opendesktop" + Extension(m.Target)
 }
 func (m Manifest) signedBytes() ([]byte, error) {
 	if m.Product != Product || !ValidTarget(m.Target) || len(m.Notes) > MaxNotes || !utf8.ValidString(m.Notes) {

@@ -115,10 +115,7 @@ jobs:
           set -euo pipefail
           tag="v$VERSION"
           files=()
-          for file in "$VERSION-windows-amd64.exe" "$VERSION-darwin-arm64.dmg" \
-                      "$VERSION-linux-amd64.deb" \
-                      "$ANDROID_VERSION-android-arm64.apk"; do
-            package="open-desktop-$file"
+          for package in opendesktop.exe opendesktop.dmg opendesktop.deb opendesktop.apk; do
             test -s "$package"
             test -s "$package.json"
             checksum=$(sha256sum "$package" | cut -d' ' -f1)

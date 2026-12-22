@@ -22,8 +22,8 @@ export function versionIssue(next: Manifest, current?: Release) {
   return ''
 }
 
-export function releaseName(target: Target, version = '版本号') {
-  return `open-desktop-${version}-${target}${platforms[target].ext}`
+export function releaseName(target: Target) {
+  return `opendesktop${platforms[target].ext}`
 }
 
 export type ReleaseFiles = {

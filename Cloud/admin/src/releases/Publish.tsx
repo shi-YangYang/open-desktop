@@ -98,7 +98,7 @@ export function Publish({ target, busy, warning, error, close, publish, clearErr
   const single = target && files[target]
   const previous = releases.find(item => item.manifest.target === target)
   const manifest = single?.manifest?.data
-  const expected = target ? releaseName(target, manifest?.version) : ''
+  const expected = target ? releaseName(target) : ''
   const issue = invalid || (target && plan.rows[0]?.issue)
   const picker = target ? '一起选择两个文件' : '选择多个文件'
   const retry = plan.rows.some(row => row.state?.phase === 'failed' || row.state?.phase === 'done')

@@ -17,8 +17,9 @@ for file in windows-amd64.exe darwin-arm64.dmg linux-amd64.deb android-arm64.apk
     client_version=$ANDROID_VERSION
     signer="$RUNNER_TEMP/sign-android"
   fi
-  package="build/signed/open-desktop-$client_version-$file"
-  cp "build/packages/$file" "$package"
+  name="opendesktop.${file##*.}"
+  package="build/signed/$name"
+  cp "build/packages/$name" "$package"
   "$signer" sign -target "${file%.*}" -file "$package" -out "$package.json" -notes "$NOTES"
   jq -e --arg v "$client_version" '.version == $v' "$package.json" >/dev/null
 done

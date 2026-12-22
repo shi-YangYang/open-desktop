@@ -133,12 +133,12 @@ jobs:
         run: |
           CC="$SPARK_GO_CC" go test ./Desktop/core
           go run ./Tools/release windows
-          mv build/open-desktop.exe "build/packages/$TARGET.exe"
+          mv build/open-desktop.exe "build/packages/opendesktop.exe"
       - name: Check native WebView2 startup and shutdown on the CI relay setting
         if: matrix.target == 'windows-amd64' && !inputs.release
         shell: pwsh
         run: |
-          $client = Start-Process "build/packages/windows-amd64.exe" -PassThru
+          $client = Start-Process "build/packages/opendesktop.exe" -PassThru
           try {
             $limit = [DateTime]::UtcNow.AddSeconds(45)
             do {
@@ -162,13 +162,13 @@ jobs:
           go test ./Desktop/core ./Ubuntu ./Ubuntu/launcher
           python3 -m py_compile Ubuntu/*.py
           go run ./Tools/release ubuntu
-          pkg="build/ubuntu/$arch/open-desktop-$VERSION-$TARGET.deb"
+          pkg="build/ubuntu/$arch/opendesktop.deb"
           test "$(dpkg-deb -f "$pkg" Architecture)" = "$arch"
           test "$(dpkg-deb -f "$pkg" Version)" = "$VERSION"
           dpkg-deb -x "$pkg" build/unpacked
           cmp "build/ubuntu/$arch/launcher" build/unpacked/usr/bin/open-desktop
           cmp "build/ubuntu/$arch/open-desktop" build/unpacked/usr/lib/open-desktop/open-desktop
-          mv "$pkg" "build/packages/$TARGET.deb"
+          mv "$pkg" "build/packages/opendesktop.deb"
       - name: Build and verify macOS disk image
         if: matrix.target == 'darwin-arm64'
         run: |
@@ -178,7 +178,7 @@ jobs:
           test "$(lipo -archs build/open-desktop.app/Contents/MacOS/open-desktop)" = arm64
           codesign --verify --strict build/open-desktop.app
           hdiutil verify build/open-desktop.dmg
-          mv build/open-desktop.dmg "build/packages/$TARGET.dmg"
+          mv build/open-desktop.dmg "build/packages/opendesktop.dmg"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.target == 'android-arm64'
         with:
@@ -203,7 +203,7 @@ jobs:
           apk=build/open-desktop-unsigned.apk
           info=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | sed -n '1p')
           [[ "$info" == "package: name='app.opendesktop.mobile' versionCode='$VERSION_CODE' versionName='$VERSION'"* ]]
-          mv "$apk" "build/packages/$TARGET.unsigned.apk"
+          mv "$apk" "build/packages/opendesktop.unsigned.apk"
       - name: Stage one installer for the signing job
         if: inputs.release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

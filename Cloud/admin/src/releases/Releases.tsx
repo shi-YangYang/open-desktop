@@ -20,7 +20,7 @@ interface ReleaseProps {
 function Downloads({ manifest }: { manifest: Manifest }) {
   const { target, version, store, sha256, size } = manifest
   const base = '/v1/releases/' + target
-  const filename = releaseName(target, version)
+  const filename = releaseName(target)
   const { name, ext } = platforms[target]
   return (
     <div className="release-links">
