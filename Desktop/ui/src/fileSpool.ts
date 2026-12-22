@@ -19,13 +19,9 @@ export class FileSpool {
     },
   }
 
-  async finish() {
+  async finish(name: string) {
     await this.queue
-    return invoke('spool_finish', { id: this.id, size: this.size })
-  }
-
-  save(name: string) {
-    return invoke<boolean>('spool_save', { id: this.id, name })
+    return invoke<string>('spool_finish', { id: this.id, size: this.size, name })
   }
 
   discard() {

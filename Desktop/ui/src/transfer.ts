@@ -21,10 +21,10 @@ type Outgoing = Job & {
   acked: number
   pumping?: boolean
 }
-type Invitation = Job & FileMeta & { state: 'invited' | 'opening' }
+type Invitation = Job & FileMeta & { state: 'opening' }
 type Incoming = Job &
   FileMeta & {
-    state: 'receiving' | 'checking' | 'verified' | 'saving'
+    state: 'receiving' | 'checking'
     pending: number
     spool: FileSpool
     hash: ReturnType<typeof sha256.create>
@@ -56,9 +56,7 @@ export class Transfer {
   private readonly progress: HTMLProgressElement
   private readonly picker: HTMLInputElement
   private readonly pick: HTMLButtonElement
-  private readonly ok: HTMLButtonElement
   private readonly cancel: HTMLButtonElement
-  private readonly save: HTMLButtonElement
 
   constructor(parent: HTMLElement, send: (packet: FilePacket) => void) {
     this.send = send
@@ -69,18 +67,14 @@ export class Transfer {
     this.progress = find('progress')
     this.picker = find('input')
     this.pick = find('.choose')
-    this.ok = find('.accept')
     this.cancel = find('.reject')
-    this.save = find('.save')
     this.pick.onclick = () => this.picker.click()
     this.picker.onchange = () => {
       const file = this.picker.files?.[0]
       this.picker.value = ''
       if (file) this.offer(file)
     }
-    this.ok.onclick = () => this.accept()
     this.cancel.onclick = () => this.abort('传输已取消', 'info')
-    this.save.onclick = () => this.download()
   }
   reset(text = '', type: 'success' | 'error' | 'info' = 'error') {
     clearTimeout(this.timer)
@@ -89,7 +83,7 @@ export class Transfer {
     this.info.textContent = ''
     if (text) message[type](text)
     this.pick.disabled = false
-    this.cancel.hidden = this.ok.hidden = this.save.hidden = this.progress.hidden = true
+    this.cancel.hidden = this.progress.hidden = true
     this.progress.value = 0
   }
   dispose() {
@@ -98,7 +92,7 @@ export class Transfer {
     this.disposed = true
   }
   abort(text: string, type: 'error' | 'info' = 'error') {
-    if (this.job && !['reading', 'verified', 'saving'].includes(this.job.state)) this.packet({ op: 'cancel' })
+    if (this.job && this.job.state !== 'reading') this.packet({ op: 'cancel' })
     this.reset(text, type)
   }
   packet(message: FileMessage) {
@@ -146,17 +140,13 @@ export class Transfer {
       job.state = 'offered'
       this.progress.hidden = true
       this.progress.value = 0
-      this.show(job, '等待对方接收')
+      this.show(job, '正在准备传输')
       this.packet({ op: 'offer', name: job.name, size: job.size, sha: bytesToHex(hash.digest()) })
     } catch {
       if (this.job === job) this.reset('无法读取此文件')
     }
   }
-  async accept() {
-    const j = this.job
-    if (j?.state !== 'invited') return
-    j.state = 'opening'
-    this.ok.hidden = true
+  private async accept(j: Invitation) {
     this.show(j, '正在准备接收')
     try {
       const spool = await FileSpool.open(j.size)
@@ -208,14 +198,12 @@ export class Transfer {
         this.send({ type: 'file', id: m.id, op: 'cancel' })
         return
       }
-      this.show({ id: m.id, state: 'invited', name: m.name, size: m.size, sha: m.sha, pos: 0 }, '收到文件请求')
-      this.ok.hidden = false
-      this.cancel.textContent = '拒绝'
+      void this.accept({ id: m.id, state: 'opening', name: m.name, size: m.size, sha: m.sha, pos: 0 })
       return
     }
-    if (!j || j.id !== m.id || ['reading', 'verified', 'saving'].includes(j.state)) return
+    if (!j || j.id !== m.id || j.state === 'reading' || j.state === 'checking') return
     if (m.op === 'cancel') {
-      this.reset('对方取消或拒绝了传输', 'info')
+      this.reset('对方已取消传输', 'info')
       return
     }
     this.touch()
@@ -277,36 +265,15 @@ export class Transfer {
       this.abort('文件校验失败，已丢弃')
       return
     }
+    clearTimeout(this.timer)
+    this.cancel.hidden = true
     try {
-      await j.spool.finish()
+      const name = await j.spool.finish(j.name)
       if (this.job !== j) return
-      j.state = 'verified'
-      clearTimeout(this.timer)
-      this.progress.hidden = true
-      this.save.hidden = false
-      this.cancel.textContent = '丢弃'
-      this.info.textContent = 'SHA-256 校验通过 · ' + j.name + ' · 仅保存可信文件'
       this.packet({ op: 'verified' })
+      this.reset('已保存至下载 / Open Desktop / ' + name, 'success')
     } catch {
-      if (this.job === j) this.abort('临时文件保存失败，请检查可用空间')
-    }
-  }
-  async download() {
-    const j = this.job
-    if (j?.state !== 'verified') return
-    j.state = 'saving'
-    this.save.hidden = true
-    try {
-      const saved = await j.spool.save(j.name)
-      if (this.job !== j) return
-      if (!saved) throw new DOMException('取消保存', 'AbortError')
-      this.reset('已保存 · ' + j.name, 'success')
-    } catch (error) {
-      if (this.job !== j) return
-      j.state = 'verified'
-      this.save.hidden = false
-      if (error instanceof DOMException && error.name === 'AbortError') message.info('已取消保存')
-      else message.error('保存失败，请重试。')
+      if (this.job === j) this.abort('文件保存失败，请检查下载目录和可用空间')
     }
   }
 }

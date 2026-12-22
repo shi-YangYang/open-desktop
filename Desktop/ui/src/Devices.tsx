@@ -61,7 +61,7 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
   const bits = [!enabled ? '已停用' : row.connected ? '已连接' : row.hostLocked ? '已锁屏，解锁后可连接' : online(row) ? '在线' : '离线']
   if (enabled && !control) bits.push('仅查看')
   if (enabled && returning) bits.push(host(row) && !row.renewable ? '固定期限' : '心跳续期')
-  const grants = [clipboard && '同步新复制的文本', files && '传文件需确认'].filter(Boolean)
+  const grants = [clipboard && '同步新复制的文本', files && '自动接收文件'].filter(Boolean)
   return <article className={row.connected || row.request ? 'priority' : ''}>
     <h3 title={nameOf(row) + ' · ' + (!host(row) && row.number || row.id.slice(0, 8))}>{nameOf(row)}</h3>
     <span className={'device-status' + (enabled && (online(row) || row.connected) ? ' online' : '')}

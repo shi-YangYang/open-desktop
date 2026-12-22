@@ -144,3 +144,41 @@ func TestFileConsentIntegrityAndBounds(t *testing.T) {
 		t.Fatal("accepted out of order")
 	}
 }
+
+func TestAutoReceiveCommitsBeforeAcknowledgement(t *testing.T) {
+	var packets []string
+	dst := testFiles(t, &packets)
+	dst.AutoReceive()
+	n := int64(0)
+	hash := sha256.Sum256(nil)
+	for _, save := range []bool{false, true} {
+		id := uuid.NewString()
+		send := func(msg filePacket) {
+			msg.Type = "file"
+			msg.ID = id
+			b, _ := json.Marshal(msg)
+			dst.Receive(string(b))
+		}
+		send(filePacket{Op: "offer", Name: "attachment.any", Size: &n, SHA: hex.EncodeToString(hash[:])})
+		if dst.state.State != "receiving" || dst.stage == nil {
+			t.Fatal("did not start automatically")
+		}
+		local := dst.state.ID
+		packets = nil
+		send(filePacket{Op: "end"})
+		if len(packets) != 0 || dst.state.State != "verified" {
+			t.Fatal("acknowledged before durable save")
+		}
+		want := "cancel"
+		if save {
+			dst.Saved(local)
+			want = "verified"
+		} else {
+			dst.SaveFailed(local)
+		}
+		var result filePacket
+		if len(packets) != 1 || json.Unmarshal([]byte(packets[0]), &result) != nil || result.Op != want || result.ID != id || dst.state.ID != "" || dst.stage != nil {
+			t.Fatal("incorrect save result", want)
+		}
+	}
+}

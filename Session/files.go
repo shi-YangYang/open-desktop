@@ -20,8 +20,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// Keep the wire format in sync with Windows/panel/src/transfer.js. Neither peer names
-// a directory: the local UI owns both the file picker and the save dialog.
+// Keep the wire format in sync with Desktop/ui/src/transfer.ts. Only the
+// receiving app chooses a destination; a peer can supply a basename, not a path.
 const (
 	fileBlock  = 24 << 10
 	fileBuffer = 128 << 10
@@ -64,6 +64,7 @@ type FileTransfer struct {
 	timer    *time.Timer
 	deadline time.Time
 	closed   bool
+	auto     bool
 }
 
 func (l *Link) NewFileTransfer(cache string) *FileTransfer {
@@ -177,7 +178,7 @@ func (f *FileTransfer) emit(p filePacket) error {
 	return f.send(string(raw))
 }
 func (f *FileTransfer) abort(why string) {
-	if f.state.ID != "" && f.state.State != "reading" && f.state.State != "verified" {
+	if f.state.ID != "" && f.state.State != "reading" && (f.auto || f.state.State != "verified") {
 		_ = f.emit(filePacket{Op: "cancel"})
 	}
 	f.clear(why)
@@ -192,8 +193,15 @@ func (f *FileTransfer) transmit(p filePacket) error {
 
 var noTransfer = errors.New("文件传输已取消或失效")
 
-// Begin is called only after a local document picker returns. The ID is
-// required on every subsequent UI action, including acceptance and saving.
+// AutoReceive applies to this already-authorized file channel only. The
+// local adapter commits verified bytes to its inbox before acknowledging.
+func (f *FileTransfer) AutoReceive() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.auto = true
+}
+
+// Begin is called only after a local document picker returns.
 func (f *FileTransfer) Begin(name string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -252,6 +260,10 @@ func (f *FileTransfer) Accept(id string) error {
 	if f.state.State != "invited" || id != f.state.ID {
 		return noTransfer
 	}
+	return f.accept()
+}
+
+func (f *FileTransfer) accept() error {
 	if f.open() != nil {
 		f.abort("无法创建临时文件")
 		return errors.New(f.state.Message)
@@ -267,8 +279,7 @@ func (f *FileTransfer) Cancel(id string) {
 	}
 }
 
-// Only explicit local saves can read a fully verified file. No file paths or
-// control commands are read from the remote peer.
+// Only a fully verified transfer is readable by the local storage adapter.
 func (f *FileTransfer) ReadBytes(id string, offset int64) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -281,7 +292,21 @@ func (f *FileTransfer) Saved(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.state.State == "verified" && f.state.ID == id {
-		f.clear("已保存")
+		if f.auto {
+			_ = f.emit(filePacket{Op: "verified"})
+			f.clear("已保存到下载目录的 Open Desktop 文件夹")
+		} else {
+			f.clear("已保存")
+		}
+	}
+}
+
+// SaveFailed releases the inbox slot without telling the sender it succeeded.
+func (f *FileTransfer) SaveFailed(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.auto && f.state.State == "verified" && f.state.ID == id {
+		f.abort("文件保存失败，请检查下载目录和可用空间")
 	}
 }
 func (f *FileTransfer) readAt(offset, n int64) ([]byte, error) {
@@ -340,19 +365,22 @@ func (f *FileTransfer) Receive(body string) {
 			_ = f.emit(filePacket{ID: p.ID, Op: "cancel"})
 			return
 		}
-		// The local accept button may outlive a remote offer. Never let a
-		// peer reuse an earlier wire ID to inherit consent from that button.
+		// A stale local cancel/save must never apply to a reused wire ID.
 		f.state = fileStatus{ID: uuid.NewString(), Name: p.Name, Size: *p.Size, State: "invited"}
 		f.wireID = p.ID
 		f.expected = p.SHA
-		f.touch()
+		if f.auto {
+			_ = f.accept()
+		} else {
+			f.touch()
+		}
 		return
 	}
 	if f.wireID != p.ID || f.state.State == "verified" || f.state.State == "reading" {
 		return
 	}
 	if p.Op == "cancel" {
-		f.clear("对方取消或拒绝了传输")
+		f.clear("对方已取消传输")
 		return
 	}
 	f.touch()
@@ -393,8 +421,9 @@ func (f *FileTransfer) Receive(body string) {
 			f.timer.Stop()
 			f.timer = nil
 			f.state.State = "verified"
-			// A lost acknowledgement cannot invalidate a verified local download.
-			_ = f.emit(filePacket{Op: "verified"})
+			if !f.auto {
+				_ = f.emit(filePacket{Op: "verified"})
+			}
 			return
 		}
 	}

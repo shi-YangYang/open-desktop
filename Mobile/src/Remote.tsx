@@ -80,13 +80,13 @@ function KeyBar({run, active}: {run: Dispatch; active: Session}) {
 }
 
 function FileProgress({transfer:t, run}: {transfer: Transfer; run: Dispatch}) {
-  const invited = t.state === 'invited';
-  const verified = t.state === 'verified';
+  const invited = Platform.OS === 'ios' && t.state === 'invited';
+  const verified = Platform.OS === 'ios' && t.state === 'verified';
   const confirm = invited ? '接收' : '另存';
   const cancel = invited ? '拒绝' : verified ? '丢弃' : '取消';
   const progress = Math.floor(100*t.done/Math.max(1,t.size));
   const phase = invited ? '请求发送' : verified ? '校验通过' : t.state === 'reading' ? '读取中'
-    : t.state === 'offered' ? '等待对方同意'
+    : t.state === 'offered' ? '正在准备传输'
     : t.state === 'sent' ? '等待校验' : (t.state === 'receiving' ? '接收中 ' : '发送中 ') + progress + '%';
   return <View style={s.file}>
     <View style={{flex:1}}>
@@ -102,7 +102,7 @@ function FileProgress({transfer:t, run}: {transfer: Transfer; run: Dispatch}) {
   </View>;
 }
 
-// Only commands and infrequent metadata updates are sent to RN. The secure
+// Only commands and infrequent metadata updates are sent to RN. The native
 // video surface above this dock and the gesture recognizers never use JS.
 export function Remote({state, active:a}: {state:AppState; active:Session}) {
   const [keys, setKeys] = useState(false);

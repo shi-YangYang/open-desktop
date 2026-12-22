@@ -24,7 +24,7 @@ export function Settings(state: AppState) {
     {keep !== undefined && <>
       <Text style={ui.section}>远程会话</Text>
       <View style={ui.card}>
-        <Option title="切到后台保留连接" icon={Layers3} detail="最多 2 分钟，锁屏断开"
+        <Option title="切到后台保留连接" icon={Layers3} detail="最多 2 分钟，锁屏或划掉应用即断开"
           value={keep} onChange={enabled => send('keep', {enabled})} last={!keep}/>
         {keep && <Row title="通知设置" icon={Bell} color="#8254C7" tint="#F0EBFF" last>
           <Tap label="管理暂停通知" onPress={() => send('notifications')} style={{paddingHorizontal:5}}>

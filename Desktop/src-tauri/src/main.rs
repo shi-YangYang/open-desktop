@@ -115,8 +115,7 @@ fn main() {
             spool::spool_open,
             spool::spool_write,
             spool::spool_finish,
-            spool::spool_drop,
-            spool::spool_save
+            spool::spool_drop
         ])
         .setup(|app| {
             if let Err(problem) = setup(app) {

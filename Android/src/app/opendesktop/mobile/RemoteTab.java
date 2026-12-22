@@ -146,7 +146,7 @@ final class RemoteTab {
             break;
         case "sound":if(canSound)toggleSound();break;
         case "clipboard":if(online)clipboard.toggle();break;
-        case "file":case "accept":case "save":case "cancel":
+        case "file":case "cancel":
             if(online)files.command(tool,value);
             break;
         case "hardware":
@@ -314,7 +314,7 @@ final class RemoteTab {
                         });
                     }
                     if(filesAllowed&&"share".equals(op))ui(epoch,()->files.configure(link,ext.optBoolean("files")));
-                    if(filesAllowed&&"file".equals(op))ui(epoch,()->files.receive(body));
+                    if(filesAllowed&&"file".equals(op))ui(epoch,()->files.receive(body,"end".equals(ext.optString("op"))));
                     if(clipAllowed&&("hello".equals(op)||"clipState".equals(op)||"clipText".equals(op)))
                         ui(epoch,()->clipboard.receive(ext));
                     if(audioAllowed&&"hello".equals(op)&&ext.optBoolean("sound"))ui(epoch,()->{canSound=true;host.changed();});
