@@ -5,6 +5,8 @@ export type Page = 'control' | 'devices' | 'settings';
 export type Device = {
   id: string;
   number?: string;
+  sharing?: boolean;
+  unbound?: boolean;
   name: string;
   enabled: boolean;
   online: boolean;

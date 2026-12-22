@@ -4,19 +4,31 @@ import {Monitor, MonitorCheck, Search, Smartphone, X} from 'lucide-react-native'
 import {send, type AppState, type Device} from './model';
 import {blue, line, mist, muted, red, styles as ui, Tap, teal, Tile} from './ui';
 
+const enabled = (row: Device) => row.unbound || row.enabled;
+export const connectable = (row: Device) => enabled(row) && row.online && !row.connected && !row.hostLocked;
+
 function status(row: Device, stale: boolean) {
   if (stale) return '状态更新中…';
-  if (!row.enabled) return '已停用';
+  if (!enabled(row)) return '已停用';
   if (!row.online && !row.connected) return '离线';
   if (row.hostLocked && !row.connected) return '已锁屏，解锁后可连接';
-  return [row.connected ? '已连接' : '在线', !row.control && '仅查看']
+  const shared = row.sharing && connectable(row);
+  return [row.connected ? '已连接' : shared ? '共享中' : '在线',
+    shared && row.number?.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3'),
+    !row.unbound && !row.control && '仅查看']
     .filter(Boolean).join(' · ');
 }
 
-export function Computer({row, stale, quick}: {row: Device; stale: boolean; quick?: boolean}) {
-  const live = !stale && row.enabled && row.online && !row.hostLocked;
-  const title = row.connected ? '断开连接' : row.needsCode ? '验证连接' : row.control ? '连接' : '查看';
-  const join = () => send('join', {id: row.id});
+type Choose = (number: string) => void;
+
+export function Computer({row, stale, quick, choose}: {row: Device; stale: boolean; quick?: boolean; choose: Choose}) {
+  const live = !stale && enabled(row) && row.online && !row.hostLocked;
+  const title = row.connected ? '断开连接' : row.needsCode ? '验证连接' : row.unbound || row.control ? '连接' : '查看';
+  const join = () => {
+    if (!live || row.connected) return;
+    if (row.unbound && row.number) choose(row.number);
+    else send('join', {id: row.id});
+  };
   const disconnect = () => send('disconnect', {id: row.id});
   return <View style={ui.card}>
     <View style={s.row}>
@@ -37,7 +49,7 @@ export function Computer({row, stale, quick}: {row: Device; stale: boolean; quic
         <Text style={[s.joinLabel, row.connected && {color:red}]}>{title}</Text>
       </Tap>
     </View>
-    {!quick && <View style={s.manage}>
+    {!quick && !row.unbound && <View style={s.manage}>
       <Tap label="解除绑定" style={s.inline} onPress={() => send('forget', {id:row.id})}>
         <Text style={{color:muted, fontSize:14}}>解除绑定</Text>
       </Tap>
@@ -49,15 +61,18 @@ export function Computer({row, stale, quick}: {row: Device; stale: boolean; quic
   </View>;
 }
 
-export function Devices({devices, stale, name, retrying, offline}: AppState) {
+export function Devices({devices, stale: outOfDate, name, retrying, offline, choose}: AppState & {choose: Choose}) {
+  const stale = outOfDate || retrying || offline;
   const [query, setQuery] = useState('');
   const [online, setOnline] = useState(false);
   const needle = query.toLocaleLowerCase().trim();
   const localName = name.trim() || (Platform.OS === 'android' ? 'Android 手机' : 'iOS 设备');
   const localOnline = !offline && !retrying;
   const showLocal = (!online || localOnline) && (localName.toLocaleLowerCase() + ' 本机').includes(needle);
-  const rows = devices.filter(d => (!online || (d.online && d.enabled && !stale)) &&
-    (!needle || d.name.toLocaleLowerCase().includes(needle) || d.id.toLowerCase().includes(needle)));
+  const rows = devices.filter(d => (!online || (d.online && enabled(d) && !stale)) &&
+    (!needle || d.name.toLocaleLowerCase().includes(needle) || d.id.toLowerCase().includes(needle) ||
+      d.number?.includes(needle.replace(/ /g, ''))))
+    .sort((a,b) => Number(!!b.sharing) - Number(!!a.sharing));
   return <>
     <Text style={ui.heading}>我的设备</Text>
     {(devices.length > 4 || query || online) ? <View style={s.filters}>
@@ -86,7 +101,7 @@ export function Devices({devices, stale, name, retrying, offline}: AppState) {
           <Text style={s.local}>本机</Text>
         </View>
       </View>}
-      {rows.map(row => <Computer row={row} key={row.id} stale={stale}/>)}
+      {rows.map(row => <Computer row={row} key={row.id} stale={stale} choose={choose}/>)}
       {!showLocal && !rows.length && <Tap label="重置筛选" onPress={() => {setQuery(''); setOnline(false);}}>
         <Text style={{color:muted}}>没有匹配的设备</Text><Text style={ui.link}>重置</Text>
       </Tap>}

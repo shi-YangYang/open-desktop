@@ -24,7 +24,7 @@
   margin-bottom: 17px;
 }
 .launch-heading h2 { flex: none; font-size: 21px; font-weight: 650; line-height: 1.4; }
-#edit-permissions {
+#edit-permissions, #choose-share {
   flex: none;
   margin-left: auto;
   min-height: 32px;
@@ -33,8 +33,8 @@
   font-size: 14px;
   font-weight: 500;
 }
-#edit-permissions .icon { width: 17px; height: 17px; }
-#edit-permissions:hover { text-decoration: underline; text-underline-offset: 3px; }
+#edit-permissions .icon, #choose-share .icon { width: 17px; height: 17px; }
+#edit-permissions:hover, #choose-share:hover { text-decoration: underline; text-underline-offset: 3px; }
 #state {
   display: flex;
   align-items: center;

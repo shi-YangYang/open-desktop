@@ -137,7 +137,8 @@ body:has(.pinned-bar) #desktop { --title-inset: 36px; }
 }
 #device-list article > .icon { grid-column: 1; grid-row: 1; width: 20px; height: 20px; color: var(--blue); }
 #device-list article > :not(.tools, .icon) { grid-column: 2; }
-#device-list .priority { order: -1; }
+#device-list .priority { order: -2; }
+#device-list .sharing { order: -1; }
 #device-list h3 { font-size: 16px; overflow-wrap: anywhere; }
 #device-list .local-device h3 { display: flex; align-items: center; gap: 9px; }
 #device-list .local-device h3 span {

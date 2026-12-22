@@ -138,7 +138,7 @@ func (g *gateway) issueInvitation(login [32]byte, invite *numberedInvite) (map[s
 	return map[string]string{"device": p.id, "session": p.session, "claim": claim, "token": host}, 200
 }
 
-type enrollment struct{ Device, Secret string }
+type enrollment struct{ Device, Secret, Name string }
 
 func readEnrollment(w http.ResponseWriter, r *http.Request) (enrollment, bool) {
 	var b enrollment
@@ -205,6 +205,14 @@ func (g *gateway) access(w http.ResponseWriter, r *http.Request, allowViewer boo
 	if p == nil || !g.validPair(p) || !(authorized(r, p.host) || allowViewer && authorized(r, p.viewer)) || !time.Now().Before(p.deadline()) {
 		w.WriteHeader(401)
 		return nil
+	}
+	// Only a host polling its own invitation can advertise that it is
+	// waiting. A 24-hour number by itself is not evidence of availability.
+	if !allowViewer && p.invitation != nil && p.viewer == [32]byte{} {
+		p.invitation.lastPoll = time.Now()
+		if validName(b.Name) {
+			p.invitation.name = b.Name
+		}
 	}
 	return p
 }

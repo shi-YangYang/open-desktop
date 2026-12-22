@@ -78,6 +78,7 @@ type directory struct {
 	numbers hostNumbers
 }
 type deviceView struct {
+	Sharing      bool                `json:"sharing,omitempty"`
 	Number       string              `json:"number,omitempty"`
 	Connected    bool                `json:"connected,omitempty"`
 	Rights       devicepolicy.Rights `json:"rights"`

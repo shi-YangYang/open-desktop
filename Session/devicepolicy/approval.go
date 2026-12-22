@@ -6,6 +6,7 @@ import "time"
 // sliding merely because the relay was upgraded.
 const (
 	RollingApprovalHeader = "X-Spark-Rolling-Approval"
+	ShareListHeader       = "X-Open-Desktop-Shares"
 	DesktopStateHeader    = "X-Spark-Desktop-State"
 	DesktopLocked         = "locked"
 	DesktopResumed        = "resumed"

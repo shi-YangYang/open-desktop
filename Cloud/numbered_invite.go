@@ -12,7 +12,8 @@ import (
 // Neither the password nor the pairing keys go in the on-disk directory.
 type numberedInvite struct {
 	index, number, hostPublic, viewerPublic string
-	until                                   time.Time
+	name                                    string
+	until, lastPoll                         time.Time
 	password                                [32]byte
 	attempts                                loginAttempts
 }

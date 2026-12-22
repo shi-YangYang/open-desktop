@@ -157,15 +157,15 @@ func (p *panel) endHosting(matches func() bool, cause error) {
 
 func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Server, Password, Activation, BindName string
-		Options                                shareOptions
+		Server, Password, Activation, BindName, HostName string
+		Options                                          shareOptions
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
 		w.WriteHeader(400)
 		return
 	}
-	p.openHost(w, r, hostPlan{server: input.Server, name: input.BindName, options: input.Options}, func() (*session.Link, error) {
-		return p.account.OpenShare(input.Server, input.Password, input.Activation)
+	p.openHost(w, r, hostPlan{server: input.Server, name: input.BindName, hostName: input.HostName, options: input.Options}, func() (*session.Link, error) {
+		return p.account.OpenNamedShare(input.Server, input.Password, input.Activation, input.HostName)
 	})
 }
 
@@ -202,9 +202,9 @@ func (p *panel) busy() bool {
 }
 
 type hostPlan struct {
-	server, name string
-	options      shareOptions
-	trusted      bool
+	server, name, hostName string
+	options                shareOptions
+	trusted                bool
 }
 
 // Called under mu. A bound device may replace a waiting code but never an
@@ -375,7 +375,7 @@ func (p *panel) runShare(ctx context.Context, id int, plan hostPlan, link *sessi
 			p.hostStatus(id, hostInactive, "已停止共享")
 			return
 		}
-		next, err := p.account.OpenShare(plan.server, "", "")
+		next, err := p.account.OpenNamedShare(plan.server, "", "", plan.hostName)
 		if err != nil {
 			p.hostStatus(id, hostInactive, err.Error())
 			return

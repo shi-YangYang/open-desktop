@@ -2,9 +2,9 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type
 import { Confirmation, invalidMessage, message } from '@ui'
 import type { Computer } from './Sharing'
 import { Viewer, type ViewerRequest } from './viewer/Viewer'
-import type { Device } from './Devices'
+import { sharing, type Device } from './Devices'
 
-export type ControlHandle = { open: (request: ViewerRequest, title?: string) => void }
+export type ControlHandle = { choose: (number: string) => void; open: (request: ViewerRequest, title?: string) => void }
 type Tab = { id: number; view: Viewer; title: string; alias: string }
 type Props = {
   ref: Ref<ControlHandle>
@@ -14,12 +14,13 @@ type Props = {
   visible: boolean
   canOpen: boolean
   home: () => void
+  showDevices: () => void
   refresh: () => Promise<void>
 }
 
 // Keep the high-rate canvas and input loop outside the React commit cycle.
 // Tabs own the lifetime of the viewer; background sessions pause their video.
-export function Control({ ref, computer, devices, enabled, visible, canOpen, home, refresh }: Props) {
+export function Control({ ref, computer, devices, enabled, visible, canOpen, home, showDevices, refresh }: Props) {
   const sequence = useRef(0)
   const tabList = useRef<HTMLDivElement>(null)
   const linkField = useRef<HTMLInputElement>(null)
@@ -27,6 +28,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
   const [destination, setDestination] = useState('')
   const number = destination.replace(/\s/g, '')
   const linkMode = /[^0-9]/.test(number)
+  const shareCount = devices.filter(sharing).length
   const known = number ? devices.find(d => d.role === 'viewer' && d.number === number &&
     d.rights.enabled && d.hostOnline && !d.connected) : undefined
   const hostLocked = known?.hostLocked
@@ -103,7 +105,17 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
       message.error('无法启动远控画面，请检查系统运行组件。')
     }
   }
-  useImperativeHandle(ref, () => ({ open }))
+  useImperativeHandle(ref, () => ({
+    open,
+    choose(number) {
+      if (!canOpen) return
+      setActive(undefined)
+      setDestination(number)
+      if (passwordField.current) passwordField.current.value = ''
+      home()
+      requestAnimationFrame(() => passwordField.current?.focus())
+    },
+  }))
 
   function rename({ view, alias, id }: Tab) {
     if (active !== id || view.closed || view.backgrounded) return
@@ -157,6 +169,9 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     }}>
       <header className="launch-heading">
         <h2>控制其他设备</h2>
+        {shareCount > 0 && canOpen && <button type="button" className="text" id="choose-share" onClick={showDevices}>
+          {shareCount} 台电脑正在共享<svg className="icon" aria-hidden><use href="#arrow" /></svg>
+        </button>}
       </header>
       <label className="new-view-name">本机名称
         <input id="viewer-name" maxLength={32} autoComplete="off" placeholder={computer.placeholder} value={computer.name}

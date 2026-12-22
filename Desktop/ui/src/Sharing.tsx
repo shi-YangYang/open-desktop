@@ -197,8 +197,9 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
       const form = event.currentTarget
       const sound = form.querySelector<HTMLInputElement>('#allow-sound')!
       const reconnect = form.querySelector<HTMLInputElement>('#host-bind')!.checked
+      const hostName = computer.name.trim() || computer.placeholder
       void change('start', { server, password: password.current?.value, activation: credential.current?.value,
-        bindName: reconnect ? computer.name.trim() || computer.placeholder : '',
+        hostName, bindName: reconnect ? hostName : '',
         options: { reconnect, clipboard: clipboard.current?.checked, files: files.current?.checked, sound: sound.checked, virtual: display?.id || '' } })
       sound.checked = false
     }}>

@@ -19,11 +19,11 @@ type Event struct {
 }
 
 type invitation struct {
-	value, password string
-	deadline        time.Time
-	refreshAfter    time.Time
-	remember        func(string) error
-	private         *ecdh.PrivateKey
+	value, password, name string
+	deadline              time.Time
+	refreshAfter          time.Time
+	remember              func(string) error
+	private               *ecdh.PrivateKey
 }
 
 type Link struct {

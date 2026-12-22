@@ -10,7 +10,7 @@ import { useSession } from './useSession'
 
 type Boot = Awaited<ReturnType<typeof launch>>
 type Session = ReturnType<typeof useSession>
-const pages = { home: ['首页', 'home-icon'], device: ['设备列表', 'devices-icon'], settings: ['设置', 'gear'] } as const
+const pages = { home: ['首页', 'home-icon'], device: ['我的设备', 'devices-icon'], settings: ['设置', 'gear'] } as const
 type Page = keyof typeof pages
 const pageIDs = Object.keys(pages) as Page[]
 const computerName = { darwin: 'Mac', windows: 'Windows 电脑', linux: 'Ubuntu 电脑' }
@@ -64,12 +64,12 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
     <main>
       <Devices rows={devices} setRows={setDevices} visible={page === 'device'} locked={locked && !snapshot?.link} canView={canOpen && viewers < 6} waiting={setWaiting}
         local={{ name: localName, retrying: account.retrying || offline, sharing: active }}
-        home={home} refresh={refresh} open={(request, title) => control.current?.open(request, title)} />
+        home={home} refresh={refresh} choose={number => control.current?.choose(number)} open={(request, title) => control.current?.open(request, title)} />
       <div id="home" hidden={page !== 'home'}>
         <Sharing data={snapshot} server={account.server} offline={offline} computer={computer} display={display}
           refresh={refresh} pinned={boot.pinned} starting={starting} setStarting={setStarting} />
         <Control ref={control} devices={devices} computer={computer} enabled={enabled} visible={enabled && page === 'home'}
-          canOpen={canOpen} home={home} refresh={refresh} />
+          canOpen={canOpen} home={home} showDevices={() => select('device')} refresh={refresh} />
       </div>
       <section id="settings" aria-labelledby="settings-tab" hidden={page !== 'settings'}>
         {boot.platform === 'windows' && <Displays visible={page === 'settings'} value={display?.id ?? ''} select={setDisplay} />}

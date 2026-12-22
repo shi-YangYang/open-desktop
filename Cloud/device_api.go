@@ -78,7 +78,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	}
 	now := time.Now()
 	if op == "presence" {
-		return g.presence(in.Proofs, login, scope, now, r.Header.Get(devicepolicy.DesktopStateHeader))
+		return g.presence(in.Proofs, login, scope, now, r.Header.Get(devicepolicy.DesktopStateHeader), r.Header.Get(devicepolicy.ShareListHeader) == "1")
 	}
 	if !deviceID(in.ID) {
 		return 400, nil
@@ -111,7 +111,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	return g.deviceCall(r.Context(), op, in, caller, e, now)
 }
 
-func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, now time.Time, state string) (int, any) {
+func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, now time.Time, state string, includeShares bool) (int, any) {
 	if len(proofs) > 16 {
 		return 400, nil
 	}
@@ -119,6 +119,7 @@ func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, n
 	d := &g.registry
 	active := make(map[string]bool)
 	g.mu.Lock()
+	waiting := g.waitingShares(login, now, includeShares)
 	for _, p := range g.devices {
 		if g.connectedPair(p, now) {
 			active[p.approvalDevice()] = true
@@ -168,5 +169,60 @@ func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, n
 		}
 		rows = append(rows, row)
 	}
-	return 200, rows
+	return 200, mergeShares(rows, waiting)
+}
+
+// Snapshot only display metadata under gateway.mu. A bound peer may see that
+// its host is sharing. New, unpaired hosts are private to the same account.
+func (g *gateway) waitingShares(login [32]byte, now time.Time, include bool) map[string]deviceView {
+	if !include || g.accessPolicy.BoundOnly || g.draining {
+		return nil
+	}
+	mine := g.login.leases[login]
+	waiting := make(map[string]deviceView)
+	for _, p := range g.devices {
+		inv := p.invitation
+		if inv == nil || p.viewer != [32]byte{} || !now.Before(p.deadline()) ||
+			now.Sub(inv.lastPoll) >= onlineWindow || !g.validPair(p) {
+			continue
+		}
+		host := g.login.leases[p.hostLogin]
+		if g.login.policy.Enabled && (mine == nil || host == nil || mine.device == host.device) {
+			continue
+		}
+		row := deviceView{Number: inv.number, Sharing: true, HostOnline: true}
+		if g.login.policy.Enabled && mine.account == host.account && mine.account != [32]byte{} {
+			row.Role = "share"
+			row.Host = inv.name
+			if row.Host == "" {
+				row.Host = "电脑"
+			}
+		}
+		waiting[inv.number] = row
+	}
+	return waiting
+}
+
+func mergeShares(rows []deviceView, waiting map[string]deviceView) []deviceView {
+	// Prefer the most recent binding. A disabled or locked binding must
+	// never reappear as a separate selectable unpaired computer.
+	for i := len(rows) - 1; i >= 0 && len(waiting) > 0; i-- {
+		row := &rows[i]
+		if _, ok := waiting[row.Number]; !ok || row.Role != "viewer" {
+			continue
+		}
+		delete(waiting, row.Number)
+		if row.Rights.Enabled && !row.HostLocked && !row.Connected {
+			row.Sharing, row.HostOnline = true, true
+		}
+	}
+	first := len(rows)
+	for _, share := range waiting {
+		if share.Role == "share" {
+			rows = append(rows, share)
+		}
+	}
+	fresh := rows[first:]
+	sort.Slice(fresh, func(i, j int) bool { return fresh[i].Number < fresh[j].Number })
+	return rows
 }

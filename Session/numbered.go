@@ -47,6 +47,12 @@ var noHostVault = errors.New("无法保存本机身份，请解锁系统凭据�
 // OpenShare runs only while this computer is explicitly sharing. Both a
 // restart and a new viewer require an independent room and a valid login.
 func (a *Account) OpenShare(server, password, activation string) (*Link, error) {
+	return a.OpenNamedShare(server, password, activation, "")
+}
+
+// OpenNamedShare advertises a display name, independently of allowing future
+// connections. A name never activates a binding or grants access.
+func (a *Account) OpenNamedShare(server, password, activation, name string) (*Link, error) {
 	access, err := a.permit(server)
 	if err != nil {
 		return nil, err
@@ -100,6 +106,9 @@ func (a *Account) OpenShare(server, password, activation string) (*Link, error) 
 	deadline := sent.Add(duration)
 	current := shareWindow{Owner: owner, Number: reply.Number, Password: reply.Password, Until: deadline.UnixMilli()}
 	offer := &invitation{private: private, password: reply.Password, deadline: deadline, refreshAfter: time.Now().Add(duration)}
+	if access.token != "" {
+		offer.name = strings.TrimSpace(name)
+	}
 	offer.remember = func(password string) error {
 		next := current
 		next.Password = password

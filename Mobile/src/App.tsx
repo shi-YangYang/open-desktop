@@ -19,6 +19,7 @@ const menu = [
 
 function Workspace({state}: {state: AppState}) {
   const [page, setPage] = useState<Page>('control');
+  const [chosen, setChosen] = useState('');
   const [typing, setTyping] = useState(false);
   const [size, setSize] = useState({width:0, height:0});
   const wide = size.width >= 685 && size.width > size.height;
@@ -39,8 +40,9 @@ function Workspace({state}: {state: AppState}) {
     return () => back.remove();
   }, [current, state.tabs]);
 
-  function go(next: Page) {
+  function go(next: Page, number = '') {
     Keyboard.dismiss();
+    setChosen(number);
     setPage(next);
   }
   const nav = <View style={[s.nav, wide && s.rail]} accessibilityRole="tablist">
@@ -68,8 +70,8 @@ function Workspace({state}: {state: AppState}) {
         contentContainerStyle={s.content}>
         <View style={[s.column, split && current === 'control' && s.expanded]}>
           {current !== 'control' && <Notice text={state.message} dismiss={() => send('dismiss')}/>}
-          {current === 'control' ? <Control state={state} split={split} devices={() => go('devices')}/> :
-            current === 'devices' ? <Devices {...state}/> : <Settings {...state}/>}
+          {current === 'control' ? <Control state={state} initialNumber={chosen} split={split} devices={() => go('devices')}/> :
+            current === 'devices' ? <Devices {...state} choose={number => go('control', number)}/> : <Settings {...state}/>}
         </View>
       </ScrollView>
       {!wide && !typing && nav}

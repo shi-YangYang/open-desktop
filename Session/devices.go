@@ -161,15 +161,15 @@ func (a *Account) BindDisplay(l *Link, name, display string) error {
 	return nil
 }
 
-// Devices sends only role proofs. Restrict the response to known identifiers,
-// never let a relay substitute a role or expose credentials to the web panel.
+// Devices validates each binding against local proof. Unpaired shares
+// appear only as temporary display rows for the normal number/password flow.
 func (a *Account) Devices() (string, error) {
 	d, err := a.directory()
 	if err != nil {
 		return "", err
 	}
 	a.mu.Lock()
-	if len(d.devices) == 0 {
+	if len(d.devices) == 0 && d.token == "" {
 		if a.desktopState == devicepolicy.DesktopResumed {
 			a.desktopState = ""
 		}
@@ -186,7 +186,8 @@ func (a *Account) Devices() (string, error) {
 		presence.Proofs = append(presence.Proofs, map[string]string{"id": v.ID, "token": v.Token, "approval": proof})
 	}
 	a.mu.Unlock()
-	var rows []struct {
+	type deviceRow struct {
+		Sharing      bool                `json:"sharing,omitempty"`
 		Connected    bool                `json:"connected,omitempty"`
 		Number       string              `json:"number,omitempty"`
 		Rights       devicepolicy.Rights `json:"rights"`
@@ -204,15 +205,24 @@ func (a *Account) Devices() (string, error) {
 		HostOnline   bool                `json:"hostOnline"`
 		ViewerOnline bool                `json:"viewerOnline"`
 	}
+	var rows []deviceRow
 	err = enroll(d.ctx, d.endpoint, "presence", "", d.token, presence, &rows)
 	if err != nil {
 		return "", err
 	}
-	if len(rows) > len(d.devices) {
-		return "", invalidResponse
-	}
 	seen := map[string]bool{}
 	for i, v := range rows {
+		if v.Role == "share" {
+			// Not a binding. Never accept an ID, permissions, a pending request
+			// or a reconnect grant for an account-discovered computer.
+			id := "share:" + v.Number
+			if d.token == "" || v.ID != "" || !paircode.Number(v.Number) || seen[id] || !v.Sharing {
+				return "", invalidResponse
+			}
+			seen[id] = true
+			rows[i] = deviceRow{ID: id, Role: "share", Host: v.Host, Number: v.Number, HostOnline: true, Sharing: true}
+			continue
+		}
 		own, err := d.lookup(v.ID)
 		if err != nil || v.Role != own.Role || seen[v.ID] {
 			return "", invalidResponse

@@ -4,7 +4,7 @@ import type { ControlHandle } from './Control'
 import { command } from './native'
 
 export type Device = {
-  id: string; number?: string; host: string; viewer: string; role: 'host' | 'viewer'
+  id: string; number?: string; host: string; viewer: string; role: 'host' | 'viewer' | 'share'; sharing?: boolean
   hostOnline: boolean; viewerOnline: boolean; connected?: boolean; hostLocked?: boolean
   request?: string; verified?: boolean; needsCode?: boolean; canReturn?: boolean
   trustedUntil?: number; renewable?: boolean
@@ -17,6 +17,8 @@ const expiry = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeri
 const host = (d: Device) => d.role === 'host'
 const nameOf = (d: Device) => host(d) ? d.viewer : d.host
 const online = (d: Device) => host(d) ? d.viewerOnline : d.hostOnline
+const available = (d: Device) => d.role === 'share' || d.rights.enabled
+export const sharing = (d: Device) => !host(d) && d.sharing && available(d) && d.hostOnline && !d.connected && !d.hostLocked
 const trusted = (d: Device) => host(d) && (d.trustedUntil ?? 0) * 1000 > Date.now()
 const verified = (d: Device) => d.verified && d.rights.unattended
 const incoming = (d: Device) => host(d) && !!d.request && d.rights.enabled
@@ -55,14 +57,17 @@ function CodeDialog({ code: { row, value }, close, open }: { code: Code; close: 
 function Row({ row, busy, locked, canView, act, connect, forget }: {
   row: Device; busy: boolean; locked: boolean; canView: boolean; act: Act; connect: () => void; forget: () => void
 }) {
-  const { enabled, control, clipboard, files, unattended: reconnect } = row.rights
+  const { control, clipboard, files, unattended: reconnect } = row.rights
+  const enabled = available(row)
+  const shared = sharing(row)
   const [sound, setSound] = useState(false)
   const returning = host(row) ? trusted(row) : row.canReturn
-  const bits = [!enabled ? '已停用' : row.connected ? '已连接' : row.hostLocked ? '已锁屏，解锁后可连接' : online(row) ? '在线' : '离线']
-  if (enabled && !control) bits.push('仅查看')
+  const bits = [!enabled ? '已停用' : row.connected ? '已连接' : row.hostLocked ? '已锁屏，解锁后可连接' : shared ? '共享中' : online(row) ? '在线' : '离线']
+  if (shared && row.number) bits.push(row.number.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3'))
+  if (enabled && row.role !== 'share' && !control) bits.push('仅查看')
   if (enabled && returning && host(row) && !row.renewable) bits.push('固定期限')
   const grants = [clipboard && '同步新复制的文本', files && '自动接收文件'].filter(Boolean)
-  return <article className={row.connected || row.request ? 'priority' : ''}>
+  return <article className={row.connected || row.request ? 'priority' : shared ? 'sharing' : ''}>
     <svg className="icon" aria-hidden><use href={host(row) ? '#devices-icon' : '#monitor'} /></svg>
     <h3 title={nameOf(row) + ' · ' + (!host(row) && row.number || row.id.slice(0, 8))}>{nameOf(row)}</h3>
     <span className={'device-status' + (enabled && (online(row) || row.connected) ? ' online' : '')}
@@ -73,9 +78,9 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
         ? <button className="light disconnect" title="断开后，下次连接需要验证码" disabled={busy} onClick={() => act('disconnect', row)}>断开连接</button>
         : host(row) && enabled && row.needsCode && !row.request &&
           <button className="light" disabled={busy || locked} onClick={() => act('code', row)}>查看验证码</button>}
-      <button className="text forget" disabled={busy} title="解除绑定" aria-label="解除绑定" onClick={forget}>
+      {row.role !== 'share' && <button className="text forget" disabled={busy} title="解除绑定" aria-label="解除绑定" onClick={forget}>
         <svg className="icon" aria-hidden><use href="#unlink" /></svg>
-      </button>
+      </button>}
       {pending(row) && <>
         <button className="light" disabled={busy} onClick={() => act('decline', row)}>拒绝</button>
         <button disabled={busy || locked} onClick={() => act('accept', row, { reconnect, clipboard, files, sound: sound && row.rights.sound })}>同意连接</button>
@@ -90,10 +95,10 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
   </article>
 }
 
-export function Devices({ rows, setRows, local, visible, locked, canView, open, home, waiting, refresh }: {
+export function Devices({ rows, setRows, local, visible, locked, canView, open, choose, home, waiting, refresh }: {
   rows: Device[]; setRows: (rows: Device[]) => void
   local: { name: string; retrying: boolean; sharing: boolean }
-  visible: boolean; locked: boolean; canView: boolean; open: ControlHandle['open']
+  visible: boolean; locked: boolean; canView: boolean; open: ControlHandle['open']; choose: ControlHandle['choose']
   home: () => void; waiting: (pending: boolean) => void; refresh: () => Promise<void>
 }) {
   const [error, setError] = useState('')
@@ -110,13 +115,18 @@ export function Devices({ rows, setRows, local, visible, locked, canView, open, 
   const filtering = !!query || onlineOnly || !!role
   const showLocal = !role && (!onlineOnly || !local.retrying) && (local.name.toLowerCase() + ' 本机').includes(query)
   const shown = rows.filter(row => row.connected || row.request ||
-    ((!onlineOnly || online(row) && row.rights.enabled) && (!role || row.role === role) &&
+    ((!onlineOnly || online(row) && available(row)) && (!role || (host(row) ? 'host' : 'viewer') === role) &&
      (!query || nameOf(row).toLowerCase().includes(query) || row.id.toLowerCase().includes(query) || (!host(row) && row.number?.includes(query.replace(/ /g, ''))))))
 
   useEffect(() => { waiting(rows.some(pending)) }, [rows, waiting])
   useEffect(() => {
     if (!visible || (code?.value ? locked : !canView)) setCode(undefined)
-    if (!visible) setForget(undefined)
+    if (!visible) {
+      setForget(undefined)
+      setSearch('')
+      setRole('')
+      setOnline(false)
+    }
   }, [visible, locked, canView, code])
 
   async function act(op: Operation, row: Device, options = {}) {
@@ -164,8 +174,13 @@ export function Devices({ rows, setRows, local, visible, locked, canView, open, 
         await act(verified(auto) ? 'verified' : 'automatic', auto)
       } else if (connect && canView) {
         const row = list.find(d => d.id === connect)
-        if (!row || row.connected || row.hostLocked || !row.hostOnline || !row.rights.enabled) return
-        if (row.needsCode) setCode({ row })
+        if (!row || row.connected || row.hostLocked || !row.hostOnline || !available(row)) {
+          message.info('这台电脑暂时无法连接。')
+          return
+        }
+        if (row.role === 'share') {
+          if (row.number) choose(row.number)
+        } else if (row.needsCode) setCode({ row })
         else open({ device: row.id }, row.host)
       }
     } catch {

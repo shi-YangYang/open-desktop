@@ -2,25 +2,27 @@ import React, {useRef, useState} from 'react';
 import {Keyboard, Platform, StyleSheet, Text, TextInput, useWindowDimensions, View} from 'react-native';
 import {ArrowRight, ChevronRight, Link2, LockKeyhole, Monitor, PencilLine, ScanLine, Smartphone, X} from 'lucide-react-native';
 import {Displays, Mark, Tide} from './Artwork';
-import {Computer} from './Devices';
+import {Computer, connectable} from './Devices';
 import {blue, ink, muted, Notice, Primary, Row, styles as ui, Tap, teal} from './ui';
 import {completeInvitation, send, type AppState} from './model';
 
-export function Control({state, devices, split}: {state: AppState; devices: () => void; split: boolean}) {
+export function Control({state, devices, split, initialNumber}: {state: AppState; devices: () => void; split: boolean; initialNumber: string}) {
   const {width, height, fontScale} = useWindowDimensions();
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const name = useRef<React.ComponentRef<typeof TextInput>>(null);
   const pin = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [linkMode, setLinkMode] = useState(false);
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(initialNumber);
   const [password, setPassword] = useState('');
   const [draft, setDraft] = useState(state.name);
   const [focus, setFocus] = useState<'target' | 'password'>();
   const [submitted, setSubmitted] = useState(false);
   const compact = height < 700;
   const narrow = width < 380 || (split && width < 860) || fontScale > 1.18;
-  const recent = !state.stale && state.devices.find(row => row.enabled && row.online && !row.connected);
-  const slim = compact || !!recent;
+  const online = state.stale || state.retrying || state.offline ? [] : state.devices.filter(connectable);
+  const sharing = online.filter(row => row.sharing);
+  const choices = sharing.length ? sharing : online;
+  const slim = compact || choices.length > 0;
   const number = value.replace(/\s/g, '');
   const validNumber = /^[1-9][0-9]{8}$/.test(number);
   const known = !linkMode && validNumber && !state.stale ? state.devices.find(row =>
@@ -83,14 +85,25 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
     </View>
   </View>;
 
-  const quick = recent && <View style={s.quick}>
+  function choose(number: string) {
+    setLinkMode(false);
+    setValue(number);
+    setPassword('');
+    setSubmitted(false);
+    requestAnimationFrame(() => pin.current?.focus());
+  }
+
+  const quick = choices.length > 1 ? <Tap label="选择设备" onPress={devices} style={[ui.card, s.picker]}>
+    <Text style={ui.title}>{choices.length} 台电脑{sharing.length ? '正在共享' : '在线'}</Text>
+    <Text style={[ui.link, {marginLeft:'auto'}]}>选择设备</Text><ChevronRight size={16} color={blue}/>
+  </Tap> : choices[0] && <View style={s.quick}>
     <View style={s.quickHead}>
       <Text style={ui.title}>我的电脑</Text>
       <Tap label="全部设备" onPress={devices} style={{paddingHorizontal:4}}>
         <Text style={ui.link}>全部设备</Text><ChevronRight size={16} color={blue}/>
       </Tap>
     </View>
-    <Computer quick row={recent} stale={false}/>
+    <Computer quick row={choices[0]} stale={false} choose={choose}/>
   </View>;
   return <>
     <View style={[s.head, compact && s.shortHead]}>
@@ -129,7 +142,7 @@ export function Control({state, devices, split}: {state: AppState; devices: () =
           </View>
           {!linkMode && <View style={[s.entry, focus === 'password' && s.focused, submitted && !!error && validNumber && s.invalid]}>
             <LockKeyhole color={muted} size={21}/>
-            <TextInput ref={pin} accessibilityLabel="连接密码" editable={!hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '4～8 位连接密码'}
+            <TextInput ref={pin} autoFocus={!!initialNumber} accessibilityLabel="连接密码" editable={!hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '4～8 位连接密码'}
               placeholderTextColor="#7586A0" secureTextEntry keyboardType="number-pad" autoComplete="off"
               importantForAutofill="no" maxLength={12} returnKeyType="go" value={password}
               onFocus={() => setFocus('password')} onBlur={() => setFocus(undefined)}
@@ -173,6 +186,7 @@ const s = StyleSheet.create({
   heroTitle:{color:'#FFF', fontSize:28, letterSpacing:-.75, fontWeight:'800'},
   tip:{fontSize:13, lineHeight:19, color:'#F1F9FF', marginTop:9},
   displays:{position:'absolute', right:'1%', top:'6%', height:'88%'},
+  picker:{padding:16, marginBottom:17},
   quick:{gap:6, marginBottom:17},
   quickHead:{flexDirection:'row', alignItems:'center', justifyContent:'space-between', paddingHorizontal:3},
   shell:{backgroundColor:'white', borderRadius:25, overflow:'hidden'},

@@ -150,7 +150,8 @@ final class PhoneClient: ObservableObject {
             data["devices"] = directory.rows.filter { !$0.localHost }.map { row -> [String:Any] in
                 ["id":row.id, "name":row.name, "number":row.number ?? "", "enabled":row.rights.enabled, "online":row.online,
                  "connected":row.connected == true, "control":row.rights.control, "hostLocked":row.hostLocked == true,
-                 "needsCode":row.needsCode == true, "canReturn":row.returning]
+                 "needsCode":row.needsCode == true, "canReturn":row.returning,
+                 "sharing":row.sharing == true, "unbound":row.role == "share"]
             }
             data["stale"] = !directory.message.isEmpty
             data["message"] = message
@@ -229,7 +230,7 @@ final class PhoneClient: ObservableObject {
         case "update": checkVersion()
         case "autoUpdate": defaults.set(on ? account.server : "", forKey:updateKey)
         case "join", "disconnect", "forget":
-            guard let row = directory.rows.first(where: { !$0.localHost && $0.id == id }) else { return }
+            guard let row = directory.rows.first(where: { $0.role == "viewer" && $0.id == id }) else { return }
             if op == "disconnect" { directory.change("disconnect",row) }
             else if op == "forget" { removal = row }
             else if row.online, row.rights.enabled, row.connected != true, row.hostLocked != true, directory.message.isEmpty {

@@ -65,8 +65,11 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Spark-Policy", "1")
-	if presence, ok := data.(devicePresence); ok && presence.state != "" {
-		req.Header.Set(devicepolicy.DesktopStateHeader, presence.state)
+	if presence, ok := data.(devicePresence); ok {
+		req.Header.Set(devicepolicy.ShareListHeader, "1")
+		if presence.state != "" {
+			req.Header.Set(devicepolicy.DesktopStateHeader, presence.state)
+		}
 	}
 	if op == "arm" {
 		req.Header.Set(devicepolicy.RollingApprovalHeader, "1")
@@ -241,12 +244,16 @@ func openViewer(a *Account, link string) (*Link, error) {
 }
 
 func (l *Link) waitForViewer(ctx context.Context) error {
+	poll := map[string]string{"device": l.grant.Device}
+	if offer := l.invite.Load(); offer != nil && offer.name != "" {
+		poll["name"] = offer.name
+	}
 	for ctx.Err() == nil {
 		var result struct {
 			Ready  bool
 			Public string
 		}
-		err := l.post(ctx, "poll", map[string]string{"device": l.grant.Device}, &result)
+		err := l.post(ctx, "poll", poll, &result)
 		if err != nil {
 			return err
 		}

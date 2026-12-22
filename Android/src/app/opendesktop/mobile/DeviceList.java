@@ -88,10 +88,12 @@ final class DeviceList {
             JSONArray fresh=new JSONArray();
             for(int i=0;i<entries.length();i++) {
                 JSONObject row=entries.getJSONObject(i);
-                if(!"viewer".equals(row.optString("role"))) continue;
+                boolean unbound="share".equals(row.optString("role"));
+                if(!unbound&&!"viewer".equals(row.optString("role"))) continue;
                 JSONObject rights=row.getJSONObject("rights");
                 fresh.put(new JSONObject().put("id", row.getString("id"))
                     .put("number", row.optString("number"))
+                    .put("sharing", row.optBoolean("sharing")).put("unbound", unbound)
                     .put("name", row.getString("host")).put("enabled", rights.getBoolean("enabled"))
                     .put("control", rights.getBoolean("control")).put("online", row.getBoolean("hostOnline"))
                     .put("connected", row.optBoolean("connected")).put("canReturn", row.optBoolean("canReturn"))
@@ -108,7 +110,7 @@ final class DeviceList {
         if(!active || account==null || confirmation!=null) return;
         for(int i=0;i<rows.length();i++) {
             JSONObject row=rows.optJSONObject(i);
-            if(!id.equals(row.optString("id"))) continue;
+            if(!id.equals(row.optString("id")) || row.optBoolean("unbound")) continue;
             String name=row.optString("name");
             if("forget".equals(action)) remove(id,name);
             else if("disconnect".equals(action)) disconnect(id);
