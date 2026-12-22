@@ -172,7 +172,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
             else open(data.optString("password"),"",workspace.bindingName(),number,number);
             break;
         case "join":case "disconnect":case "forget":
-            workspace.devices.action(op,id);break;
+            workspace.devices.action(op,id,data.optString("password"));break;
         case "dismiss":workspace.message="";break;
         case "keep":workspace.setKeep(on);break;
         case "autoUpdate":if(updates!=null)updates.automatic(on);break;

@@ -29,8 +29,9 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
   const number = destination.replace(/\s/g, '')
   const linkMode = /[^0-9]/.test(number)
   const shareCount = devices.filter(sharing).length
-  const known = number ? devices.find(d => d.role === 'viewer' && d.number === number &&
-    d.rights.enabled && d.hostOnline && !d.connected) : undefined
+  const known = number ? devices.find(d => d.role !== 'host' && d.number === number &&
+    (d.role === 'share' || d.rights.enabled) && d.hostOnline && !d.connected) : undefined
+  const direct = known?.accountJoin && !known.needsPassword && sharing(known)
   const hostLocked = known?.hostLocked
   const returning = known?.canReturn && !known.needsCode && !hostLocked ? known : undefined
   const surfaces = useRef<HTMLDivElement>(null)
@@ -159,10 +160,15 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
         message.warning('请输入 9 位设备代码。')
         return
       }
-      const password = passwordField.current!.value
-      if (!password && returning) open({ device: returning.id }, returning.host)
-      else if (/^[0-9]{4,8}$/.test(password)) open({ number, password, bindName }, number)
-      else {
+      const password = passwordField.current?.value ?? ''
+      if (direct) {
+        if (known.role === 'share') open({ number, password: '', bindName }, known.host)
+        else open({ device: known.id }, known.host)
+      } else if (!password && returning) open({ device: returning.id }, returning.host)
+      else if (/^[0-9]{4,8}$/.test(password)) {
+        if (known?.needsPassword) open({ device: known.id, code: password }, known.host)
+        else open({ number, password, bindName }, number)
+      } else {
         passwordField.current?.focus()
         message.warning('请输入 4～8 位数字连接密码。')
       }
@@ -188,7 +194,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
                 if (passwordField.current) passwordField.current.value = ''
               }} onInvalid={invalidMessage('请输入设备代码或粘贴配对链接。')} required />
           </div>
-          {!linkMode && <div className="field">
+          {!linkMode && !direct && <div className="field">
             <svg className="icon" aria-hidden><use href="#lock" /></svg>
             <input ref={passwordField} id="control-password" type="password" aria-label="连接密码" inputMode="numeric"
               disabled={hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '连接密码'} autoComplete="off" />

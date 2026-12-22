@@ -43,6 +43,7 @@ func (g *gateway) deviceRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /v1/enroll/share", g.share)
 	mux.HandleFunc("POST /v1/enroll/join", g.joinNumber)
+	mux.HandleFunc("POST /v1/enroll/join-account", g.joinAccount)
 	mux.HandleFunc("POST /v1/enroll/share-password", g.changePassword)
 	mux.HandleFunc("POST /v1/enroll/approval-heartbeat", g.approvalHeartbeat)
 	for _, op := range []string{"bind", "presence", "request", "collect", "accept", "decline", "cancel", "unbind", "arm", "automatic", "disconnect", "device-code", "verified"} {
@@ -95,7 +96,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	if !bearer || !valid {
 		return 410, nil
 	}
-	e.seen[side] = now
+	e.markSeen(side, now)
 
 	if op == "unbind" {
 		if err := g.unbind(e); err != nil {
@@ -119,13 +120,16 @@ func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, n
 	d := &g.registry
 	active := make(map[string]bool)
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.validLogin(login) || g.scope() != scope || g.draining {
+		return 403, nil
+	}
 	waiting := g.waitingShares(login, now, includeShares)
 	for _, p := range g.devices {
 		if g.connectedPair(p, now) {
 			active[p.approvalDevice()] = true
 		}
 	}
-	g.mu.Unlock()
 	rows := make([]deviceView, 0, len(proofs))
 	for _, proof := range proofs {
 		e := d.entries[proof.ID]
@@ -136,8 +140,14 @@ func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, n
 		if !ok {
 			continue
 		}
-		e.seen[side] = now
+		if side == viewerSide && g.login.leases[login] != nil {
+			e.viewerDevice = g.login.leases[login].device
+		}
+		e.markSeen(side, now)
 		row := e.view(now)
+		if side == viewerSide && row.HostOnline && !e.hostSince.IsZero() {
+			row.OnlineSince = e.hostSince.Unix()
+		}
 		if number := d.numbers[e.HostIndex]; now.Before(number.Until) {
 			row.Number = number.Number
 		}
@@ -159,7 +169,7 @@ func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, n
 			}
 		}
 		row.HostLocked = side == viewerSide && row.HostOnline && e.hostLocked(now)
-		row.CanReturn = e.canReturn(now)
+		row.CanReturn = e.canReturn(now) && (side == hostSide || !g.login.policy.Enabled || g.sameAccount(e.arm.login, login, now))
 		row.NeedsCode = e.codeRequired && !row.CanReturn && !row.HostLocked
 		row.Connected = active[e.ID]
 		row.Role = deviceRoles[side]
@@ -182,8 +192,7 @@ func (g *gateway) waitingShares(login [32]byte, now time.Time, include bool) map
 	waiting := make(map[string]deviceView)
 	for _, p := range g.devices {
 		inv := p.invitation
-		if inv == nil || p.viewer != [32]byte{} || !now.Before(p.deadline()) ||
-			now.Sub(inv.lastPoll) >= onlineWindow || !g.validPair(p) {
+		if !g.waitingShare(p, now) {
 			continue
 		}
 		host := g.login.leases[p.hostLogin]
@@ -191,7 +200,10 @@ func (g *gateway) waitingShares(login [32]byte, now time.Time, include bool) map
 			continue
 		}
 		row := deviceView{Number: inv.number, Sharing: true, HostOnline: true}
-		if g.login.policy.Enabled && mine.account == host.account && mine.account != [32]byte{} {
+		owner := g.sameAccount(p.hostLogin, login, now)
+		row.AccountJoin = inv.accountShare && owner
+		row.NeedsPassword = inv.accountShare && !owner
+		if owner {
 			row.Role = "share"
 			row.Host = inv.name
 			if row.Host == "" {
@@ -208,12 +220,18 @@ func mergeShares(rows []deviceView, waiting map[string]deviceView) []deviceView 
 	// never reappear as a separate selectable unpaired computer.
 	for i := len(rows) - 1; i >= 0 && len(waiting) > 0; i-- {
 		row := &rows[i]
-		if _, ok := waiting[row.Number]; !ok || row.Role != "viewer" {
+		share, ok := waiting[row.Number]
+		if !ok || row.Role != "viewer" {
 			continue
 		}
 		delete(waiting, row.Number)
 		if row.Rights.Enabled && !row.HostLocked && !row.Connected {
 			row.Sharing, row.HostOnline = true, true
+			row.AccountJoin, row.NeedsPassword = share.AccountJoin, share.NeedsPassword
+			if row.AccountJoin || row.NeedsPassword {
+				row.NeedsCode = false
+				row.CanReturn = row.CanReturn && row.AccountJoin
+			}
 		}
 	}
 	first := len(rows)

@@ -11,23 +11,35 @@ function status(row: Device, stale: boolean) {
   if (stale) return '状态更新中…';
   if (!enabled(row)) return '已停用';
   if (!row.online && !row.connected) return '离线';
-  if (row.hostLocked && !row.connected) return '已锁屏，解锁后可连接';
-  const shared = row.sharing && connectable(row);
-  return [row.connected ? '已连接' : shared ? '共享中' : '在线',
-    shared && row.number?.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3'),
-    !row.unbound && !row.control && '仅查看']
-    .filter(Boolean).join(' · ');
+  if (row.hostLocked && !row.connected) return '已锁屏';
+  return row.connected ? '已连接' : row.sharing ? '共享中' : '在线';
 }
+
+function detail(row: Device) {
+  if (row.hostLocked) return '解锁后可连接';
+  if (row.sharing && row.number) return row.number.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3');
+  if (!row.onlineSince) return '';
+  const since = new Date(row.onlineSince * 1000);
+  return String(since.getHours()).padStart(2, '0') + ':' + String(since.getMinutes()).padStart(2, '0') + ' 上线';
+}
+
+export const accountShare = (row?: Device) => !!row && !!row.accountJoin && !!row.sharing &&
+  !row.needsPassword && connectable(row);
 
 type Choose = (number: string) => void;
 
-export function Computer({row, stale, quick, choose}: {row: Device; stale: boolean; quick?: boolean; choose: Choose}) {
+export function Computer({row, stale, quick, choose, name}: {
+  row: Device; stale: boolean; quick?: boolean; choose: Choose; name: string;
+}) {
   const live = !stale && enabled(row) && row.online && !row.hostLocked;
+  const second = !stale && enabled(row) && row.online && detail(row);
   const title = row.connected ? '断开连接' : row.needsCode ? '验证连接' : row.unbound || row.control ? '连接' : '查看';
   const join = () => {
     if (!live || row.connected) return;
-    if (row.unbound && row.number) choose(row.number);
-    else send('join', {id: row.id});
+    if (row.unbound && row.number && accountShare(row)) {
+      send('connect', {name, number:row.number, password:''});
+    } else if ((row.unbound || row.needsPassword) && row.number) choose(row.number);
+    else send('join', {id:row.id});
   };
   const disconnect = () => send('disconnect', {id: row.id});
   return <View style={ui.card}>
@@ -40,8 +52,11 @@ export function Computer({row, stale, quick, choose}: {row: Device; stale: boole
         </Text>
         <View style={s.status}>
           <View style={[ui.dot, !live && {backgroundColor:'#9DAEC6'}]}/>
-          <Text style={[s.caption, live && {color:teal}]}>{status(row, stale)}</Text>
+          <Text style={[s.caption, live && {color:teal}]}>
+            {status(row, stale)}{live && !row.unbound && !row.control ? ' · 仅查看' : ''}
+          </Text>
         </View>
+        {!!second && <Text style={s.detail} numberOfLines={1} adjustsFontSizeToFit>{second}</Text>}
       </View>
       <Tap label={title} disabled={!row.connected && !live}
         onPress={row.connected ? disconnect : join}
@@ -101,7 +116,7 @@ export function Devices({devices, stale: outOfDate, name, retrying, offline, cho
           <Text style={s.local}>本机</Text>
         </View>
       </View>}
-      {rows.map(row => <Computer row={row} key={row.id} stale={stale} choose={choose}/>)}
+      {rows.map(row => <Computer name={name} row={row} key={row.id} stale={stale} choose={choose}/>)}
       {!showLocal && !rows.length && <Tap label="重置筛选" onPress={() => {setQuery(''); setOnline(false);}}>
         <Text style={{color:muted}}>没有匹配的设备</Text><Text style={ui.link}>重置</Text>
       </Tap>}
@@ -114,6 +129,7 @@ const s = StyleSheet.create({
   labels: {flex:1, minWidth:0, gap:5},
   status: {flexDirection:'row', alignItems:'center', gap:5},
   caption: {fontSize:13, color:muted, flex:1, lineHeight:18},
+  detail: {fontSize:13, color:muted, lineHeight:18, fontVariant:['tabular-nums']},
   join: {backgroundColor:blue, minWidth:72, paddingHorizontal:13},
   joinLabel: {fontSize:14, fontWeight:'600', color:'#FFF'},
   stop: {backgroundColor:'#FFF0F1'},

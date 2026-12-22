@@ -151,7 +151,8 @@ final class PhoneClient: ObservableObject {
                 ["id":row.id, "name":row.name, "number":row.number ?? "", "enabled":row.rights.enabled, "online":row.online,
                  "connected":row.connected == true, "control":row.rights.control, "hostLocked":row.hostLocked == true,
                  "needsCode":row.needsCode == true, "canReturn":row.returning,
-                 "sharing":row.sharing == true, "unbound":row.role == "share"]
+                 "sharing":row.sharing == true, "unbound":row.role == "share",
+                 "onlineSince":row.onlineSince ?? 0, "accountJoin":row.accountJoin == true, "needsPassword":row.needsPassword == true]
             }
             data["stale"] = !directory.message.isEmpty
             data["message"] = message
@@ -234,7 +235,8 @@ final class PhoneClient: ObservableObject {
             if op == "disconnect" { directory.change("disconnect",row) }
             else if op == "forget" { removal = row }
             else if row.online, row.rights.enabled, row.connected != true, row.hostLocked != true, directory.message.isEmpty {
-                if row.needsCode == true { verification = row }
+                if row.needsPassword == true { connect(data["password"] as? String ?? "",device:row) }
+                else if row.needsCode == true { verification = row }
                 else { connect("",device:row) }
             }
         default: break

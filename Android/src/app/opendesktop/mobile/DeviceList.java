@@ -94,6 +94,8 @@ final class DeviceList {
                 fresh.put(new JSONObject().put("id", row.getString("id"))
                     .put("number", row.optString("number"))
                     .put("sharing", row.optBoolean("sharing")).put("unbound", unbound)
+                    .put("accountJoin",row.optBoolean("accountJoin")).put("needsPassword",row.optBoolean("needsPassword"))
+                    .put("onlineSince",row.optLong("onlineSince"))
                     .put("name", row.getString("host")).put("enabled", rights.getBoolean("enabled"))
                     .put("control", rights.getBoolean("control")).put("online", row.getBoolean("hostOnline"))
                     .put("connected", row.optBoolean("connected")).put("canReturn", row.optBoolean("canReturn"))
@@ -106,7 +108,7 @@ final class DeviceList {
         host.changed();
     }
 
-    void action(String action,String id) {
+    void action(String action,String id,String password) {
         if(!active || account==null || confirmation!=null) return;
         for(int i=0;i<rows.length();i++) {
             JSONObject row=rows.optJSONObject(i);
@@ -116,7 +118,8 @@ final class DeviceList {
             else if("disconnect".equals(action)) disconnect(id);
             else if("join".equals(action) && !stale && row.optBoolean("online")
                 && row.optBoolean("enabled") && !row.optBoolean("connected") && !row.optBoolean("hostLocked")) {
-                if(row.optBoolean("needsCode")) verify(id,name);
+                if(row.optBoolean("needsPassword")) host.connectDevice(id,name,password);
+                else if(row.optBoolean("needsCode")) verify(id,name);
                 else host.connectDevice(id,name,"");
             }
             return;

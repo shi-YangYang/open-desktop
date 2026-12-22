@@ -99,6 +99,7 @@ function Invite({ data, refresh }: { data: Snapshot; refresh: () => Promise<void
 type Props = {
   data?: Snapshot
   server: string
+  signedIn: boolean
   offline: boolean
   computer: Computer
   display?: Display
@@ -108,7 +109,7 @@ type Props = {
   setStarting: (value: boolean) => void
 }
 
-export function Sharing({ data, server, offline, computer, display, refresh, pinned, starting, setStarting }: Props) {
+export function Sharing({ data, server, signedIn, offline, computer, display, refresh, pinned, starting, setStarting }: Props) {
   const permissions = useRef<HTMLDialogElement>(null)
   const files = useRef<HTMLInputElement>(null)
   const clipboard = useRef<HTMLInputElement>(null)
@@ -185,7 +186,7 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
     <dialog ref={permissions} id="permissions" aria-labelledby="permission-title">
       <form method="dialog">
         <h2 id="permission-title">共享权限</h2>
-        <p id="share-note">配对后对方可查看屏幕并操作键鼠。</p>
+        <p id="share-note">{signedIn && '共享时，同一钉钉账号可直接连接，其他账号需输入连接密码。'}配对后对方可查看屏幕并操作键鼠。</p>
         <label className="checkline"><input ref={files} id="allow-files" type="checkbox" defaultChecked />传输文件（自动接收）</label>
         <label className="checkline"><input ref={clipboard} id="allow-clipboard" type="checkbox" defaultChecked />同步新复制的文本</label>
         <button>完成</button>
@@ -214,13 +215,13 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
         <div className="host-fields">
           <label><span><svg className="icon" aria-hidden><use href="#monitor" /></svg>本机名称</span>
             <input id="host-name" maxLength={32} autoComplete="off" placeholder={computer.placeholder} value={computer.name} onChange={e => computer.setName(e.target.value)} /></label>
-          <label><span><svg className="icon" aria-hidden><use href="#lock" /></svg>连接密码 · 4～8 位数字</span>
+          <label><span><svg className="icon" aria-hidden><use href="#lock" /></svg>{signedIn ? '其他账号的连接密码' : '连接密码 · 4～8 位数字'}</span>
             <input ref={password} {...passwordInput} id="host-password" placeholder="留空沿用，首次自动生成" title="留空沿用当前密码，或输入 4～8 位数字" /></label>
         </div>
         <button id="start" disabled={starting || offline || !!data?.viewers} aria-describedby="share-note">{starting ? '正在开启…' : '开启共享'}</button>
       </div>
       <div className="launch-options">
-        <label className="policy-row">24小时免验证<input id="host-bind" type="checkbox" role="switch" className="policy-switch" defaultChecked /></label>
+        <label className="policy-row">{signedIn ? '同账号允许 24 小时重连' : '24小时免验证'}<input id="host-bind" type="checkbox" role="switch" className="policy-switch" defaultChecked /></label>
         <label className="policy-row">共享系统声音<input type="checkbox" role="switch" className="policy-switch" id="allow-sound" /></label>
       </div>
     </form>

@@ -5,6 +5,7 @@ import { command } from './native'
 
 export type Device = {
   id: string; number?: string; host: string; viewer: string; role: 'host' | 'viewer' | 'share'; sharing?: boolean
+  accountJoin?: boolean; needsPassword?: boolean
   hostOnline: boolean; viewerOnline: boolean; connected?: boolean; hostLocked?: boolean
   request?: string; verified?: boolean; needsCode?: boolean; canReturn?: boolean
   trustedUntil?: number; renewable?: boolean
@@ -75,7 +76,7 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
     <div className="tools">
       {!host(row) && !row.connected && <button disabled={busy || !enabled || !online(row) || row.hostLocked || !canView} onClick={connect}>连接</button>}
       {returning || row.hostLocked || row.connected
-        ? <button className="light disconnect" title="断开后，下次连接需要验证码" disabled={busy} onClick={() => act('disconnect', row)}>断开连接</button>
+        ? <button className="light disconnect" title="结束当前连接并撤销此次续期" disabled={busy} onClick={() => act('disconnect', row)}>断开连接</button>
         : host(row) && enabled && row.needsCode && !row.request &&
           <button className="light" disabled={busy || locked} onClick={() => act('code', row)}>查看验证码</button>}
       {row.role !== 'share' && <button className="text forget" disabled={busy} title="解除绑定" aria-label="解除绑定" onClick={forget}>
@@ -178,7 +179,9 @@ export function Devices({ rows, setRows, local, visible, locked, canView, open, 
           message.info('这台电脑暂时无法连接。')
           return
         }
-        if (row.role === 'share') {
+        if (row.role === 'share' && row.number && row.accountJoin && sharing(row)) {
+          open({ number:row.number, password:'', bindName:local.name }, row.host)
+        } else if (row.role === 'share' || row.needsPassword) {
           if (row.number) choose(row.number)
         } else if (row.needsCode) setCode({ row })
         else open({ device: row.id }, row.host)

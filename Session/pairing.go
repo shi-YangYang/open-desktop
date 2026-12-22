@@ -71,6 +71,9 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 			req.Header.Set(devicepolicy.DesktopStateHeader, presence.state)
 		}
 	}
+	if op == "share" && login != "" {
+		req.Header.Set(devicepolicy.AccountShareHeader, "1")
+	}
 	if op == "arm" {
 		req.Header.Set(devicepolicy.RollingApprovalHeader, "1")
 	}
@@ -109,7 +112,7 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 		}
 		return expired
 	case 404:
-		if op == "share" || op == "join" || op == "share-password" {
+		if op == "share" || op == "join" || op == "join-account" || op == "share-password" {
 			return errors.New("中转服务尚不支持设备代码，请先升级中转服务")
 		}
 		return errors.New("中转服务未找到对应功能")
@@ -119,11 +122,20 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 		}
 		return errors.New("设备离线、正在使用或另一端未同意绑定")
 	case 422:
+		if op == "join-account" {
+			return errors.New("请刷新设备列表，确认电脑仍在共享且登录同一钉钉账号")
+		}
 		if op == "join" {
 			return errors.New("设备代码或连接密码不正确，或共享已结束。多次输错请稍后再试")
 		}
+		if op == "request" {
+			return errors.New("连接密码或设备验证码不正确，请重新输入")
+		}
 		return errors.New("设备验证码错误或已过期，请重新获取")
 	case 428:
+		if op == "claim" {
+			return errors.New("不同账号请使用设备代码和连接密码")
+		}
 		return errors.New("请刷新设备列表，输入被控电脑上的验证码")
 	case 423:
 		if resp.Header.Get(devicepolicy.DesktopStateHeader) == devicepolicy.DesktopLocked {

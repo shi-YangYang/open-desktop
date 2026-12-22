@@ -150,7 +150,7 @@ func (c *loginTest) authorize(code string) string {
 	// Only the provider response counts; the callback query cannot assert membership.
 	path := callbackPath + "?state=" + next.Query().Get("state") + "&authCode=" + code + "&corpId=" + testCorp
 	c.call("GET", path, "", "", "", nil, 403)
-	if code != "granted" {
+	if code != "granted" && code != "another" {
 		page := c.call("GET", path, "", "", "", browser, 403)
 		if !strings.Contains(page.Body.String(), "企业不匹配") || strings.Contains(page.Body.String(), "ticket=") {
 			c.t.Fatal("unexpected enterprise denial")

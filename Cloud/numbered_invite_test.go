@@ -21,6 +21,10 @@ import (
 
 func numberedClients(t *testing.T, c *loginTest) *deviceFixture {
 	t.Helper()
+	return numberedViewer(t, c, "granted")
+}
+
+func numberedViewer(t *testing.T, c *loginTest, viewerCode string) *deviceFixture {
 	f := &deviceFixture{t: t, g: c.g, owner: c.owner, srv: httptest.NewTLSServer(c.h), host: session.NewAccount(), viewer: session.NewAccount(), hv: testLoginStore{}, vv: testLoginStore{}}
 	before, dialer := http.DefaultTransport, websocket.DefaultDialer
 	http.DefaultTransport = f.srv.Client().Transport
@@ -37,7 +41,11 @@ func numberedClients(t *testing.T, c *loginTest) *deviceFixture {
 	for a, store := range map[*session.Account]testLoginStore{f.host: f.hv, f.viewer: f.vv} {
 		if c.g.login.policy.Enabled {
 			hash := sha256.Sum256([]byte(f.srv.URL))
-			store[base64.RawURLEncoding.EncodeToString(hash[:])] = c.authorize("granted")
+			code := "granted"
+			if a == f.viewer {
+				code = viewerCode
+			}
+			store[base64.RawURLEncoding.EncodeToString(hash[:])] = c.authorize(code)
 		}
 		a.SetLoginStore(store)
 		if !strings.Contains(a.Action("connect", f.srv.URL), `"phase":"ready"`) {

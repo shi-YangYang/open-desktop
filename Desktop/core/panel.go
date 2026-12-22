@@ -299,9 +299,10 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, plan hostPlan, 
 			return
 		}
 		if plan.trusted {
-			// Carry only the file permission granted by the current local
-			// share; host.run also checks this device's server-side rights.
+			// Verifying a bound caller must not enable permissions that
+			// the host turned off on the current share.
 			plan.options.Files = p.plan.options.Files
+			plan.options.Reconnect = plan.options.Reconnect && p.plan.options.Reconnect
 		}
 		previous = p.done
 		p.cancel()

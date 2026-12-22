@@ -66,7 +66,7 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
         local={{ name: localName, retrying: account.retrying || offline, sharing: active }}
         home={home} refresh={refresh} choose={number => control.current?.choose(number)} open={(request, title) => control.current?.open(request, title)} />
       <div id="home" hidden={page !== 'home'}>
-        <Sharing data={snapshot} server={account.server} offline={offline} computer={computer} display={display}
+        <Sharing data={snapshot} signedIn={!!account.authenticated} server={account.server} offline={offline} computer={computer} display={display}
           refresh={refresh} pinned={boot.pinned} starting={starting} setStarting={setStarting} />
         <Control ref={control} devices={devices} computer={computer} enabled={enabled} visible={enabled && page === 'home'}
           canOpen={canOpen} home={home} showDevices={() => select('device')} refresh={refresh} />

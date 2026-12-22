@@ -162,7 +162,7 @@ func (a *Account) BindDisplay(l *Link, name, display string) error {
 }
 
 // Devices validates each binding against local proof. Unpaired shares
-// appear only as temporary display rows for the normal number/password flow.
+// are temporary display rows; the relay verifies the selected account again on join.
 func (a *Account) Devices() (string, error) {
 	d, err := a.directory()
 	if err != nil {
@@ -187,23 +187,26 @@ func (a *Account) Devices() (string, error) {
 	}
 	a.mu.Unlock()
 	type deviceRow struct {
-		Sharing      bool                `json:"sharing,omitempty"`
-		Connected    bool                `json:"connected,omitempty"`
-		Number       string              `json:"number,omitempty"`
-		Rights       devicepolicy.Rights `json:"rights"`
-		ID           string              `json:"id"`
-		Role         string              `json:"role"`
-		Host         string              `json:"host"`
-		Viewer       string              `json:"viewer"`
-		Request      string              `json:"request,omitempty"`
-		Verified     bool                `json:"verified,omitempty"`
-		CanReturn    bool                `json:"canReturn,omitempty"`
-		NeedsCode    bool                `json:"needsCode,omitempty"`
-		TrustedUntil int64               `json:"trustedUntil,omitempty"`
-		Renewable    bool                `json:"renewable,omitempty"`
-		HostLocked   bool                `json:"hostLocked,omitempty"`
-		HostOnline   bool                `json:"hostOnline"`
-		ViewerOnline bool                `json:"viewerOnline"`
+		AccountJoin   bool                `json:"accountJoin,omitempty"`
+		NeedsPassword bool                `json:"needsPassword,omitempty"`
+		OnlineSince   int64               `json:"onlineSince,omitempty"`
+		Sharing       bool                `json:"sharing,omitempty"`
+		Connected     bool                `json:"connected,omitempty"`
+		Number        string              `json:"number,omitempty"`
+		Rights        devicepolicy.Rights `json:"rights"`
+		ID            string              `json:"id"`
+		Role          string              `json:"role"`
+		Host          string              `json:"host"`
+		Viewer        string              `json:"viewer"`
+		Request       string              `json:"request,omitempty"`
+		Verified      bool                `json:"verified,omitempty"`
+		CanReturn     bool                `json:"canReturn,omitempty"`
+		NeedsCode     bool                `json:"needsCode,omitempty"`
+		TrustedUntil  int64               `json:"trustedUntil,omitempty"`
+		Renewable     bool                `json:"renewable,omitempty"`
+		HostLocked    bool                `json:"hostLocked,omitempty"`
+		HostOnline    bool                `json:"hostOnline"`
+		ViewerOnline  bool                `json:"viewerOnline"`
 	}
 	var rows []deviceRow
 	err = enroll(d.ctx, d.endpoint, "presence", "", d.token, presence, &rows)
@@ -220,7 +223,7 @@ func (a *Account) Devices() (string, error) {
 				return "", invalidResponse
 			}
 			seen[id] = true
-			rows[i] = deviceRow{ID: id, Role: "share", Host: v.Host, Number: v.Number, HostOnline: true, Sharing: true}
+			rows[i] = deviceRow{ID: id, Role: "share", Host: v.Host, Number: v.Number, HostOnline: true, Sharing: true, AccountJoin: v.AccountJoin}
 			continue
 		}
 		own, err := d.lookup(v.ID)

@@ -6,6 +6,9 @@ export type Device = {
   id: string;
   number?: string;
   sharing?: boolean;
+  accountJoin?: boolean;
+  needsPassword?: boolean;
+  onlineSince?: number;
   unbound?: boolean;
   name: string;
   enabled: boolean;
@@ -86,7 +89,7 @@ type Intent = {
   notifications: void;
   update: void;
   dismiss: void;
-  join: {id: string};
+  join: {id: string; password?: string};
   disconnect: {id: string};
   forget: {id: string};
   tab: {id: string};

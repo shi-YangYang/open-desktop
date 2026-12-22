@@ -5,15 +5,17 @@ import (
 	"strconv"
 	"time"
 
+	"spark-sharkode/Session/devicepolicy"
 	"spark-sharkode/internal/paircode"
 )
 
-// One pending invitation has two entry points (QR or number + password).
+// The QR, password and signed-in account paths consume the same invitation.
 // Neither the password nor the pairing keys go in the on-disk directory.
 type numberedInvite struct {
 	index, number, hostPublic, viewerPublic string
 	name                                    string
 	until, lastPoll                         time.Time
+	accountShare                            bool
 	password                                [32]byte
 	attempts                                loginAttempts
 }
@@ -51,6 +53,7 @@ func (g *gateway) share(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		return
 	}
+	inv.accountShare = g.login.policy.Enabled && r.Header.Get(devicepolicy.AccountShareHeader) == "1"
 	// A newly opened share replaces only a pending invite on this installation,
 	// never a claimed or connected session.
 	for _, p := range g.devices {
@@ -108,6 +111,73 @@ func (g *gateway) changePassword(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]string{"password": in.Password})
 }
 
+// Account claims are not empty PIN attempts. The server checks two different
+// live installations of one verified DingTalk user; a matching corp is not enough.
+// Caller holds gateway.mu.
+func (g *gateway) sameAccount(host, viewer [32]byte, now time.Time) bool {
+	h, v := g.login.leases[host], g.login.leases[viewer]
+	return g.login.policy.Enabled && h != nil && v != nil && now.Before(h.expires) && now.Before(v.expires) &&
+		h.account != [32]byte{} && h.account == v.account &&
+		h.device != [32]byte{} && v.device != [32]byte{} && h.device != v.device
+}
+
+func (g *gateway) waitingShare(p *pairing, now time.Time) bool {
+	return p != nil && p.invitation != nil && p.viewer == [32]byte{} && now.Before(p.deadline()) &&
+		now.Sub(p.invitation.lastPoll) < onlineWindow && g.validPair(p)
+}
+
+// A directory row is only a hint. Recheck the invitation and login under the
+// same lock as take; an old row must not survive a logout or stopped share.
+func (g *gateway) joinAccount(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Number, Public string }
+	if !readOne(http.MaxBytesReader(w, r.Body, 512), &in) || !paircode.Number(in.Number) || !validProof(in.Public) {
+		w.WriteHeader(400)
+		return
+	}
+	login := digest(r.Header.Get("X-Spark-Session"))
+	g.registry.mu.Lock()
+	g.mu.Lock()
+	reply, status := g.claimAccount(login, in.Number, in.Public)
+	g.mu.Unlock()
+	g.registry.mu.Unlock()
+	if status != 200 {
+		w.WriteHeader(status)
+		return
+	}
+	respond(w, reply)
+}
+
+func (g *gateway) claimAccount(login [32]byte, number, public string) (map[string]string, int) {
+	if !g.login.policy.Enabled || !g.validLogin(login) {
+		return nil, 403
+	}
+	if g.accessPolicy.BoundOnly || g.draining {
+		return nil, 423
+	}
+	now := time.Now()
+	for _, p := range g.devices {
+		if !g.waitingShare(p, now) || !p.invitation.accountShare || p.invitation.number != number ||
+			!g.sameAccount(p.hostLogin, login, now) {
+			continue
+		}
+		// An existing viewer uses its binding proof and scoped permissions.
+		// Unknown older restricted bindings must not be assumed unrestricted.
+		for _, e := range g.registry.entries {
+			if e.HostIndex == p.invitation.index && (e.viewerDevice == g.login.leases[login].device ||
+				e.viewerDevice == [32]byte{} && e.rights() != devicepolicy.Default()) {
+				return nil, 423
+			}
+		}
+		return p.take(login, public), 200
+	}
+	return nil, 422
+}
+
+func (inv *numberedInvite) acceptPassword(password string, now time.Time) bool {
+	valid := matches(inv.password, password)
+	return inv.attempts.admit(now, valid) && valid
+}
+
 func (g *gateway) joinNumber(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Number, Password, Public string }
 	if !readOne(http.MaxBytesReader(w, r.Body, 512), &in) || !paircode.Number(in.Number) || !paircode.Password(in.Password) || !validProof(in.Public) {
@@ -143,8 +213,7 @@ func (g *gateway) matchNumber(login [32]byte, number, password, public string) (
 		if inv == nil || inv.number != number || p.viewer != [32]byte{} || !now.Before(p.deadline()) || !g.validPair(p) {
 			continue
 		}
-		valid := matches(inv.password, password)
-		if !inv.attempts.admit(now, valid) || !valid {
+		if !inv.acceptPassword(password, now) {
 			return nil, 422
 		}
 		return p.take(login, public), 200

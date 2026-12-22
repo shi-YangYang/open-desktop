@@ -1,6 +1,9 @@
 package session
 
-import "errors"
+import (
+	"errors"
+	"spark-sharkode/internal/paircode"
+)
 
 func deviceCodeValid(code string) bool {
 	if len(code) != 8 {
@@ -50,8 +53,8 @@ func (a *Account) DeviceCode(id string) (string, error) {
 }
 
 func (a *Account) RequestDeviceWithCode(id string, code string) (*DeviceCall, error) {
-	if code != "" && !deviceCodeValid(code) {
-		return nil, errors.New("请输入 8 位设备验证码")
+	if code != "" && !paircode.Password(code) {
+		return nil, errors.New("请输入连接密码或 8 位设备验证码")
 	}
 	call, err := a.RequestDevice(id)
 	if err != nil {

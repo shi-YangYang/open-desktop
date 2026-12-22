@@ -48,6 +48,7 @@ type registration struct {
 	complete bool
 }
 type deviceRequest struct {
+	share        string // live invitation that authorized this request, never a stored grant
 	id           string
 	token, login [32]byte
 	verifiedBy   [32]byte
@@ -57,6 +58,8 @@ type deviceRequest struct {
 }
 type deviceEntry struct {
 	deviceRecord
+	viewerDevice [32]byte // installation from the authenticated viewer, in memory only
+	hostSince    time.Time
 	seen         [2]time.Time
 	pending      *deviceRequest
 	arm          unattended
@@ -78,24 +81,27 @@ type directory struct {
 	numbers hostNumbers
 }
 type deviceView struct {
-	Sharing      bool                `json:"sharing,omitempty"`
-	Number       string              `json:"number,omitempty"`
-	Connected    bool                `json:"connected,omitempty"`
-	Rights       devicepolicy.Rights `json:"rights"`
-	Revision     uint64              `json:"revision"`
-	ID           string              `json:"id"`
-	Host         string              `json:"host"`
-	Viewer       string              `json:"viewer"`
-	Created      time.Time           `json:"created"`
-	HostLocked   bool                `json:"hostLocked,omitempty"`
-	HostOnline   bool                `json:"hostOnline"`
-	ViewerOnline bool                `json:"viewerOnline"`
-	Role         string              `json:"role,omitempty"`
-	Request      string              `json:"request,omitempty"`
-	NeedsCode    bool                `json:"needsCode,omitempty"`
-	CanReturn    bool                `json:"canReturn,omitempty"`
-	Verified     bool                `json:"verified,omitempty"`
-	TrustedUntil int64               `json:"trustedUntil,omitempty"`
+	AccountJoin   bool                `json:"accountJoin,omitempty"`
+	NeedsPassword bool                `json:"needsPassword,omitempty"`
+	OnlineSince   int64               `json:"onlineSince,omitempty"`
+	Sharing       bool                `json:"sharing,omitempty"`
+	Number        string              `json:"number,omitempty"`
+	Connected     bool                `json:"connected,omitempty"`
+	Rights        devicepolicy.Rights `json:"rights"`
+	Revision      uint64              `json:"revision"`
+	ID            string              `json:"id"`
+	Host          string              `json:"host"`
+	Viewer        string              `json:"viewer"`
+	Created       time.Time           `json:"created"`
+	HostLocked    bool                `json:"hostLocked,omitempty"`
+	HostOnline    bool                `json:"hostOnline"`
+	ViewerOnline  bool                `json:"viewerOnline"`
+	Role          string              `json:"role,omitempty"`
+	Request       string              `json:"request,omitempty"`
+	NeedsCode     bool                `json:"needsCode,omitempty"`
+	CanReturn     bool                `json:"canReturn,omitempty"`
+	Verified      bool                `json:"verified,omitempty"`
+	TrustedUntil  int64               `json:"trustedUntil,omitempty"`
 }
 
 func (g *gateway) loadDevices(dir string) error {
@@ -170,6 +176,13 @@ func (e *deviceEntry) peerSide(token string) (int, bool) {
 	return 0, false
 }
 
+func (e *deviceEntry) markSeen(side int, now time.Time) {
+	if side == hostSide && (e.hostSince.IsZero() || now.Sub(e.seen[hostSide]) >= onlineWindow) {
+		e.hostSince = now
+	}
+	e.seen[side] = now
+}
+
 func (e *deviceEntry) view(now time.Time) deviceView {
 	return deviceView{
 		ID: e.ID, Rights: e.rights(), Revision: e.Revision, Created: e.Created,
@@ -238,7 +251,13 @@ func (g *gateway) bind(r *http.Request, in deviceInput, login [32]byte, scope st
 			return 500, nil
 		}
 		now := time.Now()
-		d.entries[v.ID] = &deviceEntry{deviceRecord: v, seen: [2]time.Time{now, now}}
+		entry := &deviceEntry{deviceRecord: v, seen: [2]time.Time{now, now}, hostSince: now}
+		g.mu.Lock()
+		if viewer := g.login.leases[p.viewerLogin]; viewer != nil {
+			entry.viewerDevice = viewer.device
+		}
+		g.mu.Unlock()
+		d.entries[v.ID] = entry
 		reg.complete = true
 		close(reg.ready)
 	}

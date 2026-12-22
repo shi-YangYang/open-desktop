@@ -39,6 +39,8 @@ struct DeviceRow: Identifiable, Decodable, Equatable, Sendable {
     let hostOnline, viewerOnline: Bool
     let rights: Rights
     let request: String?
+    let onlineSince: Int64?
+    let accountJoin, needsPassword: Bool?
     let trustedUntil: Int64?
     let renewable: Bool?
     let needsCode, canReturn, verified, connected, hostLocked, sharing: Bool?

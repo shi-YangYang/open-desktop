@@ -166,6 +166,11 @@ func (g *gateway) claim(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(410)
 		return
 	}
+	if p.invitation != nil && g.login.policy.Enabled && !g.sameAccount(p.hostLogin, viewerLogin, time.Now()) {
+		g.mu.Unlock()
+		w.WriteHeader(http.StatusPreconditionRequired)
+		return
+	}
 	reply := p.take(viewerLogin, "")
 	g.mu.Unlock()
 	respond(w, reply)

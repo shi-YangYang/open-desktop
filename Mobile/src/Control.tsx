@@ -2,7 +2,7 @@ import React, {useRef, useState} from 'react';
 import {Keyboard, Platform, StyleSheet, Text, TextInput, useWindowDimensions, View} from 'react-native';
 import {ArrowRight, ChevronRight, Link2, LockKeyhole, Monitor, PencilLine, ScanLine, Smartphone, X} from 'lucide-react-native';
 import {Displays, Mark, Tide} from './Artwork';
-import {Computer, connectable} from './Devices';
+import {accountShare, Computer, connectable} from './Devices';
 import {blue, ink, muted, Notice, Primary, Row, styles as ui, Tap, teal} from './ui';
 import {completeInvitation, send, type AppState} from './model';
 
@@ -25,13 +25,15 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
   const slim = compact || choices.length > 0;
   const number = value.replace(/\s/g, '');
   const validNumber = /^[1-9][0-9]{8}$/.test(number);
-  const known = !linkMode && validNumber && !state.stale ? state.devices.find(row =>
-    row.number === number && row.enabled && row.online && !row.connected) : undefined;
+  const known = !linkMode && validNumber && !state.stale && !state.retrying && !state.offline
+    ? state.devices.find(row => row.number === number && (row.unbound || row.enabled) && row.online && !row.connected)
+    : undefined;
+  const direct = accountShare(known);
   const hostLocked = known?.hostLocked;
   const returning = known?.canReturn && !known.needsCode && !hostLocked ? known : undefined;
   const error = linkMode ? (completeInvitation(value) ? '' : '请粘贴完整配对链接。')
     : !validNumber ? '请输入 9 位设备代码。'
-    : (!password && returning || /^[0-9]{4,8}$/.test(password)) ? '' : '请输入 4～8 位数字连接密码。';
+    : (direct || !password && returning || /^[0-9]{4,8}$/.test(password)) ? '' : '请输入 4～8 位数字连接密码。';
   function saveName() {
     const value = draft.trim();
     setDraft(value);
@@ -58,6 +60,10 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
     Keyboard.dismiss();
     clearEntry();
     if (linkMode) send('connect', {name:draft.trim(), link:value.trim()});
+    else if (direct && known) {
+      if (known.unbound) send('connect', {name:draft.trim(), number, password:''});
+      else send('join', {id:known.id});
+    } else if (known?.needsPassword) send('join', {id:known.id, password});
     else if (returning && !password) send('join', {id:returning.id});
     else send('connect', {name:draft.trim(), number, password});
   }
@@ -103,7 +109,7 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
         <Text style={ui.link}>全部设备</Text><ChevronRight size={16} color={blue}/>
       </Tap>
     </View>
-    <Computer quick row={choices[0]} stale={false} choose={choose}/>
+    <Computer name={draft.trim()} quick row={choices[0]} stale={false} choose={choose}/>
   </View>;
   return <>
     <View style={[s.head, compact && s.shortHead]}>
@@ -126,9 +132,9 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
               accessibilityLabel={linkMode ? '配对链接' : '设备代码'} placeholder={linkMode ? '粘贴配对链接' : '9 位设备代码'}
               placeholderTextColor="#7586A0" secureTextEntry={linkMode} autoCorrect={false} autoCapitalize="none"
               autoComplete="off" importantForAutofill="no" maxLength={linkMode ? 2048 : 16}
-              keyboardType={linkMode ? 'default' : 'number-pad'} returnKeyType={linkMode || returning ? 'go' : 'next'}
+              keyboardType={linkMode ? 'default' : 'number-pad'} returnKeyType={linkMode || direct || returning ? 'go' : 'next'}
               onFocus={() => setFocus('target')} onBlur={() => setFocus(undefined)}
-              onSubmitEditing={() => linkMode || returning ? connect() : pin.current?.focus()}
+              onSubmitEditing={() => linkMode || direct || returning ? connect() : pin.current?.focus()}
               onChangeText={v => {
                 setValue(v);
                 setPassword('');
@@ -140,7 +146,7 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
               <Text style={s.modeLabel}>{linkMode ? '设备代码' : '配对链接'}</Text>
             </Tap>}
           </View>
-          {!linkMode && <View style={[s.entry, focus === 'password' && s.focused, submitted && !!error && validNumber && s.invalid]}>
+          {!linkMode && !direct && <View style={[s.entry, focus === 'password' && s.focused, submitted && !!error && validNumber && s.invalid]}>
             <LockKeyhole color={muted} size={21}/>
             <TextInput ref={pin} autoFocus={!!initialNumber} accessibilityLabel="连接密码" editable={!hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '4～8 位连接密码'}
               placeholderTextColor="#7586A0" secureTextEntry keyboardType="number-pad" autoComplete="off"

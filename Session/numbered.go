@@ -167,7 +167,7 @@ func (l *Link) ChangePassword(password string) error {
 	return nil
 }
 
-// The PIN authorizes a single claim over HTTPS. Media still uses a fresh
+// Account authorization or a PIN authorizes one claim over HTTPS. Media still uses a fresh
 // per-session key, never the PIN, the installation credential or a relay token.
 // Both sides bind the same ordered public keys and room to the wire handshake.
 func numberKey(private *ecdh.PrivateKey, public string, g grant, host bool) ([32]byte, error) {
@@ -202,7 +202,7 @@ func (a *Account) OpenNumber(number, password string) (*Link, error) {
 	if !paircode.Number(number) {
 		return nil, errors.New("请输入 9 位设备代码")
 	}
-	if !paircode.Password(password) {
+	if password != "" && !paircode.Password(password) {
 		return nil, invalidPassword
 	}
 	a.mu.Lock()
@@ -212,16 +212,26 @@ func (a *Account) OpenNumber(number, password string) (*Link, error) {
 	if err != nil {
 		return nil, err
 	}
+	op := "join"
+	if password == "" {
+		if access.token == "" {
+			return nil, invalidPassword
+		}
+		op = "join-account"
+	}
 	private, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	data := map[string]string{"number": number, "password": password, "public": encoding.EncodeToString(private.PublicKey().Bytes())}
+	data := map[string]string{"number": number, "public": encoding.EncodeToString(private.PublicKey().Bytes())}
+	if password != "" {
+		data["password"] = password
+	}
 	var reply struct {
 		grant
 		Public string
 	}
-	if err = enroll(access.ctx, endpoint, "join", "", access.token, data, &reply); err != nil {
+	if err = enroll(access.ctx, endpoint, op, "", access.token, data, &reply); err != nil {
 		return nil, err
 	}
 	if !reply.valid() || reply.Number != number || reply.Claim != "" {

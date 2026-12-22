@@ -7,8 +7,10 @@ import "time"
 const (
 	RollingApprovalHeader = "X-Spark-Rolling-Approval"
 	ShareListHeader       = "X-Open-Desktop-Shares"
-	DesktopStateHeader    = "X-Spark-Desktop-State"
-	DesktopLocked         = "locked"
-	DesktopResumed        = "resumed"
-	ApprovalWindow        = 24 * time.Hour
+	// Only an explicitly shared computer using the new policy accepts account claims.
+	AccountShareHeader = "X-Open-Desktop-Account-Share"
+	DesktopStateHeader = "X-Spark-Desktop-State"
+	DesktopLocked      = "locked"
+	DesktopResumed     = "resumed"
+	ApprovalWindow     = 24 * time.Hour
 )

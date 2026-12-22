@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"spark-sharkode/Session/devicepolicy"
+	"spark-sharkode/internal/paircode"
 )
 
 const boundSessionLimit = 8 * time.Hour
@@ -33,6 +34,49 @@ func (g *gateway) deviceBusy(e *deviceEntry, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// Keep bound callers on their original proof, display and rights. A live
+// numbered share can verify a request without creating a second binding.
+// The caller holds registry.mu; lock the directory before the gateway.
+func (g *gateway) verifyRequest(e *deviceEntry, q *deviceRequest, code string, now time.Time) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if e.canReturn(now) && (!g.login.policy.Enabled || g.sameAccount(e.arm.login, q.login, now)) {
+		return 200
+	}
+	if g.login.policy.Enabled && e.HostIndex != "" {
+		for _, p := range g.devices {
+			if !g.waitingShare(p, now) || !p.invitation.accountShare || p.invitation.index != e.HostIndex {
+				continue
+			}
+			if !g.sameAccount(p.hostLogin, q.login, now) {
+				if code == "" {
+					return 428
+				}
+				if !paircode.Password(code) || !p.invitation.acceptPassword(code, now) {
+					return 422
+				}
+			}
+			q.verifiedBy, q.share = p.hostLogin, p.id
+			return 200
+		}
+		// No live share and no prior verification window: a legacy
+		// binding without a host-issued code cannot authorize this call.
+		if !e.codeRequired {
+			return 409
+		}
+	}
+	if e.codeRequired {
+		if code == "" {
+			return 428
+		}
+		var ok bool
+		if q.verifiedBy, ok = e.code.consume(code, now); !ok {
+			return 422
+		}
+	}
+	return 200
 }
 
 // The directory lock serializes operations on a binding. Only long polls release
@@ -77,21 +121,14 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 		if now.Sub(e.seen[hostSide]) >= onlineWindow || ctx.Err() != nil || g.deviceBusy(e, now) {
 			return 409, nil
 		}
-		var verifiedBy [32]byte
-		if e.codeRequired && !e.canReturn(now) {
-			if in.Code == "" {
-				return 428, nil
-			}
-			var ok bool
-			if verifiedBy, ok = e.code.consume(in.Code, now); !ok {
-				return 422, nil
-			}
-		}
-		e.pending = &deviceRequest{
-			verifiedBy: verifiedBy,
-			id:         in.Request, token: digest(in.Token), login: login,
+		request := &deviceRequest{
+			id: in.Request, token: digest(in.Token), login: login,
 			expires: now.Add(requestWindow), changed: make(chan struct{}),
 		}
+		if status := g.verifyRequest(e, request, in.Code, now); status != 200 {
+			return status, nil
+		}
+		e.pending = request
 		return 204, nil
 	}
 	if q == nil || q.id != in.Request || !now.Before(q.expires) {
@@ -126,7 +163,7 @@ func (g *gateway) deviceCall(ctx context.Context, op string, in deviceInput, cal
 			close(q.changed)
 			return 204, nil
 		}
-		if op == "verified" || op == "accept" && e.codeRequired {
+		if op == "verified" || op == "accept" && (e.codeRequired || q.verifiedBy != [32]byte{}) {
 			if q.verifiedBy == [32]byte{} || q.verifiedBy != login {
 				return 403, nil
 			}
@@ -177,6 +214,10 @@ func (g *gateway) armDevice(e *deviceEntry, caller deviceCaller, in deviceInput,
 			p.hostLogin != login || p.approvalProof != [32]byte{} {
 			g.mu.Unlock()
 			return 403, nil
+		}
+		if g.login.policy.Enabled && !g.sameAccount(login, p.viewerLogin, now) {
+			g.mu.Unlock()
+			return 423, nil
 		}
 		p.approvalProof = arm.proof
 		e.codeRequired = true
@@ -238,6 +279,17 @@ func (g *gateway) approveDevice(e *deviceEntry, caller deviceCaller, op string, 
 	defer g.mu.Unlock()
 	if !g.validLogin(q.login) || !g.validLogin(login) || scope != g.scope() || g.draining {
 		return 403, nil
+	}
+	if op == "automatic" && g.login.policy.Enabled && !g.sameAccount(login, q.login, now) {
+		return 423, nil
+	}
+	if q.share != "" {
+		p := g.devices[q.share]
+		if !g.waitingShare(p, now) || p.hostLogin != login || p.invitation.index != e.HostIndex {
+			e.pending = nil
+			close(q.changed)
+			return 410, nil
+		}
 	}
 	if len(g.devices) >= 64 {
 		return 429, nil
