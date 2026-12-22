@@ -43,7 +43,7 @@ func (p *panel) finishBinding(l *session.Link, name string, options shareOptions
 		return "已绑定，可在设备列表中连接。"
 	}
 	if !p.desktopReady() || p.account.AllowReconnect(l, options.Virtual) != nil {
-		return "已绑定，未开启心跳续期。"
+		return "已绑定，下次连接仍需验证。"
 	}
 	return ""
 }

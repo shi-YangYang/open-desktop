@@ -60,16 +60,17 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
   const returning = host(row) ? trusted(row) : row.canReturn
   const bits = [!enabled ? '已停用' : row.connected ? '已连接' : row.hostLocked ? '已锁屏，解锁后可连接' : online(row) ? '在线' : '离线']
   if (enabled && !control) bits.push('仅查看')
-  if (enabled && returning) bits.push(host(row) && !row.renewable ? '固定期限' : '心跳续期')
+  if (enabled && returning && host(row) && !row.renewable) bits.push('固定期限')
   const grants = [clipboard && '同步新复制的文本', files && '自动接收文件'].filter(Boolean)
   return <article className={row.connected || row.request ? 'priority' : ''}>
+    <svg className="icon" aria-hidden><use href={host(row) ? '#devices-icon' : '#monitor'} /></svg>
     <h3 title={nameOf(row) + ' · ' + (!host(row) && row.number || row.id.slice(0, 8))}>{nameOf(row)}</h3>
     <span className={'device-status' + (enabled && (online(row) || row.connected) ? ' online' : '')}
       title={trusted(row) ? '免验证码至 ' + expiry.format(row.trustedUntil! * 1000) : undefined}>{bits.join(' · ')}</span>
     <div className="tools">
       {!host(row) && !row.connected && <button disabled={busy || !enabled || !online(row) || row.hostLocked || !canView} onClick={connect}>连接</button>}
       {returning || row.hostLocked || row.connected
-        ? <button className="light disconnect" title="停止心跳续期，下次连接需要验证码" disabled={busy} onClick={() => act('disconnect', row)}>断开连接</button>
+        ? <button className="light disconnect" title="断开后，下次连接需要验证码" disabled={busy} onClick={() => act('disconnect', row)}>断开连接</button>
         : host(row) && enabled && row.needsCode && !row.request &&
           <button className="light" disabled={busy || locked} onClick={() => act('code', row)}>查看验证码</button>}
       <button className="text forget" disabled={busy} title="解除绑定" aria-label="解除绑定" onClick={forget}>
@@ -81,7 +82,7 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
       </>}
     </div>
     {pending(row) && <>
-      <p>{control ? '请求查看桌面并控制键鼠。' : '请求查看桌面。'}{reconnect && '连接后 24 小时免验证码，心跳续期。'}
+      <p>{control ? '请求查看桌面并控制键鼠。' : '请求查看桌面。'}{reconnect && '连接后 24 小时内免验证码。'}
         {!!grants.length && grants.join('，') + '。'}</p>
       {row.rights.sound && <label className="policy-row share-sound">共享系统声音（不含麦克风）
         <input type="checkbox" role="switch" className="policy-switch" checked={sound} onChange={e => setSound(e.target.checked)} /></label>}
@@ -196,7 +197,8 @@ export function Devices({ rows, setRows, local, visible, locked, canView, open, 
     </div>
     <div id="device-list">
       {showLocal && <article className="local-device">
-        <h3><svg className="icon" aria-hidden><use href="#monitor" /></svg>{local.name}<span>本机</span></h3>
+        <svg className="icon" aria-hidden><use href="#monitor" /></svg>
+        <h3>{local.name}<span>本机</span></h3>
         <span className={local.retrying ? 'device-status' : 'device-status online'}>
           {local.retrying ? '正在重连' : local.sharing ? '共享中' : '在线'}
         </span>

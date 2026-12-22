@@ -129,22 +129,21 @@ body:has(.pinned-bar) #desktop { --title-inset: 36px; }
 #device-empty { text-align: center; padding: 42px 0; }
 #device-list article {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 5px 14px;
+  gap: 5px 9px;
   padding: 18px 4px;
   border-top: 1px solid var(--divider);
 }
-#device-list article > :not(.tools) { grid-column: 1; }
+#device-list article > .icon { grid-column: 1; grid-row: 1; width: 20px; height: 20px; color: var(--blue); }
+#device-list article > :not(.tools, .icon) { grid-column: 2; }
 #device-list .priority { order: -1; }
 #device-list h3 { font-size: 16px; overflow-wrap: anywhere; }
 #device-list .local-device h3 { display: flex; align-items: center; gap: 9px; }
-#device-list .local-device .icon { color: var(--blue); width: 20px; height: 20px; flex: none; }
 #device-list .local-device h3 span {
   flex: none; font-size: 12px; font-weight: 500; color: var(--primary-strong);
   background: var(--ice); padding: 2px 8px; border-radius: 6px;
 }
-#device-list .local-device .device-status { padding-left: 29px; }
 #device-list .device-status { display: flex; align-items: center; font-size: 14px; color: var(--muted); }
 #device-list .online { color: var(--green); }
 #device-list .device-status::before {
@@ -156,7 +155,7 @@ body:has(.pinned-bar) #desktop { --title-inset: 36px; }
   margin-right: 7px;
 }
 #device-list .online::before { background: var(--aqua); }
-#device-list .tools { grid-column: 2; grid-row: 1 / 3; justify-content: flex-end; gap: 10px; }
+#device-list .tools { grid-column: 3; grid-row: 1 / 3; justify-content: flex-end; gap: 10px; }
 #device-list .disconnect { background: var(--ice); color: var(--primary-strong); }
 #device-list .disconnect:hover { background: #ffecec; color: var(--danger); }
 #device-list .forget { padding-inline: 8px; color: var(--muted); }
@@ -176,8 +175,8 @@ body:has(.pinned-bar) #desktop { --title-inset: 36px; }
 #device-code .tools { justify-content: flex-end; margin-top: 18px; }
 #device-code output { display: block; text-align: center; letter-spacing: 5px; font-size: 29px; font-weight: 600; padding: 10px; background: var(--ice); color: var(--blue); border-radius: 9px; }
 @media (max-width: 630px) {
-  #device-list article { grid-template-columns: minmax(0, 1fr); }
-  #device-list .tools { grid-column: 1; grid-row: auto; margin-top: 5px; justify-content: flex-start; }
+  #device-list article { grid-template-columns: 20px minmax(0, 1fr); }
+  #device-list .tools { grid-column: 2; grid-row: auto; margin-top: 5px; justify-content: flex-start; }
 }
 @media (min-width: 1260px) {
   #desktop { --column: 812px; grid-template-columns: 214px minmax(0, 1fr); }
