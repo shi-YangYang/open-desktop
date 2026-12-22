@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"spark-sharkode/internal/dinglogin"
 )
 
 func TestAccountRenewal(t *testing.T) {
@@ -88,6 +90,38 @@ func TestBundledRelay(t *testing.T) {
 	check("logout", "", "server", false)
 	if calls.Load() != 1 || updateOrigin("https://old.invalid") != server.URL {
 		t.Fatal("expected only the bundled origin for login and updates")
+	}
+}
+
+func TestLoginDeviceScopeAndLimit(t *testing.T) {
+	const origin = "https://relay.example.invalid"
+	store := loginMemory{}
+	a := NewAccount()
+	a.SetLoginStore(store)
+	id := a.loginDevice(origin)
+	a.Close()
+	b := NewAccount()
+	defer b.Close()
+	b.SetLoginStore(store)
+	if !isLoginToken(id) || b.loginDevice(origin) != id || b.loginDevice("https://other.example.invalid") == id {
+		t.Fatal("installation ID must survive a restart and be scoped to the relay")
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer server.Close()
+	before := httpClient
+	httpClient = server.Client()
+	defer func() { httpClient = before }()
+	for _, path := range []string{"dingtalk/android", "dingtalk/finish", "dingtalk/start"} {
+		_, err := authCall(context.Background(), server.URL, path, "", nil)
+		want := dinglogin.DeviceLimit
+		if path == "dingtalk/start" {
+			want = policyChanged.Error()
+		}
+		if err == nil || err.Error() != want {
+			t.Errorf("%s: wrong login error: %v", path, err)
+		}
 	}
 }
 

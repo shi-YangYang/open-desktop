@@ -27,6 +27,7 @@ const (
 // challenge or relay credentials. Only the native vault sees the login token.
 type Account struct {
 	op, mu                  sync.Mutex
+	installSeed             string     // fallback when the native store is unavailable; protected by op
 	store                   LoginStore // protected by op; credential I/O must not block status reads
 	phase, server, reason   string
 	proof, returnURL, token string
@@ -120,7 +121,14 @@ func authCall(ctx context.Context, server, path, token string, body any) (loginR
 		}
 		return result, loginExpired
 	case 409:
+		if path == "dingtalk/finish" || path == "dingtalk/android" {
+			return result, errors.New(dinglogin.DeviceLimit)
+		}
 		return result, policyChanged
+	case 424:
+		if path == "dingtalk/android" {
+			return result, errors.New(dinglogin.ProfileUnavailable)
+		}
 	case 429:
 		return result, busy
 	case 408, 500, 502, 503, 504:

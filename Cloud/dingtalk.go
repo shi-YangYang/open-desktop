@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"spark-sharkode/Update"
+	"spark-sharkode/internal/dinglogin"
 )
 
 // Only app settings submitted by an administrator are persisted. Environment
@@ -75,25 +76,32 @@ func (d dingProvider) authorize(corpID, state string) string {
 
 var errWrongEnterprise = errors.New("企业不匹配，请使用管理员指定企业的钉钉账号登录。")
 
+var errProfileUnavailable = errors.New(dinglogin.ProfileUnavailable)
+
+type verifiedLogin struct {
+	account         [32]byte
+	authorizedUntil time.Time
+}
+
 // Verify the organization returned by DingTalk itself, never a client field
 // or the callback query. No third-party token is retained after sign-in.
-func (d dingProvider) verify(ctx context.Context, code, corpID string) (time.Time, error) {
+func (d dingProvider) verify(ctx context.Context, code, corpID string) (verifiedLogin, error) {
 	denied := errors.New("钉钉授权未通过，请使用指定企业的账号重新登录")
 	body, err := json.Marshal(map[string]string{
 		"clientId": d.clientID, "clientSecret": d.clientSecret,
 		"grantType": "authorization_code", "code": code,
 	})
 	if err != nil {
-		return time.Time{}, denied
+		return verifiedLogin{}, denied
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.dingtalk.com/v1.0/oauth2/userAccessToken", bytes.NewReader(body))
 	if err != nil {
-		return time.Time{}, denied
+		return verifiedLogin{}, denied
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := d.client.Do(req)
 	if err != nil {
-		return time.Time{}, denied
+		return verifiedLogin{}, denied
 	}
 	defer res.Body.Close()
 	var reply struct {
@@ -103,14 +111,34 @@ func (d dingProvider) verify(ctx context.Context, code, corpID string) (time.Tim
 	}
 	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 32<<10)).Decode(&reply) != nil ||
 		reply.AccessToken == "" || reply.ExpireIn <= 0 {
-		return time.Time{}, denied
+		return verifiedLogin{}, denied
 	}
 	if corpID == "" || reply.CorpID == "" || reply.CorpID != corpID {
-		return time.Time{}, errWrongEnterprise
+		return verifiedLogin{}, errWrongEnterprise
 	}
 	// The browser handoff is single-use, short-lived, and never outlives
 	// either the provider token or the original pending login.
-	return time.Now().Add(time.Duration(min(reply.ExpireIn, 60)) * time.Second), nil
+	until := time.Now().Add(time.Duration(min(reply.ExpireIn, 60)) * time.Second)
+	// CorpID identifies a tenant, not a person. Use only the signed-in user's
+	// provider identity, never a name or an ID supplied by the client.
+	me, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.dingtalk.com/v1.0/contact/users/me", nil)
+	if err != nil {
+		return verifiedLogin{}, errProfileUnavailable
+	}
+	me.Header.Set("x-acs-dingtalk-access-token", reply.AccessToken)
+	profile, err := d.client.Do(me)
+	if err != nil {
+		return verifiedLogin{}, errProfileUnavailable
+	}
+	defer profile.Body.Close()
+	var user struct {
+		UnionID string `json:"unionId"`
+	}
+	if profile.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(profile.Body, 32<<10)).Decode(&user) != nil ||
+		strings.TrimSpace(user.UnionID) == "" {
+		return verifiedLogin{}, errProfileUnavailable
+	}
+	return verifiedLogin{account: digest(corpID + "\x00" + user.UnionID), authorizedUntil: until}, nil
 }
 
 var validCorpID = regexp.MustCompile(`^[a-zA-Z0-9_-]{4,128}$`)

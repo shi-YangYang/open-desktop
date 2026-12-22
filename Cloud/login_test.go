@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"html"
@@ -24,6 +25,16 @@ const testCorp = "dingCompany01"
 type dingExchange struct{ t *testing.T }
 
 func (m dingExchange) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == "GET" && r.URL.String() == "https://api.dingtalk.com/v1.0/contact/users/me" {
+		token := r.Header.Get("x-acs-dingtalk-access-token")
+		if token != "private-provider-value" && token != "other-provider-value" && token != "missing-profile" {
+			m.t.Error("invalid provider token")
+			return nil, io.ErrUnexpectedEOF
+		}
+		profile := map[string]string{"private-provider-value": "mock-union", "other-provider-value": "another-union"}
+		body, _ := json.Marshal(map[string]string{"unionId": profile[token]})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	}
 	var form map[string]string
 	defer r.Body.Close()
 	if r.Method != "POST" || r.URL.String() != "https://api.dingtalk.com/v1.0/oauth2/userAccessToken" ||
@@ -31,14 +42,18 @@ func (m dingExchange) RoundTrip(r *http.Request) (*http.Response, error) {
 		m.t.Error("unexpected DingTalk exchange")
 		return nil, io.ErrUnexpectedEOF
 	}
-	org := "dingOther"
+	org, token := "dingOther", "private-provider-value"
 	switch form["code"] {
 	case "granted":
 		org = testCorp
+	case "another":
+		org, token = testCorp, "other-provider-value"
+	case "missing-profile":
+		org, token = testCorp, "missing-profile"
 	case "missing-enterprise":
 		org = ""
 	}
-	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"expireIn":7200,"accessToken":"private-provider-value","corpId":"` + org + `"}`))}, nil
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"expireIn":7200,"accessToken":"` + token + `","corpId":"` + org + `"}`))}, nil
 }
 
 type loginTest struct {
@@ -92,7 +107,7 @@ func (c *loginTest) call(method, path, body, auth, login string, cookie *http.Co
 	if w.Code != status {
 		c.t.Fatalf("%s %s: status %d, expected %d", method, r.URL.Path, w.Code, status)
 	}
-	for _, s := range []string{"mock-app-secret", "private-provider-value"} {
+	for _, s := range []string{"mock-app-secret", "private-provider-value", "other-provider-value", "mock-union", "another-union"} {
 		if strings.Contains(w.Body.String(), s) {
 			c.t.Fatal("provider secret in response")
 		}
@@ -219,6 +234,78 @@ func TestAndroidSDKLogin(t *testing.T) {
 	if len(c.g.login.leases) != 0 || len(c.g.login.pending) != 0 {
 		t.Fatal("logout left an active session or request")
 	}
+}
+
+func TestAccountDeviceLimit(t *testing.T) {
+	c := newLoginTest(t)
+	c.enable()
+	const start = "/v1/auth/dingtalk/start"
+	const finish = "/v1/auth/dingtalk/android"
+	request := func(device, code string) *http.Request {
+		t.Helper()
+		body, _ := json.Marshal(dinglogin.Start{Android: true, Device: device})
+		w := c.call("POST", start, string(body), "", "", nil, 200)
+		var p struct {
+			Android dinglogin.AndroidLogin
+			Proof   string
+		}
+		if json.Unmarshal(w.Body.Bytes(), &p) != nil {
+			t.Fatal("invalid pending login")
+		}
+		result, _ := json.Marshal(dinglogin.AndroidResult{State: p.Android.State, AuthCode: code})
+		r := httptest.NewRequest("POST", finish, bytes.NewReader(result))
+		r.Header.Set("Authorization", "Bearer "+p.Proof)
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+	signIn := func(device, code string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c.h.ServeHTTP(w, request(device, code))
+		var reply struct{ Token, Error string }
+		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &reply) != nil ||
+			(want == 200) != validProof(reply.Token) || want == 409 && reply.Error != dinglogin.DeviceLimit {
+			t.Fatalf("sign-in returned %d, expected %d with matching response", w.Code, want)
+		}
+		return reply.Token
+	}
+	c.call("POST", start, `{"android":true,"device":"bad"}`, "", "", nil, 400)
+	signIn(secret(), "missing-profile", 424)
+	// Both paths count toward one limit. Legacy clients still use one slot
+	// each, even though they have no installation ID.
+	first := c.authorize("granted")
+	device := secret()
+	old := signIn(device, "granted", 200)
+	for range 3 {
+		signIn(secret(), "granted", 200)
+	}
+	signIn(secret(), "granted", 409)
+	signIn("", "granted", 409)
+	current := signIn(device, "granted", 200)
+	c.call("POST", "/v1/auth/heartbeat", "", old, "", nil, 401)
+	c.call("POST", "/v1/auth/heartbeat", "", first, "", nil, 200)
+	signIn(device, "another", 200) // same enterprise and install, different account
+	c.call("POST", "/v1/auth/heartbeat", "", current, "", nil, 200)
+	c.call("POST", "/v1/auth/logout", "", first, "", nil, 204)
+	replacement := signIn(secret(), "granted", 200)
+	c.g.mu.Lock()
+	c.g.login.leases[digest(replacement)].expires = time.Now().Add(-time.Second)
+	c.g.mu.Unlock()
+	// Two valid authorizations race for the single expired slot.
+	status := make(chan int, 2)
+	for range 2 {
+		r := request(secret(), "granted")
+		go func() {
+			w := httptest.NewRecorder()
+			c.h.ServeHTTP(w, r)
+			status <- w.Code
+		}()
+	}
+	a, b := <-status, <-status
+	if !(a == 200 && b == 409 || a == 409 && b == 200) {
+		t.Fatalf("last slot issued incorrectly: %d, %d", a, b)
+	}
+	c.call("POST", "/v1/auth/heartbeat", "", replacement, "", nil, 401)
 }
 
 func TestMobileLoginAndEnterpriseChange(t *testing.T) {

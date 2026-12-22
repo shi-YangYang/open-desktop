@@ -38,6 +38,25 @@ func loginKey(origin string) string {
 	return encoding.EncodeToString(key[:])
 }
 
+// A random, relay-scoped installation ID, independent of the share identity
+// and of the renewable login. It never authenticates a device. Called under op.
+func (a *Account) loginDevice(origin string) string {
+	key := "install-" + loginKey(origin)
+	if a.store != nil {
+		if id := a.store.ReadLogin(key); isLoginToken(id) {
+			return id
+		}
+	}
+	if a.installSeed == "" {
+		a.installSeed = randomDeviceToken()
+	}
+	id := loginKey(a.installSeed + ":" + origin)
+	if a.store != nil {
+		a.store.WriteLogin(key, id)
+	}
+	return id
+}
+
 func isLoginToken(token string) bool {
 	if len(token) != 43 {
 		return false

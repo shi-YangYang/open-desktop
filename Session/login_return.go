@@ -25,7 +25,7 @@ var authorizationDenied = errors.New("钉钉授权未完成，请重新登录。
 // Android prefers the SDK. In a browser, complete the exchange over
 // loopback before trying to foreground the app; a blocked scheme is cosmetic.
 func (a *Account) startLogin(server string, sdk bool) (string, error) {
-	start := dinglogin.Start{Mobile: runtime.GOOS == "ios", OpenDesktop: runtime.GOOS == "ios", Android: sdk}
+	start := dinglogin.Start{Device: a.loginDevice(server), Mobile: runtime.GOOS == "ios", OpenDesktop: runtime.GOOS == "ios", Android: sdk}
 	var listener net.Listener
 	if !start.Mobile && !sdk {
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -146,6 +146,8 @@ func (a *Account) finishLogin(raw string) error {
 	switch value {
 	case "error=enterprise":
 		err = wrongEnterprise
+	case "error=identity":
+		err = errors.New(dinglogin.ProfileUnavailable)
 	case "error=denied":
 		err = authorizationDenied
 	default:

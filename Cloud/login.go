@@ -33,13 +33,16 @@ type logins struct {
 type signIn struct {
 	launch, browser, state, ticket [32]byte
 	androidState                   [32]byte
-	deadline, authorizedUntil      time.Time
-	returnTo                       string
+	deadline                       time.Time
+	device                         [32]byte
+	verifiedLogin
+	returnTo string
 }
 
 type lease struct {
-	expires time.Time
-	timer   *time.Timer
+	account, device [32]byte
+	expires         time.Time
+	timer           *time.Timer
 }
 
 func (g *gateway) loginRoutes(mux *http.ServeMux) {
@@ -61,7 +64,8 @@ func (g *gateway) loginRoutes(mux *http.ServeMux) {
 func (g *gateway) startLogin(w http.ResponseWriter, r *http.Request) {
 	var start dinglogin.Start
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&start) != nil ||
-		(start != (dinglogin.Start{Android: true}) && start.Endpoint() == "") {
+		(start.Device != "" && !validProof(start.Device)) ||
+		(start != (dinglogin.Start{Android: true, Device: start.Device}) && start.Endpoint() == "") {
 		fail(w, http.StatusBadRequest, "请更新客户端后重新登录")
 		return
 	}
@@ -84,15 +88,22 @@ func (g *gateway) startLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	launch, proof := secret(), secret()
+	// Older clients have no installation ID. Each fresh authorization must
+	// still occupy a distinct slot, never one shared legacy slot.
+	item := &signIn{deadline: now.Add(loginWindow), device: digest(proof)}
+	if start.Device != "" {
+		item.device = digest(start.Device)
+	}
+	a.pending[digest(proof)] = item
 	if start.Android {
 		request := dinglogin.AndroidLogin{ClientID: a.provider.clientID, State: launch}
-		a.pending[digest(proof)] = &signIn{androidState: digest(launch), deadline: now.Add(loginWindow)}
+		item.androidState = digest(launch)
 		g.mu.Unlock()
 		respond(w, map[string]any{"android": request, "proof": proof, "ttlMs": loginWindow.Milliseconds()})
 		return
 	}
 	origin := a.provider.origin
-	a.pending[digest(proof)] = &signIn{launch: digest(launch), returnTo: start.Endpoint(), deadline: now.Add(loginWindow)}
+	item.launch, item.returnTo = digest(launch), start.Endpoint()
 	g.mu.Unlock()
 	// The native proof never enters the browser. A forwarded URL alone
 	// cannot complete the login on either device.
@@ -181,9 +192,9 @@ func (g *gateway) callback(w http.ResponseWriter, r *http.Request) {
 	if code == "" {
 		code = q.Get("code")
 	}
-	var until time.Time
+	var identity verifiedLogin
 	if code != "" && len(code) <= 2048 && q.Get("error") == "" {
-		until, err = provider.verify(r.Context(), code, corp)
+		identity, err = provider.verify(r.Context(), code, corp)
 	}
 	g.mu.Lock()
 	if g.login.pending[id] != attempt || !time.Now().Before(attempt.deadline) {
@@ -191,18 +202,20 @@ func (g *gateway) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "登录请求已失效，请返回客户端重试。", 410)
 		return
 	}
-	if err != nil || until.IsZero() {
+	if err != nil || !time.Now().Before(identity.authorizedUntil) {
 		delete(g.login.pending, id)
 		g.mu.Unlock()
 		reason, message := "denied", "钉钉授权未完成，请重新登录。"
 		if errors.Is(err, errWrongEnterprise) {
 			reason, message = "enterprise", errWrongEnterprise.Error()
+		} else if errors.Is(err, errProfileUnavailable) {
+			reason, message = "identity", errProfileUnavailable.Error()
 		}
 		returnToClient(w, r, attempt.returnTo+"&error="+reason, message, http.StatusForbidden)
 		return
 	}
 	ticket := secret()
-	attempt.ticket, attempt.authorizedUntil = digest(ticket), until
+	attempt.ticket, attempt.verifiedLogin = digest(ticket), identity
 	g.mu.Unlock()
 	returnToClient(w, r, attempt.returnTo+"&ticket="+ticket, "钉钉授权成功，正在返回客户端。", http.StatusOK)
 }
@@ -262,7 +275,7 @@ func (g *gateway) finishAndroid(w http.ResponseWriter, r *http.Request) {
 	provider, corp := a.provider, a.policy.CorpID
 	g.mu.Unlock()
 
-	until, err := provider.verify(r.Context(), in.AuthCode, corp)
+	identity, err := provider.verify(r.Context(), in.AuthCode, corp)
 	g.mu.Lock()
 	now := time.Now()
 	if a.pending[id] != item || !now.Before(item.deadline) {
@@ -270,16 +283,19 @@ func (g *gateway) finishAndroid(w http.ResponseWriter, r *http.Request) {
 		fail(w, 410, "登录已过期，请重新授权")
 		return
 	}
-	if err != nil || !now.Before(until) {
+	if err != nil || !now.Before(identity.authorizedUntil) {
 		delete(a.pending, id)
 		g.mu.Unlock()
 		if errors.Is(err, errWrongEnterprise) {
 			fail(w, 422, errWrongEnterprise.Error())
+		} else if errors.Is(err, errProfileUnavailable) {
+			fail(w, http.StatusFailedDependency, errProfileUnavailable.Error())
 		} else {
 			fail(w, 403, "钉钉授权未完成，请重新登录")
 		}
 		return
 	}
+	item.verifiedLogin = identity
 	g.issueLogin(w, id, now)
 }
 
@@ -287,7 +303,27 @@ func (g *gateway) finishAndroid(w http.ResponseWriter, r *http.Request) {
 // Consumes the attempt and releases the lock before writing the response.
 func (g *gateway) issueLogin(w http.ResponseWriter, id [32]byte, now time.Time) {
 	a := &g.login
+	item := a.pending[id]
 	delete(a.pending, id)
+	// Count and issue under the same lock, including concurrent SDK and
+	// browser returns. A re-login replaces only this account's own install.
+	active := 0
+	for key, l := range a.leases {
+		if !now.Before(l.expires) {
+			g.endLogin(key)
+		} else if l.account == item.account {
+			if l.device == item.device {
+				g.endLogin(key)
+			} else {
+				active++
+			}
+		}
+	}
+	if active >= dinglogin.MaxDevices {
+		g.mu.Unlock()
+		fail(w, http.StatusConflict, dinglogin.DeviceLimit)
+		return
+	}
 	if len(a.leases) >= 512 {
 		g.mu.Unlock()
 		fail(w, 429, "登录人数已达上限")
@@ -297,7 +333,7 @@ func (g *gateway) issueLogin(w http.ResponseWriter, id [32]byte, now time.Time) 
 	key := digest(token)
 	// DingTalk confirms identity once. The application issues its own
 	// renewable login, independent of the provider token and pairing timeout.
-	l := &lease{expires: now.Add(leaseWindow)}
+	l := &lease{account: item.account, device: item.device, expires: now.Add(leaseWindow)}
 	a.leases[key] = l
 	l.timer = time.AfterFunc(time.Until(l.expires), func() {
 		g.mu.Lock()

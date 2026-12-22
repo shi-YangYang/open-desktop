@@ -99,8 +99,17 @@ func TestClientLoginPairing(t *testing.T) {
 	store := testLoginStore{}
 	viewer.SetLoginStore(store)
 	signIn(viewer)
-	if len(store) != 1 {
-		t.Fatal("automatic login not saved")
+	var installKey, loginKey string
+	for k := range store {
+		if strings.HasPrefix(k, "install-") {
+			installKey = k
+		} else {
+			loginKey = k
+		}
+	}
+	device := store[installKey]
+	if len(store) != 2 || !validProof(device) || !validProof(store[loginKey]) || device == store[loginKey] {
+		t.Fatal("expected independent installation identity and saved login")
 	}
 	viewer.Close()
 	viewer = session.NewAccount()
@@ -124,8 +133,8 @@ func TestClientLoginPairing(t *testing.T) {
 	}
 	c.g.mu.Unlock()
 	check(viewer, "logout", "", "server")
-	if len(store) != 0 {
-		t.Fatal("logout kept login on device")
+	if len(store) != 1 || store[installKey] != device {
+		t.Fatal("logout must remove the login, not the installation ID")
 	}
 	check(viewer, "connect", srv.URL, "login")
 	select {

@@ -5,11 +5,16 @@ package dinglogin
 import "strconv"
 
 const (
+	MaxDevices         = 5
+	DeviceLimit        = "该账号已登录 5 台设备，请先在一台设备上退出登录。"
+	ProfileUnavailable = "无法获取钉钉账号信息，请稍后重试或联系管理员检查通讯录个人信息读权限。"
+
 	MobileURL       = "app.opendesktop.mobile://dingtalk/return"
 	LegacyMobileURL = "app.spark-sharkode.mobile://dingtalk/return"
 )
 
 type Start struct {
+	Device      string `json:"device,omitempty"`
 	Mobile      bool   `json:"mobile,omitempty"`
 	Port        uint16 `json:"port,omitempty"`
 	Android     bool   `json:"android,omitempty"`
