@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="288" viewBox="0 0 1200 288" role="img" aria-labelledby="title">
+  <title id="title">Open Desktop</title>
+  <defs>
+    <linearGradient id="paper" x2="1" y2=".3">
+      <stop stop-color="#f0f6ff"/><stop offset=".6" stop-color="#deeeff"/><stop offset="1" stop-color="#bcf4eb"/>
+    </linearGradient>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#71bdff"/><stop offset=".66" stop-color="#f1fbff"/>
+    </linearGradient>
+    <linearGradient id="sea" x2=".2" y2="1">
+      <stop stop-color="#50e4dc"/><stop offset="1" stop-color="#0874db"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.6" fill="#408bea" opacity=".25"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="288" rx="24"/></clipPath>
+    <clipPath id="display"><rect width="320" height="180" rx="9"/></clipPath>
+    <g id="desktop" clip-path="url(#display)">
+      <path fill="url(#sky)" d="M0 0h320v180H0z"/>
+      <circle cx="212" cy="51" r="29" fill="#fffce9"/>
+      <path fill="#fff" opacity=".65" d="M6 47h102Q84 27 66 37Q44 14 6 47M242 34h78V12q-32-2-45 16-22-3-33 6"/>
+      <path fill="#92c8f4" d="m0 68 63-16 32 20 41-19 42 27 35-11 25 7 82-38v80H0"/>
+      <path fill="#548fe1" d="m0 48 54 13 86 32 32-14 36 15 73-32 39-6v61H0"/>
+      <path fill="#245cbd" d="m0 58 57 11 88 37 37 2 80-25 58-18v50H0"/>
+      <path fill="url(#sea)" d="M0 105h320v75H0z"/>
+      <path fill="#d6fcff" opacity=".75" d="m110 107 138 2-61 2 29 3-74 1 20-4zm2 15h84l-56 2zm17 15h27l-16 2zm39 14h69l-53 3z"/>
+      <path fill="#0e999d" d="M0 87q65-13 155 24l-54 2 13 9L0 142z"/>
+      <path fill="#123d91" d="M0 100q57-10 99 22l42 14-62 2 13 7-92 18z"/>
+      <path fill="#fff" d="m63 86 5-43h13l5 46z"/>
+      <path fill="#2264cf" d="m67 53 15 1 1 9-17-2zm-2 18 19 2 1 9-21-4z"/>
+      <path fill="#173b79" d="M63 43h23v5H63zm3-10 8-7 9 7v10H66z"/>
+      <path fill="#fff8bd" d="M70 35h9v6h-9z"/>
+      <path fill="#fff" d="M189 133h32l-5 5h-22zm16-29v26h-13zm3 6 10 20h-10z"/>
+      <path d="m246 120 5 34 10-10 8 13 7-4-8-13 14-2z" fill="#fff" stroke="#153c78" stroke-linejoin="round" stroke-width="2.5"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="288" fill="url(#paper)"/>
+    <path d="M490 294Q813-50 1210-21" fill="none" stroke="#fff" opacity=".46" stroke-width="82"/>
+    <path fill="url(#dots)" d="M532 0h668v288H682z"/>
+    <path d="M594 299Q831 13 1200 59" fill="none" stroke="#fff" opacity=".65" stroke-width="3"/>
+    <g transform="translate(65 97) scale(.74)">
+      <!-- The application mark from Shared/Web/open-desktop.svg. -->
+      <path fill="#2858D9" d="M24 18H102C111 18 118 25 118 34V60C118 66.7 108 66.7 108 60V34C108 30.7 105.3 28 102 28H24C20.7 28 18 30.7 18 34V78C18 81.3 20.7 84 24 84H66C72.7 84 72.7 94 66 94H61V102H72C78.7 102 78.7 112 72 112H34C27.3 112 27.3 102 34 102H45V94H24C15.2 94 8 86.8 8 78V34C8 25.2 15.2 18 24 18Z"/>
+      <path fill="#00AD9F" d="M73.2 54.1L118.2 73.6C121.3 74.9 120.9 79 117.7 79.7L103 82.7L117.3 98.6C119.1 100.5 118.9 103 117 104.7L111.7 109.3C109.8 111 107.4 110.8 105.7 108.9L91.5 92.9L86.8 105.9C85.6 109.1 81.8 108.8 80.8 105.7L68.5 58C67.6 54.8 70.1 52.8 73.2 54.1Z"/>
+    </g>
+    <text x="175" y="164" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="65" letter-spacing="-3" fill="#132b56">Open Desktop</text>
+    <ellipse cx="885" cy="253" rx="217" ry="9" fill="#2765a8" opacity=".11"/>
+    <path fill="#7898c2" d="M850 216h72l6 32h-84z"/>
+    <rect x="809" y="245" width="154" height="8" rx="4" fill="#355788"/>
+    <rect x="717" y="30" width="338" height="198" rx="17" fill="#162e59"/>
+    <use xlink:href="#desktop" x="726" y="39"/>
+    <g transform="translate(925 138)">
+      <rect x="-3" y="-3" width="214" height="122" rx="20" fill="#dff6ff"/>
+      <rect width="208" height="116" rx="17" fill="#102346"/>
+      <use xlink:href="#desktop" transform="translate(13 7) scale(.568)"/>
+      <rect x="5" y="46" width="4" height="24" rx="2" fill="#435779"/>
+    </g>
+  </g>
+</svg>
