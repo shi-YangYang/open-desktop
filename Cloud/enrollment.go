@@ -127,6 +127,12 @@ func (g *gateway) issueInvitation(login [32]byte, invite *numberedInvite) (map[s
 	claim, host := secret(), secret()
 	now := time.Now().UTC()
 	p := &pairing{created: now, id: uuid.NewString(), session: uuid.NewString(), claim: digest(claim), host: digest(host), hostLogin: login, invitation: invite, claimed: make(chan struct{}), done: make(chan struct{}), expiry: now.Add(loginWindow)}
+	if invite != nil {
+		if !now.Before(invite.until) {
+			return nil, http.StatusGone
+		}
+		p.expiry = invite.until
+	}
 	g.devices[p.id] = p
 	p.timer = time.AfterFunc(time.Until(p.expiry), func() { g.expire(p) })
 	return map[string]string{"device": p.id, "session": p.session, "claim": claim, "token": host}, 200
@@ -227,6 +233,22 @@ func (g *gateway) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.mu.Lock()
+	// Stop the room immediately. The host often sees its socket close
+	// before this POST arrives, so leave only a short-lived exit reason
+	// for the host's next dial. This receipt cannot open a connection.
+	if g.devices[p.id] == p && p.joins > 0 && (p.invitation != nil || p.binding != "") &&
+		authorized(r, p.viewer) && len(g.departures) < 256 {
+		if g.departures == nil {
+			g.departures = make(map[string][32]byte)
+		}
+		id := p.id
+		g.departures[id] = p.host
+		time.AfterFunc(30*time.Second, func() {
+			g.mu.Lock()
+			delete(g.departures, id)
+			g.mu.Unlock()
+		})
+	}
 	g.remove(p)
 	g.mu.Unlock()
 	w.WriteHeader(204)

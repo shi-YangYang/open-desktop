@@ -81,8 +81,8 @@ char *sparkReadLogin(const char *key) {
         CFTypeRef result = NULL;
         if (SecItemCopyMatching((CFDictionaryRef)query, &result) != errSecSuccess || !result) return;
         NSData *data = (NSData *)result;
-        BOOL devices = strncmp(key, "devices-", 8) == 0;
-        BOOL valid = devices ? (data.length > 0 && data.length <= 8192) : data.length == 43;
+        BOOL record = strncmp(key, "devices-", 8) == 0 || strncmp(key, "share-", 6) == 0;
+        BOOL valid = record ? (data.length > 0 && data.length <= 8192) : data.length == 43;
         if (valid && !memchr(data.bytes, 0, data.length)) token = strndup(data.bytes, data.length);
         CFRelease(result);
     });

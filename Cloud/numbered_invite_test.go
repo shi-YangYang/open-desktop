@@ -110,6 +110,9 @@ func TestNumberedEnterprisePairing(t *testing.T) {
 	viewer.Close()
 	next(t, host, "offline")
 	next(t, host, "ended")
+	if !host.Reoffer() {
+		t.Fatal("ordinary viewer exit should return a locally-enabled host to waiting")
+	}
 	devices, err := f.viewer.Devices()
 	if err != nil || !strings.Contains(devices, number) || !strings.Contains(devices, `"canReturn":true`) {
 		t.Fatal("binding did not retain number and reconnect window", err)
@@ -175,7 +178,7 @@ func TestGuestRegistrationAndQR(t *testing.T) {
 		t.Fatal("number missing after restart")
 	}
 	for _, n := range restored.registry.numbers {
-		if n != host.DeviceNumber() {
+		if n.Number != host.DeviceNumber() || n.Until.IsZero() {
 			t.Fatal("registration changed")
 		}
 	}
@@ -252,4 +255,88 @@ func TestNumberedSharePolicyAndLimits(t *testing.T) {
 	c.call("POST", share, body(id, "1234"), "", login, nil, 423)
 	c.call("POST", endpoint, right, "", login, nil, 423)
 	t.Log("enterprise required, numeric limits, per-number throttle, expiry and bound-only policy enforced")
+}
+
+func TestNumberWindowSurvivesRestartAndDoesNotSlide(t *testing.T) {
+	c := newLoginTest(t)
+	c.enable()
+	f := numberedClients(t, c)
+	start := func() *session.Link {
+		t.Helper()
+		h, err := f.host.OpenShare(f.srv.URL, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(h.Close)
+		return h
+	}
+	first := start()
+	if first.InviteSeconds() < 86395 || first.InviteSeconds() > 86400 {
+		t.Fatal("initial window is not 24 hours")
+	}
+	if err := first.ChangePassword("0042"); err != nil {
+		t.Fatal(err)
+	}
+	number, qr := first.DeviceNumber(), first.Invite()
+	f.g.mu.Lock()
+	deadline := f.g.devices[first.PairingID()].deadline()
+	f.g.mu.Unlock()
+	first.Close()
+	f.host.Close()
+	f.host = session.NewAccount()
+	f.host.SetLoginStore(f.hv)
+	if !strings.Contains(f.host.Action("connect", f.srv.URL), "\"phase\":\"ready\"") {
+		t.Fatal("restore failed")
+	}
+	second := start()
+	f.g.mu.Lock()
+	sameDeadline := deadline.Equal(f.g.devices[second.PairingID()].deadline())
+	f.g.mu.Unlock()
+	if !sameDeadline || second.ConnectionPassword() != "0042" || number != second.DeviceNumber() || first.PairingID() == second.PairingID() {
+		t.Fatal("restart changed credentials or extended their validity")
+	}
+	if _, err := f.viewer.OpenViewer(qr); err == nil {
+		t.Fatal("previous link survived a restart")
+	}
+	second.Close()
+	f.g.registry.mu.Lock()
+	for id, record := range f.g.registry.numbers {
+		record.Until = time.Now().Add(-time.Second)
+		f.g.registry.numbers[id] = record
+	}
+	f.g.registry.mu.Unlock()
+	third := start()
+	if third.DeviceNumber() == number || third.ConnectionPassword() == "0042" || len(third.ConnectionPassword()) != 8 {
+		t.Fatal("old pair survived expiration")
+	}
+	if _, err := f.viewer.OpenNumber(number, "0042"); err == nil {
+		t.Fatal("old pair still accepted")
+	}
+}
+
+func TestLegacyHostNumberMigration(t *testing.T) {
+	root := t.TempDir()
+	d := &directory{root: filepath.Join(root, "devices.json")}
+	path := filepath.Join(root, "host-numbers.json")
+	id := hostIndex("scope", "installation")
+	legacy, _ := json.Marshal(map[string]string{id: "123456789"})
+	if err := os.WriteFile(path, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.loadNumbers(); err != nil {
+		t.Fatal(err)
+	}
+	if d.numbers[id].Number != "123456789" || !d.numbers[id].Until.IsZero() {
+		t.Fatal("lost the activated installation")
+	}
+	next, status := d.assignNumber(id)
+	if status != 200 || next.Number == "123456789" || next.Until.IsZero() {
+		t.Fatal("did not rotate legacy entry")
+	}
+	if err := d.loadNumbers(); err != nil || d.numbers[id] != next {
+		t.Fatal("lost rotation on restart", err)
+	}
+	if old, err := os.ReadFile(path); err != nil || string(old) != string(legacy) {
+		t.Fatal("legacy rollback file changed")
+	}
 }

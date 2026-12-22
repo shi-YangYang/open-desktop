@@ -34,12 +34,13 @@ type member struct {
 	Proof [32]byte
 }
 type deviceRecord struct {
-	Rights   *devicepolicy.Rights `json:"rights,omitempty"`
-	Revision uint64               `json:"revision"`
-	ID       string
-	Peers    [2]member
-	Scope    string
-	Created  time.Time
+	HostIndex string               `json:"hostIndex,omitempty"`
+	Rights    *devicepolicy.Rights `json:"rights,omitempty"`
+	Revision  uint64               `json:"revision"`
+	ID        string
+	Peers     [2]member
+	Scope     string
+	Created   time.Time
 }
 type registration struct {
 	peers    [2]member
@@ -77,6 +78,7 @@ type directory struct {
 	numbers hostNumbers
 }
 type deviceView struct {
+	Number       string              `json:"number,omitempty"`
 	Connected    bool                `json:"connected,omitempty"`
 	Rights       devicepolicy.Rights `json:"rights"`
 	Revision     uint64              `json:"revision"`
@@ -227,6 +229,9 @@ func (g *gateway) bind(r *http.Request, in deviceInput, login [32]byte, scope st
 		}
 	} else {
 		v := deviceRecord{ID: p.id, Peers: reg.peers, Created: time.Now().UTC(), Scope: scope}
+		if p.invitation != nil {
+			v.HostIndex = p.invitation.index
+		}
 		if v.Peers[0].Proof == v.Peers[1].Proof || d.save(v) != nil {
 			reg.peers[side] = member{}
 			return 500, nil

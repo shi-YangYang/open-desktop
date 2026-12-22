@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"spark-sharkode/internal/paircode"
@@ -10,20 +11,21 @@ import (
 // One pending invitation has two entry points (QR or number + password).
 // Neither the password nor the pairing keys go in the on-disk directory.
 type numberedInvite struct {
-	number, hostPublic, viewerPublic string
-	password                         [32]byte
-	attempts                         loginAttempts
+	index, number, hostPublic, viewerPublic string
+	until                                   time.Time
+	password                                [32]byte
+	attempts                                loginAttempts
 }
 
 func (g *gateway) share(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Identity, Public, Password string }
+	var in struct{ Identity, Public, Password, Previous string }
 	if !readOne(http.MaxBytesReader(w, r.Body, 1024), &in) || !validProof(in.Identity) || !validProof(in.Public) ||
-		(in.Password != "" && !paircode.Password(in.Password)) {
+		(in.Password != "" && !paircode.Password(in.Password)) || (in.Previous != "" && !paircode.Number(in.Previous)) {
 		w.WriteHeader(400)
 		return
 	}
 	login := digest(r.Header.Get("X-Spark-Session"))
-	number, scope, status := g.hostNumber(r, in.Identity, login)
+	record, scope, status := g.hostNumber(r, in.Identity, login)
 	if status != 200 {
 		if status == 401 && g.admin == nil {
 			w.Header().Set("X-Spark-Activation", "owner")
@@ -31,15 +33,17 @@ func (g *gateway) share(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		return
 	}
-	if in.Password == "" {
+	// A remembered password is valid only for the server-assigned number
+	// it came with. The relay never stores a reusable plaintext password.
+	if in.Password == "" || in.Previous != "" && in.Previous != record.Number {
 		var err error
-		in.Password, err = numericPassword()
+		in.Password, err = paircode.Fresh(in.Password)
 		if err != nil {
 			w.WriteHeader(500)
 			return
 		}
 	}
-	inv := &numberedInvite{number: number, hostPublic: in.Public, password: digest(in.Password), attempts: loginAttempts{limit: 3}}
+	inv := &numberedInvite{index: hostIndex(scope, in.Identity), number: record.Number, until: record.Until, hostPublic: in.Public, password: digest(in.Password), attempts: loginAttempts{limit: 3}}
 	g.mu.Lock()
 	if g.scope() != scope || !g.validLogin(login) {
 		g.mu.Unlock()
@@ -49,7 +53,7 @@ func (g *gateway) share(w http.ResponseWriter, r *http.Request) {
 	// A newly opened share replaces only a pending invite on this installation,
 	// never a claimed or connected session.
 	for _, p := range g.devices {
-		if p.invitation != nil && p.invitation.number == number {
+		if p.invitation != nil && p.invitation.index == inv.index {
 			if p.viewer != [32]byte{} {
 				g.mu.Unlock()
 				w.WriteHeader(409)
@@ -64,7 +68,8 @@ func (g *gateway) share(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		return
 	}
-	reply["number"] = number
+	reply["number"] = record.Number
+	reply["ttlMs"] = strconv.FormatInt(time.Until(record.Until).Milliseconds(), 10)
 	reply["password"] = in.Password
 	respond(w, reply)
 }

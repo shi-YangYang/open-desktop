@@ -1,10 +1,9 @@
 package main
 
 import (
-	"crypto/rand"
-	"fmt"
-	"math/big"
 	"time"
+
+	"spark-sharkode/internal/paircode"
 )
 
 // Device codes are scoped to a single binding and its current host login.
@@ -23,13 +22,7 @@ func (e *deviceEntry) canReturn(now time.Time) bool {
 	return e.arm.present && !e.arm.locked && now.Before(e.arm.until) && e.rights().Allows("unattended")
 }
 
-func numericPassword() (string, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(100000000))
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%08d", n), nil
-}
+func numericPassword() (string, error) { return paircode.Fresh("") }
 
 // Only an authenticated host can issue a code. The directory never returns it to the viewer.
 func (e *deviceEntry) issueCode(host [32]byte, now time.Time) (int, any) {

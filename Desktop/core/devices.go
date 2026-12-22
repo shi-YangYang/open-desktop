@@ -17,6 +17,7 @@ func (p *panel) bindOnce(name string, options shareOptions) func(*session.Link) 
 	return func(l *session.Link) {
 		p.mu.Lock()
 		generation := p.generation
+		wasHost := p.link == l
 		if name != "" {
 			p.binding = "正在等待另一端确认绑定…"
 		}
@@ -24,7 +25,7 @@ func (p *panel) bindOnce(name string, options shareOptions) func(*session.Link) 
 		go func() {
 			message := p.finishBinding(l, name, options)
 			p.mu.Lock()
-			if p.generation == generation {
+			if p.generation == generation && (!wasHost || p.link == l) {
 				p.binding = message
 			}
 			p.mu.Unlock()
@@ -71,7 +72,7 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 			err = p.account.DisconnectDevice(input.ID)
 		case "code":
 			p.mu.Lock()
-			busy := p.busy()
+			busy := p.busy() && !p.waitingShare()
 			p.mu.Unlock()
 			if busy || !p.desktopReady() {
 				w.WriteHeader(409)
@@ -86,13 +87,13 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 			w.WriteHeader(409)
 			return
 		case "verified":
-			p.openHost(w, r, "", true, shareOptions{Reconnect: true}, func() (*session.Link, error) { return p.account.OpenVerified(input.ID, input.Request) })
+			p.openHost(w, r, hostPlan{trusted: true, options: shareOptions{Reconnect: true}}, func() (*session.Link, error) { return p.account.OpenVerified(input.ID, input.Request) })
 			return
 		case "automatic":
-			p.openHost(w, r, "", true, shareOptions{}, func() (*session.Link, error) { return p.account.OpenAuthorized(input.ID, input.Request) })
+			p.openHost(w, r, hostPlan{trusted: true}, func() (*session.Link, error) { return p.account.OpenAuthorized(input.ID, input.Request) })
 			return
 		case "accept":
-			p.openHost(w, r, "", false, input.Options, func() (*session.Link, error) { return p.account.AnswerDevice(input.ID, input.Request, true) })
+			p.openHost(w, r, hostPlan{options: input.Options}, func() (*session.Link, error) { return p.account.AnswerDevice(input.ID, input.Request, true) })
 			return
 		case "decline":
 			_, err = p.account.AnswerDevice(input.ID, input.Request, false)

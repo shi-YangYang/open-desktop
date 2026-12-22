@@ -44,8 +44,8 @@ func (a *Account) hostIdentity(endpoint string) (string, error) {
 
 var noHostVault = errors.New("无法保存本机身份，请解锁系统凭据存储后重试")
 
-// OpenShare is used only after the local user requests sharing. With enterprise
-// login there is no activation step; the server validates the live login.
+// OpenShare runs only while this computer is explicitly sharing. Both a
+// restart and a new viewer require an independent room and a valid login.
 func (a *Account) OpenShare(server, password, activation string) (*Link, error) {
 	access, err := a.permit(server)
 	if err != nil {
@@ -68,16 +68,52 @@ func (a *Account) OpenShare(server, password, activation string) (*Link, error) 
 	var reply struct {
 		grant
 		Password string
+		TTL      int64 `json:"ttlMs,string"`
 	}
 	data := map[string]string{"identity": id, "password": password, "public": encoding.EncodeToString(private.PublicKey().Bytes())}
+	owner := loginKey(id + ":" + access.token)
+	previous := a.previousShare(server, owner)
+	if previous.Number != "" && (password == "" || password == previous.Password) {
+		if time.Now().UnixMilli() < previous.Until {
+			data["previous"], data["password"] = previous.Number, previous.Password
+		} else {
+			// Never send an expired password back, even if the user retyped
+			// it. Generate a different one before the room becomes visible.
+			password, err = paircode.Fresh(previous.Password)
+			if err != nil {
+				return nil, err
+			}
+			data["password"] = password
+		}
+	}
+	sent := time.Now()
 	if err = enroll(access.ctx, server, "share", activation, access.token, data, &reply); err != nil {
 		return nil, err
 	}
 	u, err := url.Parse(server)
-	if err != nil || !paircode.Number(reply.Number) || !paircode.Password(reply.Password) || (password != "" && password != reply.Password) {
+	if err != nil || !paircode.Number(reply.Number) || !paircode.Password(reply.Password) ||
+		(reply.Password != password && password != "" && (data["previous"] == "" || reply.Number == previous.Number)) ||
+		reply.TTL <= 0 || reply.TTL > paircode.Window.Milliseconds() {
 		return nil, invalidResponse
 	}
-	return startInvitation(access, server, u.Host, reply.grant, &invitation{private: private, password: reply.Password})
+	duration := time.Duration(reply.TTL) * time.Millisecond
+	deadline := sent.Add(duration)
+	current := shareWindow{Owner: owner, Number: reply.Number, Password: reply.Password, Until: deadline.UnixMilli()}
+	offer := &invitation{private: private, password: reply.Password, deadline: deadline, refreshAfter: time.Now().Add(duration)}
+	offer.remember = func(password string) error {
+		next := current
+		next.Password = password
+		return a.rememberShare(access.ctx, server, next)
+	}
+	link, err := startInvitation(access, server, u.Host, reply.grant, offer)
+	if err != nil {
+		return nil, err
+	}
+	if err := offer.remember(reply.Password); err != nil {
+		link.Close()
+		return nil, err
+	}
+	return link, nil
 }
 
 func (l *Link) DeviceNumber() string { return l.grant.Number }
@@ -107,6 +143,12 @@ func (l *Link) ChangePassword(password string) error {
 	}
 	if !paircode.Password(result.Password) || (password != "" && password != result.Password) {
 		return invalidResponse
+	}
+	if old.remember != nil {
+		if err := old.remember(result.Password); err != nil {
+			l.Close()
+			return err
+		}
 	}
 	next := *old
 	next.password = result.Password

@@ -85,6 +85,9 @@ func (l *Link) dial(ctx context.Context) (*wire, error) {
 	if err != nil {
 		if resp != nil {
 			resp.Body.Close()
+			if l.host && resp.StatusCode == http.StatusGone && resp.Header.Get(relay.ViewerLeftHeader) == "1" {
+				l.reoffer.Store(true)
+			}
 			if resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 410 {
 				return nil, expired
 			}

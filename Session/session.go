@@ -21,6 +21,8 @@ type Event struct {
 type invitation struct {
 	value, password string
 	deadline        time.Time
+	refreshAfter    time.Time
+	remember        func(string) error
 	private         *ecdh.PrivateKey
 }
 
@@ -33,6 +35,7 @@ type Link struct {
 	cancel       context.CancelFunc
 	once         sync.Once
 	passwordMu   sync.Mutex
+	reoffer      atomic.Bool
 	endpoint     string
 	invite       atomic.Pointer[invitation]
 	grant        grant
@@ -81,7 +84,9 @@ func startRole(endpoint string, g grant, key [32]byte, invite *invitation, host 
 		}
 	}
 	if invite != nil {
-		invite.deadline = time.Now().Add(connectWindow)
+		if invite.deadline.IsZero() {
+			invite.deadline = time.Now().Add(connectWindow)
+		}
 		l.invite.Store(invite)
 	}
 	go l.run()
@@ -148,6 +153,10 @@ func (l *Link) emit(e *Event) {
 // relay can end an attempt earlier; retries never renew this local budget.
 const connectWindow = 5 * time.Minute
 
+// Reoffer is true only on an ordinary viewer departure or an idle code
+// rotation. A local stop, account expiry or administrator cancellation wins.
+func (l *Link) Reoffer() bool { return l.ctx.Err() == nil && l.reoffer.Load() }
+
 func (l *Link) run() {
 	defer close(l.events)
 	defer l.invite.Store(nil)
@@ -206,6 +215,18 @@ func (l *Link) run() {
 		}
 		if l.ctx.Err() != nil {
 			return
+		}
+		if wait && !time.Now().Before(limit) {
+			if offer := l.invite.Load(); offer != nil && !offer.refreshAfter.IsZero() {
+				// Relay TTL was measured between sending and receiving the reply.
+				// Hide credentials at the early bound, refresh at the late one.
+				select {
+				case <-l.ctx.Done():
+					return
+				case <-time.After(time.Until(offer.refreshAfter)):
+					l.reoffer.Store(true)
+				}
+			}
 		}
 		if errors.Is(err, expired) || errors.Is(err, badPacket) || errors.Is(err, loginRequired) {
 			message := err.Error()

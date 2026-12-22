@@ -31,6 +31,7 @@ type gateway struct {
 	starts           loginAttempts
 	activation       deviceCode
 	devices          map[string]*pairing
+	departures       map[string][32]byte
 	requests         chan struct{}
 }
 

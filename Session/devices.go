@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"spark-sharkode/Session/devicepolicy"
+	"spark-sharkode/internal/paircode"
 )
 
 var noDevice = errors.New("设备未绑定或绑定已撤销，请重新配对")
@@ -20,7 +21,6 @@ var noVault = errors.New("无法使用本机安全存储，未保存绑定")
 
 type deviceIdentity struct {
 	Display string `json:"display,omitempty"`
-	Number  string `json:"number,omitempty"`
 	ID      string `json:"id"`
 	Token   string `json:"token"`
 	Secret  string `json:"secret"`
@@ -141,7 +141,7 @@ func (a *Account) BindDisplay(l *Link, name, display string) error {
 	if err != nil {
 		return err
 	}
-	entry := deviceIdentity{ID: l.grant.Device, Number: l.grant.Number, Token: randomDeviceToken(), Secret: encoding.EncodeToString(key), Role: role, Display: display}
+	entry := deviceIdentity{ID: l.grant.Device, Token: randomDeviceToken(), Secret: encoding.EncodeToString(key), Role: role, Display: display}
 	var ack struct{ ID string }
 	ctx, cancel := context.WithTimeout(l.ctx, 12*time.Second)
 	defer cancel()
@@ -217,7 +217,9 @@ func (a *Account) Devices() (string, error) {
 		if err != nil || v.Role != own.Role || seen[v.ID] {
 			return "", invalidResponse
 		}
-		rows[i].Number = own.Number
+		if v.Number != "" && !paircode.Number(v.Number) {
+			return "", invalidResponse
+		}
 		seen[v.ID] = true
 		// Old relays ignore the header. Never accept a queued request that
 		// predates the unlock, even if a pre-lock poll completes late.

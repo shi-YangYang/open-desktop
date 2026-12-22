@@ -43,6 +43,7 @@ type panel struct {
 	virtual     virtualService
 	accessMu    sync.Mutex
 	interactive func() error
+	plan        *hostPlan // set only by a local start, cleared by stop
 	link        *session.Link
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -140,7 +141,7 @@ func (p *panel) endHosting(matches func() bool, cause error) {
 	if done != nil {
 		p.stopping = true
 	}
-	p.cancel, p.link, p.done = nil, nil, nil
+	p.cancel, p.link, p.done, p.plan = nil, nil, nil, nil
 	p.qr, p.status = "", "已停止共享"
 	if cause == errDesktopLocked {
 		p.status = "本次共享已因锁屏结束"
@@ -163,12 +164,12 @@ func (p *panel) open(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	p.openHost(w, r, input.BindName, false, input.Options, func() (*session.Link, error) {
+	p.openHost(w, r, hostPlan{server: input.Server, name: input.BindName, options: input.Options}, func() (*session.Link, error) {
 		return p.account.OpenShare(input.Server, input.Password, input.Activation)
 	})
 }
 
-// Match the invitation, not the stable device number: a delayed click must
+// Match the invitation, not the reusable device number: a delayed click must
 // never change a password for a subsequent sharing session.
 func (p *panel) changePassword(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Invitation, Password string }
@@ -200,31 +201,48 @@ func (p *panel) busy() bool {
 	return p.exclusive() || p.viewers != 0
 }
 
-func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, trusted bool, options shareOptions, open func() (*session.Link, error)) {
+type hostPlan struct {
+	server, name string
+	options      shareOptions
+	trusted      bool
+}
+
+// Called under mu. A bound device may replace a waiting code but never an
+// active connection, a system source picker or a stopping share.
+func (p *panel) waitingShare() bool {
+	return p.plan != nil && !p.opening && p.link != nil && p.qr != "" && p.link.Invite() != ""
+}
+
+func (p *panel) openHost(w http.ResponseWriter, r *http.Request, plan hostPlan, open func() (*session.Link, error)) {
 	if !p.desktopReady() {
 		writeUpdate(w, http.StatusConflict, object{"error": "请在已解锁的本机桌面上开启共享。"})
 		return
 	}
 	p.mu.Lock()
-	if p.busy() {
+	standby := p.link
+	if p.busy() && !(plan.server == "" && p.waitingShare()) {
 		p.mu.Unlock()
 		w.WriteHeader(409)
 		return
 	}
-	p.generation++
+	if standby == nil {
+		p.generation++
+		p.status = "正在连接中转服务器…"
+	}
 	id := p.generation
 	p.opening = true
-	p.status = "正在连接中转服务器…"
 	p.mu.Unlock()
 	// Native permission sheets can outlive the window. Keep stop and
 	// status responsive and recheck ownership before starting the link.
 	if p.prepare != nil {
-		err := p.prepare(trusted)
+		err := p.prepare(plan.trusted)
 		p.mu.Lock()
 		cancelled := p.generation != id || r.Context().Err() != nil
 		if p.generation == id && (cancelled || err != nil) {
 			p.opening = false
-			p.status = "尚未共享"
+			if standby == nil {
+				p.status = "尚未共享"
+			}
 		}
 		p.mu.Unlock()
 		if err != nil {
@@ -252,13 +270,17 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 		}
 		if p.generation == id {
 			p.opening = false
-			p.status = "操作已取消"
+			if standby == nil {
+				p.status = "操作已取消"
+			}
 		}
 		return
 	}
 	p.opening = false
 	if err != nil {
-		p.status = "尚未共享"
+		if standby == nil {
+			p.status = "尚未共享"
+		}
 		info := object{"error": err.Error()}
 		switch err {
 		case session.ErrActivationRequired:
@@ -269,13 +291,34 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 		writeUpdate(w, http.StatusBadRequest, info)
 		return
 	}
+	var previous chan struct{}
+	if standby != nil {
+		if p.link != standby || !p.waitingShare() {
+			link.Close()
+			w.WriteHeader(409)
+			return
+		}
+		if plan.trusted {
+			// Carry only the file permission granted by the current local
+			// share; host.run also checks this device's server-side rights.
+			plan.options.Files = p.plan.options.Files
+		}
+		previous = p.done
+		p.cancel()
+		standby.Close()
+		p.generation++
+		id = p.generation
+	} else if plan.server != "" {
+		initial := plan
+		p.plan = &initial
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	p.link, p.cancel, p.done = link, cancel, done
-	p.trusted = trusted
-	p.binding = ""
-	if trusted {
-		options.Virtual = link.ReconnectDisplay()
+	p.qr, p.binding = "", ""
+	p.trusted = plan.trusted
+	if plan.trusted {
+		plan.options.Virtual = link.ReconnectDisplay()
 	}
 	p.status = "等待设备连接"
 	if link.Invite() != "" {
@@ -284,29 +327,72 @@ func (p *panel) openHost(w http.ResponseWriter, r *http.Request, name string, tr
 	go func() {
 		defer close(done)
 		defer cancel()
-		defer link.Close()
 		defer func() {
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			if p.generation == id {
 				p.setBarLocked(hostInactive)
-				p.link, p.cancel, p.done = nil, nil, nil
+				p.link, p.cancel, p.done, p.plan = nil, nil, nil, nil
 				p.qr = ""
 				p.trusted = false
 			}
 		}()
+		if previous != nil {
+			<-previous
+		}
+		p.runShare(ctx, id, plan, link)
+	}()
+	w.WriteHeader(204)
+}
+
+// The local switch, not a viewer, owns the lifetime of a numbered share.
+// Never reuse a room, capture source, cryptographic key or transfer channel.
+func (p *panel) runShare(ctx context.Context, id int, plan hostPlan, link *session.Link) {
+	defer func() { link.Close() }()
+	for ctx.Err() == nil {
 		if invite := link.Invite(); invite != "" {
 			if err := p.publishInvitation(ctx, id, link, invite); err != nil {
 				p.hostStatus(id, hostInactive, err.Error())
 				return
 			}
 		}
-		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(name, options), options: options, clip: &p.clip, side: &p.side, audio: &p.audio, virtual: p.virtual}
+		host := &host{desktop: p.desktop, codec: &p.codec, bind: p.bindOnce(plan.name, plan.options), options: plan.options, clip: &p.clip, side: &p.side, audio: &p.audio, virtual: p.virtual}
 		host.run(ctx, link, func(mode hostMode, message string) {
 			p.hostStatus(id, mode, message)
 		})
-	}()
-	w.WriteHeader(204)
+		p.mu.Lock()
+		if ctx.Err() != nil || p.generation != id || p.plan == nil || !link.Reoffer() {
+			p.mu.Unlock()
+			return
+		}
+		plan = *p.plan
+		p.qr, p.binding, p.trusted = "", "", false
+		p.setBarLocked(hostInactive)
+		p.status = "正在准备共享…"
+		p.mu.Unlock()
+		link.Close()
+		if p.interactive != nil && p.interactive() != nil {
+			p.hostStatus(id, hostInactive, "已停止共享")
+			return
+		}
+		next, err := p.account.OpenShare(plan.server, "", "")
+		if err != nil {
+			p.hostStatus(id, hostInactive, err.Error())
+			return
+		}
+		link = next
+		if p.interactive != nil && p.interactive() != nil {
+			p.hostStatus(id, hostInactive, "已停止共享")
+			return
+		}
+		p.mu.Lock()
+		if ctx.Err() != nil || p.generation != id {
+			p.mu.Unlock()
+			return
+		}
+		p.link = link
+		p.mu.Unlock()
+	}
 }
 
 // Android requests the first frame as soon as it pairs. On Ubuntu, let the
@@ -403,6 +489,9 @@ func (p *panel) commands() http.Handler {
 	mux.HandleFunc("POST "+route+"sound-stop", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		l := p.link
+		if p.plan != nil {
+			p.plan.options.Sound = false
+		}
 		p.mu.Unlock()
 		if l != nil {
 			p.audio.detach(l)
@@ -413,6 +502,9 @@ func (p *panel) commands() http.Handler {
 	mux.HandleFunc("POST "+route+"clip-stop", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		l := p.link
+		if p.plan != nil {
+			p.plan.options.Clipboard = false
+		}
 		p.mu.Unlock()
 		if l != nil {
 			p.clip.disable(l)

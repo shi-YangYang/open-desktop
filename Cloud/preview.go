@@ -45,7 +45,17 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 		index = 1
 	}
 	g.mu.Lock()
-	p := g.devices[r.PathValue("device")]
+	id := r.PathValue("device")
+	p := g.devices[id]
+	if p == nil && host {
+		if hash, ok := g.departures[id]; ok && authorized(r, hash) {
+			delete(g.departures, id)
+			g.mu.Unlock()
+			w.Header().Set(relay.ViewerLeftHeader, "1")
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+	}
 	if p == nil || !g.validPair(p) || p.session != r.PathValue("session") || p.viewer == [32]byte{} || !time.Now().Before(p.deadline()) {
 		g.mu.Unlock()
 		w.WriteHeader(401)

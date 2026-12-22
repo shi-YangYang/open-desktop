@@ -137,6 +137,9 @@ func (g *gateway) presence(proofs []deviceProof, login [32]byte, scope string, n
 		}
 		e.seen[side] = now
 		row := e.view(now)
+		if number := d.numbers[e.HostIndex]; now.Before(number.Until) {
+			row.Number = number.Number
+		}
 		if side == hostSide {
 			// Only the bound host can report a lock. A rapid lock/unlock can
 			// happen entirely between polls; invalidate pending calls either way.

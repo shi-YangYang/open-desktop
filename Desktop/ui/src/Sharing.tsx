@@ -72,7 +72,7 @@ function Invite({ data, refresh }: { data: Snapshot; refresh: () => Promise<void
     <div className="invite-details">
       <div className="invite-heading">
         <span>设备代码</span>
-        <span id="remaining" role="timer" data-short={seconds <= 30 ? '' : undefined}>剩余 {digits(Math.floor(seconds / 60))}:{digits(seconds % 60)}</span>
+        <span id="remaining" role="timer" data-short={seconds <= 30 ? '' : undefined}>{digits(Math.floor(seconds / 3600))}:{digits(Math.floor(seconds / 60) % 60)}:{digits(seconds % 60)} 后刷新</span>
       </div>
       <strong id="host-number">{data.number?.match(/.{3}/g)?.join(' ')}</strong>
       <span>连接密码</span>
@@ -186,7 +186,7 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
       <form method="dialog">
         <h2 id="permission-title">共享权限</h2>
         <p id="share-note">配对后对方可查看屏幕并操作键鼠。</p>
-        <label className="checkline"><input ref={files} id="allow-files" type="checkbox" defaultChecked />传输文件（逐个确认）</label>
+        <label className="checkline"><input ref={files} id="allow-files" type="checkbox" defaultChecked />传输文件（自动接收）</label>
         <label className="checkline"><input ref={clipboard} id="allow-clipboard" type="checkbox" defaultChecked />同步新复制的文本</label>
         <button>完成</button>
       </form>
@@ -214,7 +214,7 @@ export function Sharing({ data, server, offline, computer, display, refresh, pin
           <label><span><svg className="icon" aria-hidden><use href="#monitor" /></svg>本机名称</span>
             <input id="host-name" maxLength={32} autoComplete="off" placeholder={computer.placeholder} value={computer.name} onChange={e => computer.setName(e.target.value)} /></label>
           <label><span><svg className="icon" aria-hidden><use href="#lock" /></svg>连接密码 · 4～8 位数字</span>
-            <input ref={password} {...passwordInput} id="host-password" placeholder="留空自动生成" title="留空自动生成，或输入 4～8 位数字" /></label>
+            <input ref={password} {...passwordInput} id="host-password" placeholder="留空沿用，首次自动生成" title="留空沿用当前密码，或输入 4～8 位数字" /></label>
         </div>
         <button id="start" disabled={starting || offline || !!data?.viewers} aria-describedby="share-note">{starting ? '正在开启…' : '开启共享'}</button>
       </div>

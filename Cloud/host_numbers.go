@@ -18,27 +18,50 @@ import (
 
 // The index contains only scoped digests of random installation credentials
 // and display numbers. A number is a locator, never a registration proof.
-type hostNumbers map[string]string
+type hostNumber struct {
+	Number string    `json:"number"`
+	Until  time.Time `json:"until"`
+}
+
+type hostNumbers map[string]hostNumber
+
+func hostIndex(scope, identity string) string {
+	return fmt.Sprintf("%x", digest(scope+":"+identity))
+}
 
 func (d *directory) numberPath() string {
-	return filepath.Join(filepath.Dir(d.root), "host-numbers.json")
+	return filepath.Join(filepath.Dir(d.root), "host-number-windows.json")
 }
 
 func (d *directory) loadNumbers() error {
 	d.numbers = make(hostNumbers)
 	data, err := os.ReadFile(d.numberPath())
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+		// Preserve prior installation activations. Old records had no issue
+		// time; assign a fresh pair on the first new share, never on load.
+		data, err = os.ReadFile(filepath.Join(filepath.Dir(d.root), "host-numbers.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var legacy map[string]string
+		if len(data) > 256<<10 || json.Unmarshal(data, &legacy) != nil || legacy == nil || len(legacy) > deviceLimit {
+			return errors.New("invalid legacy host number index")
+		}
+		for id, number := range legacy {
+			d.numbers[id] = hostNumber{Number: number}
+		}
+	} else if err != nil {
 		return err
-	}
-	if len(data) > 256<<10 || json.Unmarshal(data, &d.numbers) != nil || d.numbers == nil || len(d.numbers) > deviceLimit {
+	} else if len(data) > 256<<10 || json.Unmarshal(data, &d.numbers) != nil || d.numbers == nil || len(d.numbers) > deviceLimit {
 		return errors.New("invalid host number index")
 	}
 	used := make(map[string]bool, len(d.numbers))
-	for id, number := range d.numbers {
-		if _, err := hex.DecodeString(id); err != nil || len(id) != 64 || !paircode.Number(number) || used[number] {
+	for id, record := range d.numbers {
+		number := record.Number
+		if _, err := hex.DecodeString(id); err != nil || len(id) != 64 || !paircode.Number(number) || used[number] || record.Until.After(time.Now().Add(paircode.Window)) {
 			return errors.New("invalid host number record")
 		}
 		used[number] = true
@@ -48,29 +71,35 @@ func (d *directory) loadNumbers() error {
 
 // Guarded by directory.mu. The new number becomes usable only after the
 // assignment survives a restart. A client can never pick its own number.
-func (d *directory) assignNumber(id string) (string, int) {
-	if len(d.numbers) >= deviceLimit {
-		return "", http.StatusTooManyRequests
+func (d *directory) assignNumber(id string) (hostNumber, int) {
+	previous, exists := d.numbers[id]
+	if !exists && len(d.numbers) >= deviceLimit {
+		return hostNumber{}, http.StatusTooManyRequests
 	}
 	used := make(map[string]bool, len(d.numbers))
 	for _, v := range d.numbers {
-		used[v] = true
+		used[v.Number] = true
 	}
 	for {
 		n, err := rand.Int(rand.Reader, big.NewInt(900000000))
 		if err != nil {
-			return "", 500
+			return hostNumber{}, 500
 		}
 		number := fmt.Sprint(100000000 + n.Int64())
 		if used[number] {
 			continue
 		}
-		d.numbers[id] = number
+		record := hostNumber{Number: number, Until: time.Now().UTC().Add(paircode.Window)}
+		d.numbers[id] = record
 		if os.MkdirAll(filepath.Dir(d.root), 0700) != nil || saveJSON(d.numberPath(), d.numbers) != nil {
-			delete(d.numbers, id)
-			return "", 500
+			if exists {
+				d.numbers[id] = previous
+			} else {
+				delete(d.numbers, id)
+			}
+			return hostNumber{}, 500
 		}
-		return number, 200
+		return record, 200
 	}
 }
 
@@ -96,16 +125,16 @@ func (a *console) activation(w http.ResponseWriter, r *http.Request) {
 
 // Called under directory.mu. Never wait for disk with gateway.mu held. The
 // normal admission checks are repeated when opening the room after this call.
-func (g *gateway) hostNumber(r *http.Request, identity string, login [32]byte) (number, scope string, status int) {
+func (g *gateway) hostNumber(r *http.Request, identity string, login [32]byte) (record hostNumber, scope string, status int) {
 	d := &g.registry
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	g.mu.Lock()
 	scope = g.scope()
-	id := fmt.Sprintf("%x", digest(scope+":"+identity))
-	number = d.numbers[id]
+	id := hostIndex(scope, identity)
+	record = d.numbers[id]
 	status = g.admission(login)
-	if status == 200 && !g.login.policy.Enabled && number == "" {
+	if status == 200 && !g.login.policy.Enabled && record.Number == "" {
 		// Standalone relays without an admin site use owner setup once. A
 		// configured site accepts only its short-lived activation code instead.
 		if r.Header.Get("Authorization") == "" {
@@ -127,8 +156,8 @@ func (g *gateway) hostNumber(r *http.Request, identity string, login [32]byte) (
 		}
 	}
 	g.mu.Unlock()
-	if status == 200 && number == "" {
-		number, status = d.assignNumber(id)
+	if status == 200 && !time.Now().Before(record.Until) {
+		record, status = d.assignNumber(id)
 	}
 	return
 }

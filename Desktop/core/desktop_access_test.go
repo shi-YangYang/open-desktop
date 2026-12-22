@@ -16,7 +16,7 @@ func TestLockedDesktopStopsBeforeAccepting(t *testing.T) {
 	p := &panel{account: session.NewAccount(), opening: true, trusted: true, cancel: cancel, interactive: func() error { return errDesktopLocked }}
 	defer p.account.Close()
 	w := httptest.NewRecorder()
-	p.openHost(w, httptest.NewRequest("POST", "/devices", nil), "", true, shareOptions{}, func() (*session.Link, error) {
+	p.openHost(w, httptest.NewRequest("POST", "/devices", nil), hostPlan{trusted: true}, func() (*session.Link, error) {
 		t.Fatal("consumed approval while locked")
 		return nil, nil
 	})
@@ -32,7 +32,7 @@ func TestLockedDesktopStopsBeforeAccepting(t *testing.T) {
 		return nil
 	}
 	w = httptest.NewRecorder()
-	p.openHost(w, httptest.NewRequest("POST", "/devices", nil), "", true, shareOptions{}, func() (*session.Link, error) { return nil, errors.New("interrupted") })
+	p.openHost(w, httptest.NewRequest("POST", "/devices", nil), hostPlan{trusted: true}, func() (*session.Link, error) { return nil, errors.New("interrupted") })
 	if w.Code != http.StatusConflict || p.opening || p.trusted {
 		t.Fatal("lock during connection was ignored")
 	}

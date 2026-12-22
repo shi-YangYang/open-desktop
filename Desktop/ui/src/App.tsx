@@ -62,7 +62,7 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
       <div className="brand" aria-label="Open Desktop"><span>Open Desktop</span></div>
     </aside>
     <main>
-      <Devices rows={devices} setRows={setDevices} visible={page === 'device'} locked={locked} canView={canOpen && viewers < 6} waiting={setWaiting}
+      <Devices rows={devices} setRows={setDevices} visible={page === 'device'} locked={locked && !snapshot?.link} canView={canOpen && viewers < 6} waiting={setWaiting}
         local={{ name: localName, retrying: account.retrying || offline, sharing: active }}
         home={home} refresh={refresh} open={(request, title) => control.current?.open(request, title)} />
       <div id="home" hidden={page !== 'home'}>

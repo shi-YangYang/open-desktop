@@ -285,6 +285,7 @@ func (a *Account) perform(op, input string) (string, error) {
 		a.mu.Unlock()
 		if op == "logout" && server != "" && a.store != nil {
 			a.store.WriteLogin(loginKey(server), "")
+			a.store.WriteLogin(shareKey(server), "")
 		}
 		if token == "" {
 			token = proof
