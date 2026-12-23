@@ -1,0 +1,127 @@
+name: Verify Windows in-place update
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      ORIGIN: ${{ vars.SPARK_SHARKODE_PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare the Windows build tools
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "llvm-mingw-20261215-ucrt-x86_64"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip" -OutFile "$root.zip"
+          if ((Get-FileHash "$root.zip").Hash -ne '3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797') { throw "Unexpected toolchain" }
+          tar -xf "$root.zip" -C $env:RUNNER_TEMP
+          "SPARK_GO_CC=$(Resolve-Path "$root/bin/x86_64-w64-mingw32-gcc.exe")" >> $env:GITHUB_ENV
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      # Disposable old build only. No publisher credentials, artifacts or deployment.
+      - name: Build the older Tauri client with an isolated QA account and UI driver
+        shell: bash
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+        run: |
+          set -euo pipefail
+          printf 'SPARK_SHARKODE_PUBLIC_URL=%s\n' "$ORIGIN" > .env
+          echo 0.0.9 > Update/version.txt
+          # Serve the non-enterprise policy on loopback. Forward only public release
+          # GETs over verified HTTPS; the app still checks its embedded release key.
+          cat > Session/update_qa_windows.go <<'GO'
+          package session
+          import ("net/http"; "net/http/httptest"; "net/http/httputil"; "net/url"; "io")
+          func init() {
+              origin, err := url.Parse(bundledRelay)
+              if err != nil || origin.Scheme != "https" { panic("missing HTTPS release origin") }
+              upstream := httputil.NewSingleHostReverseProxy(origin)
+              upstream.Transport = http.DefaultTransport
+              mux := http.NewServeMux()
+              mux.HandleFunc("GET /v1/auth/policy", func(w http.ResponseWriter, r *http.Request) {
+                  io.WriteString(w, `{"enabled":false}`)
+              })
+              for _, path := range []string{"/v1/releases/windows-amd64", "/v1/releases/windows-amd64/{digest}"} {
+                  mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+                      r.Host = origin.Host
+                      r.Header.Del("Cookie")
+                      r.Header.Del("Authorization")
+                      upstream.ServeHTTP(w,r)
+                  })
+              }
+              lab := httptest.NewTLSServer(mux)
+              bundledRelay = lab.URL
+              http.DefaultTransport = lab.Client().Transport
+          }
+          GO
+          cat >> Desktop/ui/dist/app.js <<'JS'
+
+          ;(async () => {
+            const click = async selector => {
+              for (let n = 0; n < 900; n++) {
+                const button = document.querySelector(selector)
+                if (button && !button.disabled && button.getClientRects().length) {
+                  button.click()
+                  return
+                }
+                await new Promise(done => setTimeout(done, 100))
+              }
+              throw Error("Missing update control: " + selector)
+            }
+            await click('#settings-tab')
+            await click('#updates #check')
+            await click('#updates #install')
+            await click('#updates dialog[open] .dialog-actions .primary')
+          })()
+          JS
+          go run ./Tools/release windows
+
+      - name: Verify the running EXE, its backup, and WebView2 after relaunch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = (Resolve-Path 'build/open-desktop.exe').Path
+          $initial = (Get-FileHash $file).Hash
+          $release = Invoke-RestMethod "$($env:ORIGIN.TrimEnd('/'))/v1/releases/windows-amd64"
+          if ($release.target -ne 'windows-amd64' -or $release.sha256 -notmatch '^[a-f0-9]{64}$' -or $release.version -eq '0.0.9') { throw 'No distinct Windows update' }
+          $client = Start-Process $file -PassThru
+          try {
+            $limit = [DateTime]::UtcNow.AddMinutes(6)
+            do {
+              Start-Sleep -Milliseconds 800
+              $backup = @(Get-ChildItem 'build/*.previous' -File)
+              if ($backup.Count -eq 1 -and (Test-Path $file)) { break }
+              if ($client.HasExited) { throw 'Exited before replacement' }
+            } while ([DateTime]::UtcNow -lt $limit)
+            if ($backup.Count -ne 1 -or (Get-FileHash $backup[0].FullName).Hash -ne $initial) { throw 'Old file not backed up' }
+            $updated = (Get-FileHash $file).Hash
+            if ($initial -eq $updated -or $updated -ne $release.sha256) { throw 'Unexpected installed bytes' }
+            Write-Host "In-place update 0.0.9 -> $($release.version); backup=$initial installed=$updated"
+            if (!$client.HasExited -and (!$client.CloseMainWindow() -or !$client.WaitForExit(20000))) { throw 'Old client did not exit cleanly' }
+            $client = Start-Process $file -PassThru
+            $limit = [DateTime]::UtcNow.AddSeconds(50)
+            do {
+              Start-Sleep -Milliseconds 500
+              $client.Refresh()
+              if ($client.HasExited) { throw 'Updated application failed to start' }
+              $web = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($client.Id)"
+              if ($web -and $client.MainWindowTitle -eq 'Open Desktop') { break }
+            } while ([DateTime]::UtcNow -lt $limit)
+            if (!$web -or $client.MainWindowTitle -ne 'Open Desktop' -or !$client.CloseMainWindow() -or !$client.WaitForExit(20000) -or $client.ExitCode -ne 0) { throw 'Updated WebView2 lifecycle failed' }
+            Write-Host 'Updated Open Desktop and WebView2 started and exited normally'
+          } finally {
+            if (!$client.HasExited) { $client.Kill() }
+          }
