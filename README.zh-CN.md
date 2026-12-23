@@ -5,7 +5,7 @@
 ![电脑与手机上的 Open Desktop](docs/banner.svg)
 
 <p align="center">
-  <a href="Update/version.txt"><img src="https://img.shields.io/badge/version-v0.1.0-2858D9" alt="客户端版本：v0.1.0"></a>
+  <a href="Update/version.txt"><img src="https://img.shields.io/badge/version-v0.1.1-2858D9" alt="客户端版本：v0.1.1"></a>
   <a href="https://github.com/shi-YangYang/open-desktop/actions/workflows/release.yml"><img src="https://github.com/shi-YangYang/open-desktop/actions/workflows/release.yml/badge.svg?branch=main" alt="main 分支的 Release 构建状态"></a>
   <a href=".github/workflows/build.yml"><img src="https://img.shields.io/badge/desktop-Windows%20%C2%B7%20macOS%20%C2%B7%20Ubuntu-2858D9" alt="桌面端：Windows、macOS、Ubuntu"></a>
   <a href="Mobile/"><img src="https://img.shields.io/badge/mobile-Android%20%C2%B7%20iOS-00897B" alt="移动端：Android、iOS"></a>

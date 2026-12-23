@@ -1,7 +1,7 @@
 {
   "name": "open-desktop-mobile",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "bundle:ios": "react-native bundle --platform ios --entry-file index.js --dev false --bundle-output ../build/ios/main.jsbundle --assets-dest ../build/ios"

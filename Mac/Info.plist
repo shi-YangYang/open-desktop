@@ -5,8 +5,8 @@
 <key>CFBundleDisplayName</key><string>Open Desktop</string>
 <key>CFBundleExecutable</key><string>open-desktop</string>
 <key>CFBundleIdentifier</key><string>app.opendesktop.desktop</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1000</string>
+<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>CFBundleVersion</key><string>1001</string>
 <key>CFBundleIconFile</key><string>open-desktop.icns</string>
 <key>NSAudioCaptureUsageDescription</key><string>仅在你开启声音共享时传送系统声音，不采集麦克风。</string>
 <key>CFBundlePackageType</key><string>APPL</string>

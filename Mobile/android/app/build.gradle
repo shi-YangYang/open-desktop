@@ -22,8 +22,8 @@ android {
         if (preview) applicationIdSuffix ".dev"
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode providers.gradleProperty("sparkCode").getOrElse("1000").toInteger()
-        versionName providers.gradleProperty("sparkVersion").getOrElse("0.1.0")
+        versionCode providers.gradleProperty("sparkCode").getOrElse("1001").toInteger()
+        versionName providers.gradleProperty("sparkVersion").getOrElse("0.1.1")
         manifestPlaceholders = [sparkTitle: preview ? "Open Desktop Dev" : "Open Desktop"]
         ndk { abiFilters "arm64-v8a" }
     }
