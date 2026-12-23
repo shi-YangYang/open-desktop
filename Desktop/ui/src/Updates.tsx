@@ -4,7 +4,7 @@ import { Button, Confirmation, message, Message, PolicySwitch } from '@ui'
 
 type Release = { version: string; target: string; size: number; signature: string; notes: string }
 type Preference = { current: string; automatic: boolean }
-type Download = { received: number; size: number }
+type Download = { received: number; size: number; installing: boolean }
 
 export interface UpdateProps {
   visible: boolean
@@ -25,13 +25,13 @@ function Progress({ download, stopping, cancel }: {
   cancel: () => void
 }) {
   const percent = download ? Math.min(100, Math.floor(download.received * 100 / download.size)) : undefined
-  const label = !download ? '正在准备下载…' : percent === 100 ? '正在校验安装包…' :
+  const label = !download ? '正在准备下载…' : download.installing ? '正在安装更新…' : percent === 100 ? '正在校验安装包…' :
     `正在下载 ${percent}% · ${mib(download.received)} / ${mib(download.size)} MiB`
   return (
     <div id="transfer">
       <p role="status">{stopping ? '正在停止下载…' : label}</p>
       <progress id="download-bar" aria-label="安装包下载进度" value={percent} max={100} />
-      <Button id="stop-download" busy={stopping} onClick={cancel}>停止下载</Button>
+      {!download?.installing && <Button id="stop-download" busy={stopping} onClick={cancel}>停止下载</Button>}
     </div>
   )
 }
@@ -130,8 +130,8 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
       const { version, signature } = release
       const response = await request('install', { version, signature, action })
       if (action === 'save') {
-        const { saved, opened } = await response.json()
-        message.success(opened ? "校验通过。退出旧版后，将新应用拖到「应用程序」并替换。" : `已校验并保存至下载目录：${saved}`)
+        const { saved } = await response.json()
+        message.success(`已校验并保存至下载目录：${saved}`)
       } else {
         await refresh()
       }
@@ -165,10 +165,11 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
       {release && !downloading && <div id="offer">
         <p>可更新至 v{release.version} · {mib(release.size)} MiB</p>
         {release.notes && <p id="newnotes">{release.notes}</p>}
-        {blocked && <small>远程连接结束后可下载更新。</small>}
+        {blocked ? <small>远程连接结束后可下载更新。</small> : !portable && <small>更新完成后自动重启。</small>}
         <div className="actions">
-          {portable && <Button id="install" variant="primary" disabled={blocked || saving} onClick={() => setConfirm(true)}>下载并更新</Button>}
-          <Button id="save" variant={portable ? undefined : 'primary'} disabled={blocked || saving} onClick={() => start('save')}>{portable ? '另存新版' : '下载安装包'}</Button>
+          <Button id="install" variant="primary" disabled={blocked || saving}
+            onClick={() => portable ? setConfirm(true) : start('install')}>下载并更新</Button>
+          <Button id="save" disabled={blocked || saving} onClick={() => start('save')}>另存新版</Button>
         </div>
         {confirm && <Confirmation title={`更新至 v${release.version}？`} busy={false} error=""
           close={() => setConfirm(false)} confirm="下载并更新" disabled={blocked || saving} proceed={() => start('install')}>

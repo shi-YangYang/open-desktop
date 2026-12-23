@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+
 	"spark-sharkode/Update"
 )
 
@@ -25,7 +27,11 @@ func debArchive(out *bytes.Buffer, name string, files ...debFile) error {
 	compressed := gzip.NewWriter(&content)
 	t := tar.NewWriter(compressed)
 	for _, f := range files {
-		if err := t.WriteHeader(&tar.Header{Name: "./" + f.name, Mode: f.mode, Size: int64(len(f.data)), Uname: "root", Gname: "root"}); err != nil {
+		header := &tar.Header{Name: "./" + f.name, Mode: f.mode, Size: int64(len(f.data)), Uname: "root", Gname: "root"}
+		if strings.HasSuffix(f.name, "/") {
+			header.Typeflag = tar.TypeDir
+		}
+		if err := t.WriteHeader(header); err != nil {
 			return err
 		}
 		if _, err := t.Write(f.data); err != nil {
@@ -83,6 +89,7 @@ func ubuntuPackage(exe, launcher string) error {
 	}
 	if err := debArchive(&deb, "data",
 		debFile{"usr/bin/open-desktop", 0755, stub},
+		debFile{"usr/lib/open-desktop/", 0755, nil},
 		debFile{"usr/lib/open-desktop/open-desktop", 0755, body},
 		debFile{"usr/share/applications/open-desktop.desktop", 0644, desktop},
 		debFile{"usr/share/icons/hicolor/scalable/apps/open-desktop.svg", 0644, icon},

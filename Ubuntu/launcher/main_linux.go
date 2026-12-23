@@ -13,6 +13,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--install-update" {
+		if err := installUpdate(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	path, err := os.Executable()
 	if err == nil {
 		exe := filepath.Join(filepath.Dir(path), "../lib/open-desktop/open-desktop")

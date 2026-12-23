@@ -171,7 +171,7 @@ export function Sharing({ data, server, signedIn, offline, computer, display, re
     <header className="launch-heading">
       <h2 id="host-title">共享本机</h2>
       <small id="state" role="status" data-live={active ? '' : undefined}>
-        {offline ? '无法确认共享状态' : data?.installed ? `已更新至 v${data.installed}，请关闭程序并重新打开。` : active ? status : '尚未共享'}
+        {offline ? '无法确认共享状态' : data?.installed ? `已更新至 v${data.installed}，重启后生效。` : active ? status : '尚未共享'}
       </small>
       <button id="edit-permissions" className="text" type="button" aria-haspopup="dialog" aria-controls="permissions"
         hidden={hide} onClick={() => permissions.current?.showModal()}>

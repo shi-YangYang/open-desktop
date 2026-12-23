@@ -466,7 +466,7 @@ func (p *panel) commands() http.Handler {
 		}
 		var download object
 		if task, offer := p.update.transfer, p.update.offer; task != nil && offer != nil {
-			download = object{"received": task.Received(), "size": offer.Size}
+			download = object{"received": task.Received(), "size": offer.Size, "installing": p.update.installing}
 		}
 		status := object{
 			"indicator": p.bar.title(false), "elapsed": p.bar.elapsed(time.Now()),

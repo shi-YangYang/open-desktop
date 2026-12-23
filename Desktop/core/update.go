@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 
@@ -15,12 +14,13 @@ import (
 )
 
 type updater struct {
-	server    string
-	offer     *update.Manifest
-	transfer  *session.DownloadTask
-	checking  bool // background metadata lookup must never block sharing
-	busy      bool // exclusive package transfer / installation
-	installed string
+	server     string
+	offer      *update.Manifest
+	transfer   *session.DownloadTask
+	checking   bool // background metadata lookup must never block sharing
+	busy       bool // exclusive package transfer / installation
+	installing bool
+	installed  string
 }
 
 func updatePreference() string {
@@ -125,6 +125,7 @@ func (p *panel) finishUpdate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.update.busy = false
+	p.update.installing = false
 	p.update.transfer = nil
 }
 
@@ -172,12 +173,6 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	// Use the system installer for .deb and .dmg. Never replace the running
-	// executable with it or prompt for administrator rights inside the app.
-	if runtime.GOOS != "windows" && input.Action != "save" {
-		writeUpdate(w, 400, object{"error": "请下载新版后使用系统安装器打开。"})
-		return
-	}
 	p.mu.Lock()
 	m, server := p.update.offer, p.update.server
 	if p.busy() || p.update.checking || m == nil || input.Version != m.Version || input.Signature != m.Signature {
@@ -211,6 +206,14 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 			writeUpdate(w, 500, object{"error": "下载目录不可用，请检查目录和写入权限。"})
 			return
 		}
+	} else if runtime.GOOS != "windows" {
+		// Never write the disk image inside a signed bundle or a system directory.
+		directory, e = os.MkdirTemp("", "open-desktop-update-*")
+		if e != nil {
+			writeUpdate(w, 500, object{"error": "无法创建更新目录，请检查磁盘空间和权限。"})
+			return
+		}
+		defer os.RemoveAll(directory)
 	}
 	task, e := p.account.NewDownload()
 	if e != nil {
@@ -262,11 +265,15 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Action == "save" {
 		keep = true
-		opened := runtime.GOOS == "darwin" && exec.Command("/usr/bin/open", path).Run() == nil
-		writeUpdate(w, 200, object{"saved": filepath.Base(path), "opened": opened})
+		writeUpdate(w, 200, object{"saved": filepath.Base(path)})
 		return
 	}
-	if e = replacePortable(exe, path); e != nil {
+	// Cancellation ends at the hand-off. Do not interrupt a system package
+	// transaction or promise a cancellation after it has already committed.
+	p.mu.Lock()
+	p.update.installing = true
+	p.mu.Unlock()
+	if e = installClient(exe, path, *m); e != nil {
 		writeUpdate(w, 409, object{"error": e.Error()})
 		return
 	}

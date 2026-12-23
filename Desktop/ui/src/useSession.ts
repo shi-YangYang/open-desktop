@@ -21,7 +21,7 @@ export interface Snapshot {
   sound: boolean
   playing: boolean
   installed: string
-  download: { received: number; size: number } | null
+  download: { received: number; size: number; installing: boolean } | null
   expires: number
 }
 

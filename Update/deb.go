@@ -104,6 +104,14 @@ func ValidDeb(path, target, version string) bool {
 		if h.Name == "./usr/share/applications/"+name+".desktop" {
 			return h.Typeflag == tar.TypeReg
 		}
+		// dpkg needs the private directory before the GUI on a fresh install.
+		// Signed packages produced before this change lack the directory entry.
+		if h.Typeflag == tar.TypeDir && h.Name == "./usr/lib/"+name+"/" {
+			h, err = tr.Next()
+			if err != nil {
+				return false
+			}
+		}
 		return h.Name == "./usr/lib/"+name+"/"+name && validELF(tr, h)
 	})
 }

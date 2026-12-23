@@ -5,6 +5,18 @@ use std::ffi::{c_char, CStr, CString};
 #[cfg(target_os = "macos")]
 type Dispatch = unsafe extern "C" fn(usize, *const c_char, *const c_char);
 
+// The Go x64 archive registers its initializer in MinGW's .ctors, which
+// the MSVC CRT does not run. Start Go once, before the first FFI call.
+#[cfg(all(target_os = "windows", target_env = "msvc", target_arch = "x86_64"))]
+#[used]
+#[link_section = ".CRT$XCU"]
+static GO_RUNTIME: unsafe extern "C" fn() = {
+    extern "C" {
+        fn _rt0_amd64_windows_lib();
+    }
+    _rt0_amd64_windows_lib
+};
+
 extern "C" {
     fn SparkDesktopStart(downloads: *const c_char) -> *mut c_char;
     fn SparkDesktopInvoke(
@@ -58,9 +70,15 @@ pub fn launch(state: tauri::State<'_, Startup>) -> Value {
 }
 
 #[tauri::command]
-pub async fn request(method: String, path: String, body: String) -> Result<Value, String> {
+pub async fn request(
+    app: tauri::AppHandle,
+    method: String,
+    path: String,
+    body: String,
+) -> Result<Value, String> {
+    let installing = !cfg!(target_os = "windows") && method == "POST" && path == "updates/install";
     let (method, path, body) = (string(method)?, string(path)?, string(body)?);
-    tauri::async_runtime::spawn_blocking(move || unsafe {
+    let result = tauri::async_runtime::spawn_blocking(move || unsafe {
         take(SparkDesktopInvoke(
             method.as_ptr(),
             path.as_ptr(),
@@ -68,5 +86,16 @@ pub async fn request(method: String, path: String, body: String) -> Result<Value
         ))
     })
     .await
-    .map_err(|_| "无法执行桌面请求。".to_string())?
+    .map_err(|_| "无法执行桌面请求。".to_string())??;
+    // Only a committed installation may relaunch. A successful save is not one.
+    if installing
+        && result["status"] == 200
+        && result["body"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .is_some_and(|body| body["installed"].is_string())
+    {
+        crate::shutdown(&app, tauri::RESTART_EXIT_CODE);
+    }
+    Ok(result)
 }

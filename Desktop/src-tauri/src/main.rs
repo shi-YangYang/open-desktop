@@ -99,7 +99,11 @@ fn shutdown(app: &tauri::AppHandle, code: i32) {
     tauri::async_runtime::spawn_blocking(move || {
         core::shutdown();
         EXIT.store(2, Ordering::Release);
-        app.exit(code);
+        if code == tauri::RESTART_EXIT_CODE {
+            app.request_restart();
+        } else {
+            app.exit(code);
+        }
     });
 }
 

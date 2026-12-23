@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"debug/elf"
 	"encoding/binary"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -48,6 +50,14 @@ func TestUbuntuReleaseTarget(t *testing.T) {
 	path := pack()
 	if err := checkFormat(path, target); err != nil {
 		t.Fatal(err)
+	}
+	// ValidDeb also reads older packages. Newly built ones must create the
+	// private directory for dpkg before unpacking the GUI on a clean machine.
+	if dpkg, err := exec.LookPath("dpkg-deb"); err == nil {
+		list, err := exec.Command(dpkg, "--contents", path).Output()
+		if err != nil || !bytes.Contains(list, []byte("./usr/lib/open-desktop/\n")) {
+			t.Fatalf("missing application directory: %v\n%s", err, list)
+		}
 	}
 	if update.ValidDeb(path, target, "0.0.0-invalid") || update.ValidDeb(path, "windows-amd64", update.Version) {
 		t.Fatal("accepted unrelated release")

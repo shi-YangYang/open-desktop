@@ -87,6 +87,12 @@ private final class MacDriver {
 
     func execute(_ op:String, _ body:String) async throws -> String {
         switch op {
+        case "replaceApp":
+            // Authorize only replacing this running application, never a shell command.
+            let authorization = try await NSWorkspace.shared.requestAuthorization(to: .replaceFile)
+            let manager = FileManager(authorization: authorization)
+            _ = try manager.replaceItemAt(Bundle.main.bundleURL, withItemAt: URL(fileURLWithPath: body),
+                                          options: .usingNewMetadataOnly)
         case "unlocked": return desktopState().rawValue
         case "permissions": try permissions(input:true, prompt:true)
         case "begin":
