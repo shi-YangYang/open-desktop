@@ -31,143 +31,120 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
-      # Disposable old build only. No publisher credentials, artifacts or deployment.
-      - name: Build the older Tauri client with an isolated update probe
+      - name: Build a Windows client-core runner and an MSVC startup probe
         shell: bash
-        env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
         run: |
           set -euo pipefail
-          printf 'SPARK_SHARKODE_PUBLIC_URL=%s\n' "$ORIGIN" > .env
+          export CC="$SPARK_GO_CC" CGO_ENABLED=1 CGO_CFLAGS="-O2 -g0"
+          mkdir build
           echo 0.0.9 > Update/version.txt
-          # Serve the non-enterprise policy on loopback. Forward only public release
-          # GETs over verified HTTPS; the app still checks its embedded release key.
-          cat > Session/update_qa_windows.go <<'GO'
-          package session
-          import ("net/http"; "net/http/httptest"; "net/http/httputil"; "net/url"; "io")
-          func init() {
-              origin, err := url.Parse(bundledRelay)
-              if err != nil || origin.Scheme != "https" { panic("missing HTTPS release origin") }
-              upstream := httputil.NewSingleHostReverseProxy(origin)
-              upstream.Transport = http.DefaultTransport
+          # Isolate the account policy. Only release GETs go to the public endpoint.
+          cat > Desktop/core/upgrade_windows_test.go <<'GO'
+          package desktop
+          import (
+              "os"; "io"; "context"; "testing"; "net/http"; "net/http/httptest"
+              "net/http/httputil"; "net/url"; "encoding/json"
+              "spark-sharkode/Session"; "spark-sharkode/Update"
+          )
+          func TestOnlineReplaceRunningWindowsClient(t *testing.T) {
+              origin, err := url.Parse(os.Getenv("ORIGIN"))
+              if err != nil || origin.Scheme != "https" { t.Fatal("need an HTTPS origin") }
+              proxy := httputil.NewSingleHostReverseProxy(origin)
+              proxy.Transport = http.DefaultTransport
               mux := http.NewServeMux()
-              mux.HandleFunc("GET /v1/auth/policy", func(w http.ResponseWriter, r *http.Request) {
-                  io.WriteString(w, `{"enabled":false}`)
-              })
-              for _, path := range []string{"/v1/releases/windows-amd64", "/v1/releases/windows-amd64/{digest}"} {
-                  mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
-                      r.Host = origin.Host
-                      r.Header.Del("Cookie")
-                      r.Header.Del("Authorization")
-                      upstream.ServeHTTP(w,r)
-                  })
+              mux.HandleFunc("GET /v1/auth/policy", func(w http.ResponseWriter,r *http.Request){io.WriteString(w,`{"enabled":false}`)})
+              for _, path := range []string{"/v1/releases/windows-amd64","/v1/releases/windows-amd64/{digest}"} {
+                  mux.HandleFunc("GET "+path,func(w http.ResponseWriter,r *http.Request){r.Host=origin.Host;proxy.ServeHTTP(w,r)})
               }
               lab := httptest.NewTLSServer(mux)
-              bundledRelay = lab.URL
+              defer lab.Close()
               http.DefaultTransport = lab.Client().Transport
-          }
-          GO
-          # Only in this disposable build: drive the same native command dispatcher
-          # as WebView2. Wait for the window before acting, log no account payloads.
-          cat > Desktop/core/update_probe_windows.go <<'GO'
-          package desktop
-          import ("encoding/json"; "fmt"; "os"; "time"; "spark-sharkode/Update")
-          func probeUpdate(e *engine) {
-              exe, err := os.Executable()
-              if err != nil { return }
-              event := func(args ...any) {
-                  f, err := os.OpenFile(exe+".events", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-                  if err != nil { return }
-                  defer f.Close()
-                  fmt.Fprintln(f, args...)
-              }
-              event("QA: engine started", update.Version)
-              for {
-                  if _, err := os.Stat(exe+".check"); err == nil { break }
-                  select { case <-e.ctx.Done(): return; case <-time.After(250*time.Millisecond): }
-              }
-              var account accountView
-              state := e.invoke("GET", "account", "")
-              if json.Unmarshal([]byte(state.Body), &account) != nil { event("QA: account unavailable"); return }
-              if account.Phase == "server" {
-                  state = e.invoke("POST", "account", encodeResponse(object{"op":"connect","value":account.Server}))
-                  if json.Unmarshal([]byte(state.Body), &account) != nil { return }
-              }
-              event("account", state.Status, account.Phase)
-              if account.Phase != "ready" { return }
-              check := e.invoke("POST", "updates/check", "{}")
+              p := &panel{account:session.NewAccount()}
+              defer p.account.Close()
+              if p.accountState("connect",lab.URL).Phase!="ready" { t.Fatal("isolated account not ready") }
+              e := &engine{ctx:context.Background(),panel:p,commands:p.commands()}
+              check := e.invoke("POST","updates/check","{}")
               var report update.Report
-              if check.Status != 200 || json.Unmarshal([]byte(check.Body), &report) != nil || report.Release == nil {
-                  var problem struct{ Error string }
-                  json.Unmarshal([]byte(check.Body), &problem)
-                  event("updates/check", check.Status, "no offer", problem.Error); return
-              }
-              m := report.Release
-              event("updates/check", check.Status, report.Current, m.Version, m.Target, m.SHA256)
-              req := object{"action":"install", "version":m.Version, "signature":m.Signature}
-              install := e.invoke("POST", "updates/install", encodeResponse(req))
-              var result struct{ Installed, Error string }
-              json.Unmarshal([]byte(install.Body), &result)
-              event("updates/install", install.Status, result.Installed, result.Error)
+              if check.Status!=200 || json.Unmarshal([]byte(check.Body),&report)!=nil || report.Release==nil { t.Fatal("updates/check",check) }
+              m:=report.Release
+              t.Log("updates/check",check.Status,report.Current,m.Version,m.Target,m.SHA256)
+              req:=object{"action":"install","version":m.Version,"signature":m.Signature}
+              result:=e.invoke("POST","updates/install",encodeResponse(req))
+              t.Log("updates/install",result.Status,result.Body)
+              if result.Status!=200 || p.update.installed!=m.Version { t.Fail() }
           }
           GO
-          sed -i '/go p.watchDesktop(ctx)/a\  go probeUpdate(e)' Desktop/core/bridge.go
-          grep -q 'go probeUpdate(e)' Desktop/core/bridge.go
-          # Capture startup errors rather than leave an unattended modal on the runner.
-          sed -i '/^pub fn error(message: .* {/a\    std::fs::write("qa-startup-error.txt", message).ok();' Desktop/src-tauri/src/runtime.rs
-          go run ./Tools/release windows
+          go test -c -o build/open-desktop.exe ./Desktop/core
+          # Diagnose the same Go archive/CRT boundary as Tauri, independent of WebView2.
+          go build -trimpath -buildmode=c-archive -ldflags="-s -w" -o build/desktop.lib ./Windows
+          cat > build/smoke.rs <<'RS'
+          use std::ffi::c_char;
+          extern "C" {
+              fn SparkDesktopStart(dir:*const c_char) -> *mut c_char;
+              fn SparkDesktopFree(result:*mut c_char);
+              fn SparkDesktopStop();
+              fn _rt0_amd64_windows_lib();
+          }
+          #[cfg(check_crt)]
+          #[used]
+          #[link_section = ".CRT$XCU"]
+          static CHECK_CRT: unsafe extern "C" fn() = _rt0_amd64_windows_lib;
+          fn main() {
+              println!("QA: entering SparkDesktopStart");
+              unsafe {
+                  let value=SparkDesktopStart(b"\0".as_ptr().cast());
+                  assert!(!value.is_null());
+                  SparkDesktopFree(value);
+                  println!("QA: core started");
+                  SparkDesktopStop();
+              }
+          }
+          RS
+          args=(--edition=2021 -C linker=rust-lld -L native=build -l static=desktop -l legacy_stdio_definitions -l winmm -l bcrypt -l ws2_32 -l userenv -l ntdll -l iphlpapi -l advapi32 -l crypt32 -l user32 -l gdi32 -l ole32 -l shell32)
+          rustc build/smoke.rs "${args[@]}" -o build/control.exe
+          rustc build/smoke.rs "${args[@]}" --cfg check_crt -o build/check-crt.exe
+
+      - name: Observe Go initialization on Windows
+        shell: pwsh
+        run: |
+          foreach ($probe in 'control','check-crt') {
+            $p = Start-Process "build/$probe.exe" -NoNewWindow -PassThru
+            if (!$p.WaitForExit(15000)) {
+              Write-Host "QA: $probe timed out during initialization"
+              $p.Kill()
+            } else {
+              Write-Host "QA: $probe exited $($p.ExitCode)"
+            }
+          }
 
       - name: Verify the running EXE, its backup, and WebView2 after relaunch
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
           $file = (Resolve-Path 'build/open-desktop.exe').Path
-          $trace = "$file.events"
-          function Await-Desktop($process) {
-            $limit = [DateTime]::UtcNow.AddSeconds(65)
-            do {
-              Start-Sleep -Milliseconds 600
-              $process.Refresh()
-              if ($process.HasExited) { throw "Desktop exited during startup: $($process.ExitCode)" }
-              if (Test-Path qa-startup-error.txt) { throw (Get-Content qa-startup-error.txt -Raw) }
-              $web = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($process.Id)"
-              if ($web -and $process.MainWindowTitle -eq 'Open Desktop') {
-                Write-Host "QA: Open Desktop PID $($process.Id) with WebView2 PID $($web.ProcessId)"
-                return
-              }
-            } while ([DateTime]::UtcNow -lt $limit)
-            throw "Window title: $($process.MainWindowTitle); WebView2 PID: $($web.ProcessId)"
-          }
           $initial = (Get-FileHash $file).Hash
           $release = Invoke-RestMethod "$($env:ORIGIN.TrimEnd('/'))/v1/releases/windows-amd64"
           if ($release.target -ne 'windows-amd64' -or $release.sha256 -notmatch '^[a-f0-9]{64}$' -or $release.version -eq '0.0.9') { throw 'No distinct Windows update' }
           Write-Host "Expected Windows v$($release.version) SHA256 $($release.sha256)"
+          & $file -test.run '^TestOnlineReplaceRunningWindowsClient$' -test.v
+          if ($LASTEXITCODE) { throw "Native client update failed" }
+          $backup = @(Get-ChildItem (Split-Path $file) -Filter '*.previous' -File -Force)
+          if ($backup.Count -ne 1 -or (Get-FileHash $backup[0].FullName).Hash -ne $initial) { throw 'Old file not backed up' }
+          $updated = (Get-FileHash $file).Hash
+          if ($initial -eq $updated -or $updated -ne $release.sha256) { throw 'Unexpected installed bytes' }
+          Write-Host "In-place update 0.0.9 -> $($release.version); backup=$initial installed=$updated"
           $client = Start-Process $file -PassThru
           try {
-            Await-Desktop $client
-            New-Item -Type File -Path "$file.check" | Out-Null
-            $limit = [DateTime]::UtcNow.AddMinutes(3)
+            $limit = [DateTime]::UtcNow.AddSeconds(45)
             do {
-              Start-Sleep -Milliseconds 500
-              if ($client.HasExited) { throw 'Exited before replacement' }
-              if (Test-Path $trace) {
-                if (Select-String -Quiet -Path $trace -Pattern 'no offer|^updates/[^ ]+ [45]|^account (?!200 ready)') { throw 'Update request failed' }
-                if (Select-String -Quiet -Path $trace -Pattern '^updates/install 200 ') { break }
-              }
+              Start-Sleep -Milliseconds 600
+              $client.Refresh()
+              if ($client.HasExited) { throw "Updated application exited $($client.ExitCode)" }
+              $web = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($client.Id)"
+              if ($web -and $client.MainWindowTitle -eq 'Open Desktop') { break }
             } while ([DateTime]::UtcNow -lt $limit)
-            if (!(Test-Path $trace) -or !(Select-String -Quiet -Path $trace -SimpleMatch "updates/install 200 $($release.version)")) { throw 'Missing successful installation response' }
-            $backup = @(Get-ChildItem (Split-Path $file) -Filter '*.previous' -File -Force)
-            if ($backup.Count -ne 1 -or (Get-FileHash $backup[0].FullName).Hash -ne $initial) { throw 'Old file not backed up' }
-            $updated = (Get-FileHash $file).Hash
-            if ($initial -eq $updated -or $updated -ne $release.sha256) { throw 'Unexpected installed bytes' }
-            Write-Host "In-place update 0.0.9 -> $($release.version); backup=$initial installed=$updated"
-            if (!$client.HasExited -and (!$client.CloseMainWindow() -or !$client.WaitForExit(20000))) { throw 'Old client did not exit cleanly' }
-            $client = Start-Process $file -PassThru
-            Await-Desktop $client
-            if (!$client.CloseMainWindow() -or !$client.WaitForExit(20000) -or $client.ExitCode -ne 0) { throw 'Updated WebView2 lifecycle failed' }
+            Write-Host "Window title: $($client.MainWindowTitle); WebView2 PID: $($web.ProcessId)"
+            if (!$web -or $client.MainWindowTitle -ne 'Open Desktop' -or !$client.CloseMainWindow() -or !$client.WaitForExit(20000) -or $client.ExitCode -ne 0) { throw 'Updated WebView2 lifecycle failed' }
             Write-Host 'Updated Open Desktop and WebView2 started and exited normally'
           } finally {
-            if (Test-Path $trace) { Get-Content $trace }
-            Get-ChildItem build -File -Force | Format-Table Name,Length
             if (!$client.HasExited) { $client.Kill() }
           }
