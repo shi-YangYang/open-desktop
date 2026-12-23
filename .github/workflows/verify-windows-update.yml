@@ -32,7 +32,7 @@ jobs:
           rustup default stable
 
       # Disposable old build only. No publisher credentials, artifacts or deployment.
-      - name: Build the older Tauri client with an isolated QA account and UI driver
+      - name: Build the older Tauri client with an isolated update probe
         shell: bash
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
@@ -67,44 +67,54 @@ jobs:
               http.DefaultTransport = lab.Client().Transport
           }
           GO
-          # Observe only status codes, version and update errors. No account payloads.
-          cat > Desktop/core/update_trace_windows.go <<'GO'
+          # Only in this disposable build: drive the same native command dispatcher
+          # as WebView2. Wait for the window before acting, log no account payloads.
+          cat > Desktop/core/update_probe_windows.go <<'GO'
           package desktop
-          import ("encoding/json"; "fmt"; "os"; "strings")
-          func traceUpdate(path string, w *nativeResponse) {
-              if !strings.HasPrefix(path, "updates") && path != "account" { return }
-              f, err := os.OpenFile(os.Getenv("QA_TRACE"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+          import ("encoding/json"; "fmt"; "os"; "time"; "spark-sharkode/Update")
+          func probeUpdate(e *engine) {
+              exe, err := os.Executable()
               if err != nil { return }
-              defer f.Close()
-              var data struct { Phase, Current, Installed, Error string; Release *struct { Version string } }
-              json.Unmarshal(w.Bytes(), &data)
-              offer := ""
-              if data.Release != nil { offer = data.Release.Version }
-              fmt.Fprintln(f, path, w.code, data.Phase, data.Current, offer, data.Installed, data.Error)
+              event := func(args ...any) {
+                  f, err := os.OpenFile(exe+".events", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+                  if err != nil { return }
+                  defer f.Close()
+                  fmt.Fprintln(f, args...)
+              }
+              event("QA: engine started", update.Version)
+              for {
+                  if _, err := os.Stat(exe+".check"); err == nil { break }
+                  select { case <-e.ctx.Done(): return; case <-time.After(250*time.Millisecond): }
+              }
+              var account accountView
+              state := e.invoke("GET", "account", "")
+              if json.Unmarshal([]byte(state.Body), &account) != nil { event("QA: account unavailable"); return }
+              if account.Phase == "server" {
+                  state = e.invoke("POST", "account", encodeResponse(object{"op":"connect","value":account.Server}))
+                  if json.Unmarshal([]byte(state.Body), &account) != nil { return }
+              }
+              event("account", state.Status, account.Phase)
+              if account.Phase != "ready" { return }
+              check := e.invoke("POST", "updates/check", "{}")
+              var report update.Report
+              if check.Status != 200 || json.Unmarshal([]byte(check.Body), &report) != nil || report.Release == nil {
+                  var problem struct{ Error string }
+                  json.Unmarshal([]byte(check.Body), &problem)
+                  event("updates/check", check.Status, "no offer", problem.Error); return
+              }
+              m := report.Release
+              event("updates/check", check.Status, report.Current, m.Version, m.Target, m.SHA256)
+              req := object{"action":"install", "version":m.Version, "signature":m.Signature}
+              install := e.invoke("POST", "updates/install", encodeResponse(req))
+              var result struct{ Installed, Error string }
+              json.Unmarshal([]byte(install.Body), &result)
+              event("updates/install", install.Status, result.Installed, result.Error)
           }
           GO
-          sed -i '/e.commands.ServeHTTP(w, r)/a\  traceUpdate(path, w)' Desktop/core/bridge.go
-          cat >> Desktop/ui/dist/app.js <<'JS'
-
-          ;(async () => {
-            const click = async selector => {
-              for (let n = 0; n < 900; n++) {
-                const button = document.querySelector(selector)
-                if (button && !button.disabled && !button.closest('[hidden]')) {
-                  button.click()
-                  await new Promise(done => setTimeout(done, 500))
-                  return
-                }
-                await new Promise(done => setTimeout(done, 100))
-              }
-              throw Error("Missing update control: " + selector)
-            }
-            await click('#settings-tab')
-            await click('#updates #check')
-            await click('#updates #install')
-            await click('#updates dialog[open] .dialog-actions .primary')
-          })()
-          JS
+          sed -i '/go p.watchDesktop(ctx)/a\  go probeUpdate(e)' Desktop/core/bridge.go
+          grep -q 'go probeUpdate(e)' Desktop/core/bridge.go
+          # Capture startup errors rather than leave an unattended modal on the runner.
+          sed -i '/^pub fn error(message: .* {/a\    std::fs::write("qa-startup-error.txt", message).ok();' Desktop/src-tauri/src/runtime.rs
           go run ./Tools/release windows
 
       - name: Verify the running EXE, its backup, and WebView2 after relaunch
@@ -112,38 +122,52 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $file = (Resolve-Path 'build/open-desktop.exe').Path
-          $env:QA_TRACE = Join-Path $env:RUNNER_TEMP "update-events.txt"
+          $trace = "$file.events"
+          function Await-Desktop($process) {
+            $limit = [DateTime]::UtcNow.AddSeconds(65)
+            do {
+              Start-Sleep -Milliseconds 600
+              $process.Refresh()
+              if ($process.HasExited) { throw "Desktop exited during startup: $($process.ExitCode)" }
+              if (Test-Path qa-startup-error.txt) { throw (Get-Content qa-startup-error.txt -Raw) }
+              $web = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($process.Id)"
+              if ($web -and $process.MainWindowTitle -eq 'Open Desktop') {
+                Write-Host "QA: Open Desktop PID $($process.Id) with WebView2 PID $($web.ProcessId)"
+                return
+              }
+            } while ([DateTime]::UtcNow -lt $limit)
+            throw "Window title: $($process.MainWindowTitle); WebView2 PID: $($web.ProcessId)"
+          }
           $initial = (Get-FileHash $file).Hash
           $release = Invoke-RestMethod "$($env:ORIGIN.TrimEnd('/'))/v1/releases/windows-amd64"
           if ($release.target -ne 'windows-amd64' -or $release.sha256 -notmatch '^[a-f0-9]{64}$' -or $release.version -eq '0.0.9') { throw 'No distinct Windows update' }
           Write-Host "Expected Windows v$($release.version) SHA256 $($release.sha256)"
           $client = Start-Process $file -PassThru
           try {
-            $limit = [DateTime]::UtcNow.AddMinutes(6)
+            Await-Desktop $client
+            New-Item -Type File -Path "$file.check" | Out-Null
+            $limit = [DateTime]::UtcNow.AddMinutes(3)
             do {
-              Start-Sleep -Milliseconds 800
-              $backup = @(Get-ChildItem (Split-Path $file) -Filter '*.previous' -File -Force)
-              if ((Test-Path $env:QA_TRACE) -and (Select-String -Quiet -Path $env:QA_TRACE -Pattern '^updates/[^ ]+ [45]')) { throw 'Update request failed' }
-              if ($backup.Count -eq 1 -and (Test-Path $file)) { break }
+              Start-Sleep -Milliseconds 500
               if ($client.HasExited) { throw 'Exited before replacement' }
+              if (Test-Path $trace) {
+                if (Select-String -Quiet -Path $trace -Pattern 'no offer|^updates/[^ ]+ [45]|^account (?!200 ready)') { throw 'Update request failed' }
+                if (Select-String -Quiet -Path $trace -Pattern '^updates/install 200 ') { break }
+              }
             } while ([DateTime]::UtcNow -lt $limit)
+            if (!(Test-Path $trace) -or !(Select-String -Quiet -Path $trace -SimpleMatch "updates/install 200 $($release.version)")) { throw 'Missing successful installation response' }
+            $backup = @(Get-ChildItem (Split-Path $file) -Filter '*.previous' -File -Force)
             if ($backup.Count -ne 1 -or (Get-FileHash $backup[0].FullName).Hash -ne $initial) { throw 'Old file not backed up' }
             $updated = (Get-FileHash $file).Hash
             if ($initial -eq $updated -or $updated -ne $release.sha256) { throw 'Unexpected installed bytes' }
             Write-Host "In-place update 0.0.9 -> $($release.version); backup=$initial installed=$updated"
             if (!$client.HasExited -and (!$client.CloseMainWindow() -or !$client.WaitForExit(20000))) { throw 'Old client did not exit cleanly' }
             $client = Start-Process $file -PassThru
-            $limit = [DateTime]::UtcNow.AddSeconds(50)
-            do {
-              Start-Sleep -Milliseconds 500
-              $client.Refresh()
-              if ($client.HasExited) { throw 'Updated application failed to start' }
-              $web = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($client.Id)"
-              if ($web -and $client.MainWindowTitle -eq 'Open Desktop') { break }
-            } while ([DateTime]::UtcNow -lt $limit)
-            if (!$web -or $client.MainWindowTitle -ne 'Open Desktop' -or !$client.CloseMainWindow() -or !$client.WaitForExit(20000) -or $client.ExitCode -ne 0) { throw 'Updated WebView2 lifecycle failed' }
+            Await-Desktop $client
+            if (!$client.CloseMainWindow() -or !$client.WaitForExit(20000) -or $client.ExitCode -ne 0) { throw 'Updated WebView2 lifecycle failed' }
             Write-Host 'Updated Open Desktop and WebView2 started and exited normally'
           } finally {
-            if (Test-Path $env:QA_TRACE) { Get-Content $env:QA_TRACE }
+            if (Test-Path $trace) { Get-Content $trace }
+            Get-ChildItem build -File -Force | Format-Table Name,Length
             if (!$client.HasExited) { $client.Kill() }
           }
