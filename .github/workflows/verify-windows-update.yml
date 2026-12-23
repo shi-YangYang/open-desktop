@@ -67,14 +67,32 @@ jobs:
               http.DefaultTransport = lab.Client().Transport
           }
           GO
+          # Observe only status codes, version and update errors. No account payloads.
+          cat > Desktop/core/update_trace_windows.go <<'GO'
+          package desktop
+          import ("encoding/json"; "fmt"; "os"; "strings")
+          func traceUpdate(path string, w *nativeResponse) {
+              if !strings.HasPrefix(path, "updates") && path != "account" { return }
+              f, err := os.OpenFile(os.Getenv("QA_TRACE"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+              if err != nil { return }
+              defer f.Close()
+              var data struct { Phase, Current, Installed, Error string; Release *struct { Version string } }
+              json.Unmarshal(w.Bytes(), &data)
+              offer := ""
+              if data.Release != nil { offer = data.Release.Version }
+              fmt.Fprintln(f, path, w.code, data.Phase, data.Current, offer, data.Installed, data.Error)
+          }
+          GO
+          sed -i '/e.commands.ServeHTTP(w, r)/a\  traceUpdate(path, w)' Desktop/core/bridge.go
           cat >> Desktop/ui/dist/app.js <<'JS'
 
           ;(async () => {
             const click = async selector => {
               for (let n = 0; n < 900; n++) {
                 const button = document.querySelector(selector)
-                if (button && !button.disabled && button.getClientRects().length) {
+                if (button && !button.disabled && !button.closest('[hidden]')) {
                   button.click()
+                  await new Promise(done => setTimeout(done, 500))
                   return
                 }
                 await new Promise(done => setTimeout(done, 100))
@@ -94,15 +112,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $file = (Resolve-Path 'build/open-desktop.exe').Path
+          $env:QA_TRACE = Join-Path $env:RUNNER_TEMP "update-events.txt"
           $initial = (Get-FileHash $file).Hash
           $release = Invoke-RestMethod "$($env:ORIGIN.TrimEnd('/'))/v1/releases/windows-amd64"
           if ($release.target -ne 'windows-amd64' -or $release.sha256 -notmatch '^[a-f0-9]{64}$' -or $release.version -eq '0.0.9') { throw 'No distinct Windows update' }
+          Write-Host "Expected Windows v$($release.version) SHA256 $($release.sha256)"
           $client = Start-Process $file -PassThru
           try {
             $limit = [DateTime]::UtcNow.AddMinutes(6)
             do {
               Start-Sleep -Milliseconds 800
-              $backup = @(Get-ChildItem 'build/*.previous' -File)
+              $backup = @(Get-ChildItem (Split-Path $file) -Filter '*.previous' -File -Force)
+              if ((Test-Path $env:QA_TRACE) -and (Select-String -Quiet -Path $env:QA_TRACE -Pattern '^updates/[^ ]+ [45]')) { throw 'Update request failed' }
               if ($backup.Count -eq 1 -and (Test-Path $file)) { break }
               if ($client.HasExited) { throw 'Exited before replacement' }
             } while ([DateTime]::UtcNow -lt $limit)
@@ -123,5 +144,6 @@ jobs:
             if (!$web -or $client.MainWindowTitle -ne 'Open Desktop' -or !$client.CloseMainWindow() -or !$client.WaitForExit(20000) -or $client.ExitCode -ne 0) { throw 'Updated WebView2 lifecycle failed' }
             Write-Host 'Updated Open Desktop and WebView2 started and exited normally'
           } finally {
+            if (Test-Path $env:QA_TRACE) { Get-Content $env:QA_TRACE }
             if (!$client.HasExited) { $client.Kill() }
           }
