@@ -91,7 +91,13 @@ func ubuntuPackage(exe, launcher string) error {
 		debFile{"usr/bin/open-desktop", 0755, stub},
 		debFile{"usr/lib/open-desktop/", 0755, nil},
 		debFile{"usr/lib/open-desktop/open-desktop", 0755, body},
+		// dpkg does not create missing parents when unpacking desktop assets.
+		debFile{"usr/share/applications/", 0755, nil},
 		debFile{"usr/share/applications/open-desktop.desktop", 0644, desktop},
+		debFile{"usr/share/icons/", 0755, nil},
+		debFile{"usr/share/icons/hicolor/", 0755, nil},
+		debFile{"usr/share/icons/hicolor/scalable/", 0755, nil},
+		debFile{"usr/share/icons/hicolor/scalable/apps/", 0755, nil},
 		debFile{"usr/share/icons/hicolor/scalable/apps/open-desktop.svg", 0644, icon},
 	); err != nil {
 		return err

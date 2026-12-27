@@ -28,7 +28,7 @@ func (a *console) upload(w http.ResponseWriter, req *http.Request) {
 		fail(w, 409, "已有发布任务进行中")
 		return
 	}
-	setTransferTimeout(w)
+	setUploadTimeout(w)
 	req.Body = http.MaxBytesReader(w, req.Body, update.MaxPackage+(128<<10))
 	stream, e := req.MultipartReader()
 	if e != nil {
@@ -109,7 +109,7 @@ func (a *console) withdraw(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(204)
 }
 
-func setTransferTimeout(w http.ResponseWriter) {
+func setUploadTimeout(w http.ResponseWriter) {
 	ctrl := http.NewResponseController(w)
 	until := time.Now().Add(13 * time.Minute)
 	_ = ctrl.SetReadDeadline(until)
@@ -161,7 +161,9 @@ func (r *repository) file(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer f.Close()
-	setTransferTimeout(w)
+	// Don't spend a client's resume attempt just because a slow but healthy
+	// response crossed the shorter admin upload deadline.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(update.DownloadTimeout + time.Minute))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+m.Filename()+`"`)
 	w.Header().Set("ETag", `"`+m.SHA256+`"`)

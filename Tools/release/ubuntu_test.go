@@ -51,12 +51,19 @@ func TestUbuntuReleaseTarget(t *testing.T) {
 	if err := checkFormat(path, target); err != nil {
 		t.Fatal(err)
 	}
-	// ValidDeb also reads older packages. Newly built ones must create the
-	// private directory for dpkg before unpacking the GUI on a clean machine.
+	// A minimal system may not have desktop directories yet. dpkg needs
+	// each parent before any of its children, not just somewhere in the tar.
 	if dpkg, err := exec.LookPath("dpkg-deb"); err == nil {
 		list, err := exec.Command(dpkg, "--contents", path).Output()
-		if err != nil || !bytes.Contains(list, []byte("./usr/lib/open-desktop/\n")) {
-			t.Fatalf("missing application directory: %v\n%s", err, list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{"lib/open-desktop", "share/applications", "share/icons",
+			"share/icons/hicolor", "share/icons/hicolor/scalable", "share/icons/hicolor/scalable/apps"} {
+			first := bytes.Index(list, []byte("./usr/"+dir+"/"))
+			if first < 0 || !bytes.HasPrefix(list[first:], []byte("./usr/"+dir+"/\n")) {
+				t.Fatalf("missing or late directory %s:\n%s", dir, list)
+			}
 		}
 	}
 	if update.ValidDeb(path, target, "0.0.0-invalid") || update.ValidDeb(path, "windows-amd64", update.Version) {

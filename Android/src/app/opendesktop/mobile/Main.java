@@ -229,6 +229,10 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         react.onActivityResult(this,request,result,data);
+        if(request==ClientUpdates.INSTALL_PERMISSION){
+            if(updates!=null)updates.permissionReturned();
+            return;
+        }
         if(selected!=null&&selected.result(request,result,data))return;
         if(request!=SCAN)return;
         scanning=false;
@@ -355,6 +359,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         for(RemoteTab tab:tabs)tab.configure(next);
         arrangeControls();
     }
+    boolean canInstallUpdate(){return tabs.isEmpty()&&!locked();}
     private boolean locked(){
         return !getSystemService(PowerManager.class).isInteractive()
             ||getSystemService(KeyguardManager.class).isKeyguardLocked();

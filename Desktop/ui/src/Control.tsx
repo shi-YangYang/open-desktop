@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type
 import { Confirmation, invalidMessage, message } from '@ui'
 import type { Computer } from './Sharing'
 import { Viewer, type ViewerRequest } from './viewer/Viewer'
-import { sharing, type Device } from './Devices'
+import { accountShare, sharing, type Device } from './Devices'
 
 export type ControlHandle = { choose: (number: string) => void; open: (request: ViewerRequest, title?: string) => void }
 type Tab = { id: number; view: Viewer; title: string; alias: string }
@@ -14,31 +14,33 @@ type Props = {
   visible: boolean
   canOpen: boolean
   home: () => void
-  showDevices: () => void
+  chooseShare: (id?: string) => void
   refresh: () => Promise<void>
 }
 
 // Keep the high-rate canvas and input loop outside the React commit cycle.
 // Tabs own the lifetime of the viewer; background sessions pause their video.
-export function Control({ ref, computer, devices, enabled, visible, canOpen, home, showDevices, refresh }: Props) {
+export function Control({ ref, computer, devices, enabled, visible, canOpen, home, chooseShare, refresh }: Props) {
   const sequence = useRef(0)
   const tabList = useRef<HTMLDivElement>(null)
   const linkField = useRef<HTMLInputElement>(null)
   const passwordField = useRef<HTMLInputElement>(null)
   const [destination, setDestination] = useState('')
-  const number = destination.replace(/\s/g, '')
-  const linkMode = /[^0-9]/.test(number)
-  const shareCount = devices.filter(sharing).length
+  const number = destination.replace(/\s/g, '').replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10))
+    .replace(/^(\d{3})[-－](\d{3})[-－](\d{3})$/, '$1$2$3')
+  const linkMode = /[^0-9－-]/.test(number)
+  const shares = devices.filter(sharing)
+  const single = shares.length === 1 && shares[0] && accountShare(shares[0]) ? shares[0] : undefined
   const known = number ? devices.find(d => d.role !== 'host' && d.number === number &&
     (d.role === 'share' || d.rights.enabled) && d.hostOnline && !d.connected) : undefined
-  const direct = known?.accountJoin && !known.needsPassword && sharing(known)
+  const direct = known && accountShare(known)
   const hostLocked = known?.hostLocked
-  const returning = known?.canReturn && !known.needsCode && !hostLocked ? known : undefined
+  const returning = known?.canReturn && !known.needsCode && !known.needsPassword && !hostLocked ? known : undefined
   const surfaces = useRef<HTMLDivElement>(null)
   const [tabs, setTabs] = useState<Tab[]>([])
   const [active, setActive] = useState<number>()
   const [clipboard, setClipboard] = useState<Viewer>()
-  const viewers = useRef(new Map<number, Viewer>())
+  const viewers = useRef(new Map<number, { view: Viewer; peer?: string }>())
   const alive = useRef(true)
 
   useEffect(() => {
@@ -48,7 +50,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     }
   }, [enabled])
   useEffect(() => {
-    const close = () => { for (const v of viewers.current.values()) v.close() }
+    const close = () => { for (const { view } of viewers.current.values()) view.close() }
     window.addEventListener('pagehide', close)
     return () => {
       alive.current = false
@@ -67,9 +69,15 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
   function open(request: ViewerRequest, title?: string) {
     if (!enabled || !canOpen || !surfaces.current) return
     home()
-    if (viewers.current.size >= 6) { message.warning('最多同时连接 6 台设备。'); return }
     if (passwordField.current) passwordField.current.value = ''
     if (linkMode) setDestination('')
+    const peer = 'device' in request ? 'device:' + request.device : 'number' in request ? 'number:' + request.number : undefined
+    if (peer) {
+      for (const [id, entry] of viewers.current) {
+        if (entry.peer === peer && !entry.view.closed) { setActive(id); return }
+      }
+    }
+    if (viewers.current.size >= 6) { message.warning('最多同时连接 6 台设备。'); return }
     const id = ++sequence.current
     const template = document.querySelector<HTMLTemplateElement>('#viewer-template')!
     const root = template.content.firstElementChild!.cloneNode(true) as HTMLElement
@@ -97,7 +105,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
         setTabs(last => last.map(tab => tab.id === id ? { ...tab, alias } : tab))
         editor.close()
       }
-      viewers.current.set(id, view)
+      viewers.current.set(id, { view, peer })
       setTabs(last => [...last, { id, view, title: original, alias: '' }])
       setActive(id)
       void refresh()
@@ -175,8 +183,10 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     }}>
       <header className="launch-heading">
         <h2>控制其他设备</h2>
-        {shareCount > 0 && canOpen && <button type="button" className="text" id="choose-share" onClick={showDevices}>
-          {shareCount} 台电脑正在共享<svg className="icon" aria-hidden><use href="#arrow" /></svg>
+        {shares.length > 0 && canOpen && <button type="button" className="text" id="choose-share"
+          title={single?.host} onClick={() => chooseShare(single?.id)}>
+          <span>{single ? '连接 ' + single.host : shares.length + ' 台电脑正在共享'}</span>
+          <svg className="icon" aria-hidden><use href="#arrow" /></svg>
         </button>}
       </header>
       <label className="new-view-name">本机名称
@@ -207,7 +217,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     {clipboard && <Confirmation title="开启剪贴板同步？" confirm="开启同步" busy={false} error=""
       close={() => setClipboard(undefined)} proceed={() => {
         setClipboard(undefined)
-        if (visible && active !== undefined && viewers.current.get(active) === clipboard &&
+        if (visible && active !== undefined && viewers.current.get(active)?.view === clipboard &&
             clipboard.online && !clipboard.clip.hidden && !clipboard.syncing) clipboard.send('clip', 'on')
       }}>
       <p>本次连接中，双方新复制的文本会互相同步，可能包含敏感信息。</p>

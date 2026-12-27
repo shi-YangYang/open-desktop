@@ -23,6 +23,7 @@ import session.DownloadTask;
 
 /** Only a verified package with our own app id and Android signer can reach the installer. */
 final class ClientUpdates {
+    static final int INSTALL_PERMISSION=13;
     private final Main activity;
     private final SharedPreferences settings;
     private final ExecutorService tasks=Executors.newSingleThreadExecutor();
@@ -37,7 +38,7 @@ final class ClientUpdates {
     private ProgressBar progress;
     private JSONObject offer;
     private String message="";
-    private boolean checking,ready,closed,stopping;
+    private boolean checking,ready,closed,stopping,awaitingPermission;
     private DownloadTask transfer;
 
     ClientUpdates(Main host,ClientAccess access){
@@ -133,7 +134,8 @@ final class ClientUpdates {
     }
     private final Runnable progressTick=this::showProgress;
 
-    private void lookup(){
+    private void lookup(){lookup(null);}
+    private void lookup(String withdrawn){
         if(!live()||checking||transfer!=null)return;
         checking=true;
         ready=false;
@@ -147,7 +149,8 @@ final class ClientUpdates {
                     if(!live())return;
                     checking=false;
                     offer=response.optJSONObject("release");
-                    message=offer==null?"已是最新版本":"";
+                    if(offer!=null&&offer.optString("signature").equals(withdrawn))offer=null;
+                    message=offer!=null?"":withdrawn==null?"已是最新版本":"该版本暂不可用，请稍后再检查。";
                     activity.changed();render();
                 });
             }catch(Exception e){ui.post(()->failed(e));}
@@ -156,9 +159,12 @@ final class ClientUpdates {
     private void failed(Exception e){
         if(!live())return;
         boolean lookupFailed=checking;
+        boolean withdrawn=transfer!=null&&transfer.withdrawn()&&!stopping;
         checking=false;
         transfer=null;
         ui.removeCallbacks(progressTick);
+        // A replacement always needs a fresh user action, even for the same version.
+        if(withdrawn){lookup(offer.optString("signature"));return;}
         message=lookupFailed?"暂时无法检查":stopping?"已停止下载，可重新下载。":e.getMessage()==null?"更新失败，请重试。":e.getMessage();
         stopping=false;
         activity.changed();render();
@@ -208,22 +214,29 @@ final class ClientUpdates {
             if(dialog.isShowing()&&(activity.hasWindowFocus()||dialog.getWindow().getDecorView().hasWindowFocus()))install();
         }finally{verified.delete();}
     }
+    void permissionReturned(){
+        if(!awaitingPermission)return;
+        awaitingPermission=false;
+        if(!live()||!ready||!dialog.isShowing())return;
+        if(!activity.getPackageManager().canRequestPackageInstalls()){
+            status.setText("未允许安装。安装包已保留，可以稍后重试。");
+            return;
+        }
+        install();
+    }
     private void install(){
+        if(!live()||!ready||awaitingPermission||!activity.canInstallUpdate())return;
         try{
             if(!UpdatePackage.file(activity).isFile()){
                 ready=false;message="安装包已清理，请重新下载。";render();return;
             }
             if(!activity.getPackageManager().canRequestPackageInstalls()){
-                new AlertDialog.Builder(activity).setTitle("需要安装权限")
-                    .setMessage("请在系统中允许此应用安装更新，返回后点击「打开系统安装器」。")
-                    .setNegativeButton("取消",null)
-                    .setPositiveButton("打开设置",(d,i)->{
-                        try{activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                              Uri.parse("package:"+activity.getPackageName())));}
-                        catch(RuntimeException e){status.setText("请手动在系统设置中管理安装权限。");}
-                    }).show();
+                activity.startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                      Uri.parse("package:"+activity.getPackageName())),INSTALL_PERMISSION);
+                awaitingPermission=true;
                 return;
             }
+            status.setText("请在系统安装器中确认更新。");
             Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(UpdatePackage.uri(activity),UpdatePackage.TYPE)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             activity.startActivity(view);
@@ -231,6 +244,7 @@ final class ClientUpdates {
     }
     void close(){
         closed=true;
+        awaitingPermission=false;
         ui.removeCallbacks(progressTick);
         if(transfer!=null)transfer.cancel();
         if(dialog!=null)dialog.dismiss();

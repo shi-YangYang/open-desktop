@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useEffect, useRef} from 'react';
 import {ActivityIndicator, Text, View} from 'react-native';
 import {Bell, CircleArrowDown, CloudCheck, FolderSync, KeyRound, Layers3, LogOut} from 'lucide-react-native';
 import {send, type AppState} from './model';
@@ -9,6 +9,13 @@ export function Settings(state: AppState) {
   const identity = signedIn ? '钉钉已登录' : '已连接服务';
   const logout = signedIn ? '退出登录' : '切换服务器';
   const label = updates?.checking ? '检查中…' : updates?.available ? '查看更新' : '检查更新';
+  const requested = useRef(false);
+  useEffect(() => {
+    if (!requested.current || updates?.checking) return;
+    requested.current = false;
+    // Only a manual check on this screen may open the offer.
+    if (updates?.available) send('update');
+  }, [updates?.available, updates?.checking]);
   return <>
     <Text style={ui.heading}>设置</Text>
     <View style={ui.card}>
@@ -36,7 +43,10 @@ export function Settings(state: AppState) {
     <Text style={ui.section}>软件更新</Text>
     <View style={ui.card}>
       <Row title={`当前版本 v${state.version}`} icon={CircleArrowDown} detail={updates?.message}>
-        <Tap label={label} disabled={!updates || updates.checking} onPress={() => send('update')}
+        <Tap label={label} disabled={!updates || updates.checking} onPress={() => {
+          requested.current = !updates?.available;
+          send('update');
+        }}
           style={{paddingHorizontal:5}}>
           {updates?.checking ? <ActivityIndicator color={muted}/> : <Text style={ui.link}>{label}</Text>}
         </Tap>

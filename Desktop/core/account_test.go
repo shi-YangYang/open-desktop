@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,45 @@ import (
 	"spark-sharkode/Update"
 	"spark-sharkode/internal/dinglogin"
 )
+
+func TestCloseInterruptsPendingRelay(t *testing.T) {
+	waiting := make(chan struct{})
+	release := make(chan struct{})
+	relay := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(waiting)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer relay.Close()
+	defer close(release)
+	previous := http.DefaultTransport
+	http.DefaultTransport = relay.Client().Transport
+	defer func() { http.DefaultTransport = previous }()
+
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	p := &panel{account: session.NewDesktopAccount(ctx)}
+	defer p.account.Close()
+	done := make(chan accountView, 1)
+	go func() { done <- p.accountState("connect", relay.URL) }()
+	select {
+	case <-waiting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("relay was not contacted")
+	}
+	stop()
+	select {
+	case result := <-done:
+		if result.Phase == "ready" {
+			t.Fatal("a canceled request opened a session")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown waited for the relay timeout")
+	}
+}
 
 func TestDingTalkLaunchAndBrowserFallback(t *testing.T) {
 	var launches, revoked atomic.Int32

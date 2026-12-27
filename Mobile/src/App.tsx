@@ -50,11 +50,13 @@ function Workspace({state}: {state: AppState}) {
       const active = current === id;
       const inactive = locked && id === 'settings';
       const color = active ? blue : muted;
-      return <Tap key={id} label={label} role="tab" disabled={inactive} selected={active}
+      const update = id === 'settings' && state.updates?.available;
+      return <Tap key={id} label={update ? '设置，有新版本' : label} role="tab" disabled={inactive} selected={active}
         style={[s.tab, wide && s.side, inactive && {opacity:.4}]} onPress={() => go(id)}>
         <View style={s.tabLabel}>
           <View style={[s.icon, active && {backgroundColor:mist}]}>
             <Icon size={23} strokeWidth={active ? 2.35 : 1.85} color={color}/>
+            {update && <View style={s.update}/>}
           </View>
           <Text style={{color, fontSize:12, fontWeight:active ? '700' : '500'}}>{label}</Text>
         </View>
@@ -102,5 +104,6 @@ const s = StyleSheet.create({
   side:{flex:0, width:72, minHeight:76},
   tabLabel:{alignItems:'center', gap:3},
   icon:{borderRadius:18, width:53, minHeight:31, justifyContent:'center', alignItems:'center'},
+  update:{position:'absolute', top:3, right:7, width:7, height:7, borderRadius:4, backgroundColor:blue},
   rail:{flexDirection:'column', justifyContent:'center', borderRightWidth:StyleSheet.hairlineWidth, paddingHorizontal:6},
 });

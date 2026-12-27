@@ -2,6 +2,9 @@ package session
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
+
 	"spark-sharkode/Update"
 )
 
@@ -39,7 +42,10 @@ func (a *Account) CheckUpdate() (string, error) {
 }
 
 // DownloadTask keeps context and the raw transfer out of the gomobile ABI.
-type DownloadTask struct{ transfer *update.Transfer }
+type DownloadTask struct {
+	transfer  *update.Transfer
+	withdrawn atomic.Bool
+}
 
 func (a *Account) NewDownload() (*DownloadTask, error) {
 	ctx, server, err := a.updateContext()
@@ -53,8 +59,14 @@ func (d *DownloadTask) Start(manifest, directory string) (string, error) {
 	if d == nil || d.transfer == nil {
 		return "", loginRequired
 	}
-	return d.transfer.Run(manifest, directory)
+	path, err := d.transfer.Run(manifest, directory)
+	d.withdrawn.Store(errors.Is(err, update.ErrWithdrawn))
+	return path, err
 }
+
+// Withdrawn lets the UI refresh metadata without parsing localized errors.
+func (d *DownloadTask) Withdrawn() bool { return d != nil && d.withdrawn.Load() }
+
 func (d *DownloadTask) Cancel() bool {
 	return d != nil && d.transfer != nil && d.transfer.Cancel()
 }

@@ -34,6 +34,8 @@
   font-weight: 500;
 }
 #edit-permissions .icon, #choose-share .icon { width: 17px; height: 17px; }
+#choose-share { flex-shrink: 1; min-width: 0; max-width: 100%; }
+#choose-share span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #edit-permissions:hover, #choose-share:hover { text-decoration: underline; text-underline-offset: 3px; }
 #state {
   display: flex;

@@ -41,7 +41,7 @@ func (a *Account) startLogin(server string, sdk bool) (string, error) {
 		}()
 	}
 	sent := time.Now()
-	result, err := authCall(context.Background(), server, "dingtalk/start", "", start)
+	result, err := authCall(a.lifetime, server, "dingtalk/start", "", start)
 	if errors.Is(err, sdkUnavailable) {
 		// Pre-SDK relays reject the new start mode; never open the old
 		// embedded DingTalk web page that can swallow its own callback.
@@ -82,7 +82,7 @@ func (a *Account) startLogin(server string, sdk bool) (string, error) {
 	if !time.Now().Before(until) {
 		return "", authorizationExpired
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), until)
+	ctx, cancel := context.WithDeadline(a.lifetime, until)
 	a.mu.Lock()
 	a.ctx, a.cancel, a.expires = ctx, cancel, until
 	a.phase, a.reason, a.proof = "authorizing", "", result.Proof

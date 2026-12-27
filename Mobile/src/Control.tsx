@@ -19,18 +19,20 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
   const [submitted, setSubmitted] = useState(false);
   const compact = height < 700;
   const narrow = width < 380 || (split && width < 860) || fontScale > 1.18;
-  const online = state.stale || state.retrying || state.offline ? [] : state.devices.filter(connectable);
+  const reconnecting = state.retrying || state.offline;
+  const online = state.stale || reconnecting ? [] : state.devices.filter(connectable);
   const sharing = online.filter(row => row.sharing);
   const choices = sharing.length ? sharing : online;
   const slim = compact || choices.length > 0;
-  const number = value.replace(/\s/g, '');
+  const number = value.replace(/\s/g, '').replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10))
+    .replace(/^(\d{3})[-－](\d{3})[-－](\d{3})$/, '$1$2$3');
   const validNumber = /^[1-9][0-9]{8}$/.test(number);
-  const known = !linkMode && validNumber && !state.stale && !state.retrying && !state.offline
+  const known = !linkMode && validNumber && !state.stale && !reconnecting
     ? state.devices.find(row => row.number === number && (row.unbound || row.enabled) && row.online && !row.connected)
     : undefined;
   const direct = accountShare(known);
   const hostLocked = known?.hostLocked;
-  const returning = known?.canReturn && !known.needsCode && !hostLocked ? known : undefined;
+  const returning = known?.canReturn && !known.needsCode && !known.needsPassword && !hostLocked ? known : undefined;
   const error = linkMode ? (completeInvitation(value) ? '' : '请粘贴完整配对链接。')
     : !validNumber ? '请输入 9 位设备代码。'
     : (direct || !password && returning || /^[0-9]{4,8}$/.test(password)) ? '' : '请输入 4～8 位数字连接密码。';
@@ -115,9 +117,9 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
     <View style={[s.head, compact && s.shortHead]}>
       <View style={s.brand}><Mark/><Text style={s.wordmark} numberOfLines={1} adjustsFontSizeToFit>Open Desktop</Text></View>
       <View style={s.health}>
-        <View style={[ui.dot, state.retrying && {backgroundColor:'#E1A13F'}]}/>
-        <Text style={{fontSize:13, fontWeight:'500', color:state.retrying ? '#90600B' : teal}}>
-          {state.retrying ? '重新连接中' : '服务在线'}
+        <View style={[ui.dot, reconnecting && {backgroundColor:'#E1A13F'}]}/>
+        <Text style={{fontSize:13, fontWeight:'500', color:reconnecting ? '#90600B' : teal}}>
+          {reconnecting ? '重新连接中' : '服务在线'}
         </Text>
       </View>
     </View>

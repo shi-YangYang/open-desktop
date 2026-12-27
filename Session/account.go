@@ -27,8 +27,9 @@ const (
 // challenge or relay credentials. Only the native vault sees the login token.
 type Account struct {
 	op, mu                  sync.Mutex
-	installSeed             string     // fallback when the native store is unavailable; protected by op
-	store                   LoginStore // protected by op; credential I/O must not block status reads
+	lifetime                context.Context // application lifetime, separate from each login
+	installSeed             string          // fallback when the native store is unavailable; protected by op
+	store                   LoginStore      // protected by op; credential I/O must not block status reads
 	phase, server, reason   string
 	proof, returnURL, token string
 	android                 *dinglogin.AndroidLogin
@@ -46,7 +47,9 @@ var bundledRelay string
 
 func BundledRelay() string { return bundledRelay }
 
-func NewAccount() *Account { return &Account{phase: "server", server: bundledRelay} }
+func NewAccount() *Account {
+	return &Account{phase: "server", server: bundledRelay, lifetime: context.Background()}
+}
 
 type loginReply struct {
 	Android  *dinglogin.AndroidLogin `json:"android"`
@@ -309,12 +312,12 @@ func (a *Account) perform(op, input string) (string, error) {
 			return a.startLogin(server, false)
 		}
 		if op == "logout" && phase == "ready" && bundledRelay != "" {
-			return "", a.connect(context.Background(), bundledRelay, false)
+			return "", a.connect(a.lifetime, bundledRelay, false)
 		}
 		return "", nil
 	}
 	a.mu.Unlock()
-	ctx := context.Background()
+	ctx := a.lifetime
 	switch {
 	case op == "connect" && phase == "server":
 		return "", a.connect(ctx, input, true)
@@ -337,7 +340,7 @@ func (a *Account) enter(token string, deadline time.Time) {
 	}
 	a.phase, a.token, a.proof, a.returnURL, a.reason = "ready", token, "", "", ""
 	a.android = nil
-	a.ctx, a.cancel = context.WithCancel(context.Background())
+	a.ctx, a.cancel = context.WithCancel(a.lifetime)
 	a.expires = deadline
 	a.retrying = false
 	go a.watch(a.ctx, a.server, token, deadline, renewEvery)

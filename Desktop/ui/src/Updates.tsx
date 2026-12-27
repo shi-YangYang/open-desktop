@@ -1,10 +1,11 @@
 import { desktop } from './native'
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Button, Confirmation, message, Message, PolicySwitch } from '@ui'
 
 type Release = { version: string; target: string; size: number; signature: string; notes: string }
 type Preference = { current: string; automatic: boolean }
 type Download = { received: number; size: number; installing: boolean }
+class Withdrawn extends Error {}
 
 export interface UpdateProps {
   visible: boolean
@@ -42,6 +43,7 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
   const [loadError, setLoadError] = useState(false)
   const [saving, setSaving] = useState(false)
   const [checking, setChecking] = useState(false)
+  const missedStartup = useRef(false)
   const [release, setRelease] = useState<Release | null>(null)
   const [confirm, setConfirm] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -55,21 +57,29 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
       body: JSON.stringify(values),
     })
     if (!response.ok) {
+      if (op === 'install' && response.status === 410) throw new Withdrawn()
       const result = await response.json().catch(() => null)
       throw new Error(result?.error || '操作失败，请重试。')
     }
     return response
   }
 
-  async function check(automatic = false) {
+  async function check(automatic = false, withdrawn?: string) {
+    missedStartup.current = false
     setChecking(true)
     setRelease(null)
     try {
       const result = await request('check', {})
       const { release }: { release: Release | null } = await result.json()
+      if (withdrawn && (!release || release.signature === withdrawn)) {
+        message.info('该版本暂不可用，请稍后再检查。')
+        return
+      }
       setRelease(release)
+      if (withdrawn) message.info('版本已变更，请确认后再下载。')
       if (!automatic && !release) message.success('当前已是最新版本。')
     } catch (e) {
+      missedStartup.current = automatic
       if (!automatic && !session.signal.aborted) message.error(failure(e))
     } finally {
       setChecking(false)
@@ -89,9 +99,16 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
     }
   }
 
+  const online = useEffectEvent(() => {
+    if (missedStartup.current && config?.automatic && !saving && !checking && !downloading) void check(true)
+  })
   useEffect(() => {
     void load()
-    return () => session.abort()
+    window.addEventListener('online', online)
+    return () => {
+      window.removeEventListener('online', online)
+      session.abort()
+    }
   }, [session])
 
   useEffect(() => {
@@ -136,7 +153,10 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
         await refresh()
       }
     } catch (e) {
-      if (!session.signal.aborted) message.error(failure(e))
+      if (session.signal.aborted) return
+      // Refresh the offer once, never replay a download or installation.
+      if (e instanceof Withdrawn) void check(false, release.signature)
+      else message.error(failure(e))
     } finally {
       setStopping(false)
       if (!session.signal.aborted) setDownloading(false)

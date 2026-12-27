@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 )
@@ -79,7 +80,7 @@ func (s stalled) Read([]byte) (int, error) { <-s.ctx.Done(); return 0, s.ctx.Err
 
 func TestResumeBoundaries(t *testing.T) {
 	raw := []byte("abcdef")
-	for _, scenario := range []string{"idle", "temporary", "changed", "wrong-range", "ignored", "corrupt", "retry-limit", "cancel"} {
+	for _, scenario := range []string{"idle", "temporary", "withdrawn", "changed", "wrong-range", "ignored", "corrupt", "retry-limit", "cancel"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, m := transferFixture(t, raw)
 			dir := t.TempDir()
@@ -105,6 +106,8 @@ func TestResumeBoundaries(t *testing.T) {
 					h.Set("Content-Range", fmt.Sprintf("bytes %d-5/6", n-1))
 					tail := raw[n-1:]
 					switch scenario {
+					case "withdrawn":
+						resp.StatusCode = http.StatusGone
 					case "temporary":
 						if n == 2 {
 							resp.StatusCode = 503
@@ -135,6 +138,9 @@ func TestResumeBoundaries(t *testing.T) {
 				}
 				start := time.Now()
 				_, err := c.download(ctx, "https://relay.example.invalid", m, dir)
+				if errors.Is(err, ErrWithdrawn) != (scenario == "withdrawn") {
+					t.Fatalf("wrong withdrawal status: %v", err)
+				}
 				if scenario == "idle" {
 					if err != nil || time.Since(start) != 31*time.Second || n != 2 {
 						t.Fatalf("idle duration=%s count=%d err=%v", time.Since(start), n, err)
@@ -240,6 +246,105 @@ func TestCancelTransfer(t *testing.T) {
 				t.Fatal("single use job restarted")
 			}
 			t.Logf("%s: received=%d, no file retained", mode, job.Received())
+		})
+	}
+}
+
+func TestStartAndResumeShareRetryBudget(t *testing.T) {
+	data := []byte("signed package")
+	for _, test := range []struct {
+		name     string
+		status   int
+		after    string
+		attempts int
+		delay    time.Duration
+	}{
+		{"gateway", 503, "", 3, 3 * time.Second},
+		{"busy", 429, "3", 3, 5 * time.Second},
+		{"long-pause", 503, "60", 1, 0},
+		{"withdrawn", 404, "", 1, 0},
+		{"denied", 403, "", 1, 0},
+		{"no-first-byte", 200, "", 3, 3 * time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c, m := transferFixture(t, data)
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				n := 0
+				c.transport = transferStub(func(req *http.Request) *http.Response {
+					n++
+					h := http.Header{}
+					resp := &http.Response{StatusCode: 200, Header: h, ContentLength: -1}
+					var body []byte
+					switch n {
+					case 1:
+						resp.StatusCode = test.status
+						h.Set("Retry-After", test.after)
+					case 2:
+						if req.Header.Get("Range") != "" {
+							t.Fatal("no prefix to resume")
+						}
+						h.Set("Accept-Ranges", "bytes")
+						h.Set("ETag", strconv.Quote(m.SHA256))
+						body = data[:4]
+					default:
+						if req.Header.Get("Range") != "bytes=4-" {
+							t.Fatal("wrong offset")
+						}
+						resp.StatusCode = 503
+					}
+					resp.Body = io.NopCloser(bytes.NewReader(body))
+					return resp
+				})
+				start := time.Now()
+				_, err := c.download(t.Context(), "https://relay.example.invalid", m, dir)
+				if errors.Is(err, ErrWithdrawn) != (test.name == "withdrawn") {
+					t.Fatalf("wrong withdrawal status: %v", err)
+				}
+				files, readErr := os.ReadDir(dir)
+				if err == nil || n != test.attempts || time.Since(start) != test.delay || readErr != nil || len(files) != 0 {
+					t.Fatalf("requests %d, elapsed %v, files %d, err %v", n, time.Since(start), len(files), err)
+				}
+			})
+		})
+	}
+}
+
+func TestCheckRetriesInterruptedMetadataOnly(t *testing.T) {
+	c, m := transferFixture(t, []byte("update"))
+	raw, _ := json.Marshal(m)
+	for _, kind := range []string{"cut", "tampered", "canceled"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				n := 0
+				c.transport = transferStub(func(req *http.Request) *http.Response {
+					n++
+					status := 200
+					var r io.Reader = bytes.NewReader(raw)
+					if n == 1 {
+						switch kind {
+						case "cut":
+							r = io.MultiReader(bytes.NewReader(raw[:11]), iotest.ErrReader(io.ErrUnexpectedEOF))
+						case "tampered":
+							r = bytes.NewReader(bytes.Replace(raw, []byte("1.1.0"), []byte("1.1.1"), 1))
+						case "canceled":
+							status = 502
+							time.AfterFunc(time.Millisecond, cancel)
+						}
+					}
+					return &http.Response{StatusCode: status, Body: io.NopCloser(r)}
+				})
+				result, err := c.check(ctx, "https://relay.example.invalid")
+				if kind == "cut" {
+					if err != nil || n != 2 || result.Release == nil || *result.Release != m {
+						t.Fatalf("truncated response: attempts %d, err %v", n, err)
+					}
+				} else if err == nil || n != 1 || result.Release != nil {
+					t.Fatalf("invalid or canceled request was replayed: %v, calls=%d", err, n)
+				}
+			})
 		})
 	}
 }

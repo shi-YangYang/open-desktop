@@ -41,7 +41,7 @@ func openEngine(downloads string) (*engine, error) {
 		return nil, errors.New("无法创建本机媒体通道。")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &panel{account: session.NewAccount(), status: "尚未共享", downloads: downloads}
+	p := &panel{account: session.NewDesktopAccount(ctx), status: "尚未共享", downloads: downloads}
 	closePlatform, err := initPlatform(ctx, p)
 	if err != nil {
 		ln.Close()

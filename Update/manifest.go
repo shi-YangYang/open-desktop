@@ -137,11 +137,17 @@ func (m Manifest) Verify(key ed25519.PublicKey) error {
 	}
 	return nil
 }
+
+var errReadManifest = errors.New("版本清单传输中断，请重试")
+
 func Decode(r io.Reader, key ed25519.PublicKey) (Manifest, error) {
 	var m Manifest
 	b, err := io.ReadAll(io.LimitReader(r, MaxManifest+1))
-	if err != nil || len(b) > MaxManifest {
-		return m, errors.New("版本清单超过限制或无法读取")
+	if err != nil {
+		return m, errReadManifest
+	}
+	if len(b) > MaxManifest {
+		return m, errors.New("版本清单超过限制")
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -159,6 +165,9 @@ func (m Manifest) CopyPackage(dst io.Writer, src io.Reader) error {
 	}
 	h := sha256.New()
 	n, e := io.Copy(io.MultiWriter(dst, h), io.LimitReader(src, m.Size+1))
+	if errors.Is(e, ErrWithdrawn) {
+		return ErrWithdrawn
+	}
 	if e != nil {
 		return errors.New("安装包传输中断，请重试")
 	}

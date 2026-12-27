@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Confirmation, invalidMessage, message, Message } from '@ui'
 import type { ControlHandle } from './Control'
 import { command } from './native'
@@ -14,12 +14,14 @@ export type Device = {
 type Operation = 'disconnect' | 'code' | 'forget' | 'accept' | 'decline' | 'verified' | 'automatic'
 type Act = (op: Operation, row: Device, options?: object) => void
 type Code = { row: Device; value?: string }
+export type DeviceHandle = { connect: (id: string) => void }
 const expiry = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const host = (d: Device) => d.role === 'host'
 const nameOf = (d: Device) => host(d) ? d.viewer : d.host
 const online = (d: Device) => host(d) ? d.viewerOnline : d.hostOnline
 const available = (d: Device) => d.role === 'share' || d.rights.enabled
 export const sharing = (d: Device) => !host(d) && d.sharing && available(d) && d.hostOnline && !d.connected && !d.hostLocked
+export const accountShare = (d: Device) => sharing(d) && d.accountJoin && !d.needsPassword && !d.needsCode && (d.role !== 'share' || !!d.number)
 const trusted = (d: Device) => host(d) && (d.trustedUntil ?? 0) * 1000 > Date.now()
 const verified = (d: Device) => d.verified && d.rights.unattended
 const incoming = (d: Device) => host(d) && !!d.request && d.rights.enabled
@@ -96,7 +98,8 @@ function Row({ row, busy, locked, canView, act, connect, forget }: {
   </article>
 }
 
-export function Devices({ rows, setRows, local, visible, locked, canView, open, choose, home, waiting, refresh }: {
+export function Devices({ ref, rows, setRows, local, visible, locked, canView, open, choose, home, waiting, refresh }: {
+  ref: Ref<DeviceHandle>
   rows: Device[]; setRows: (rows: Device[]) => void
   local: { name: string; retrying: boolean; sharing: boolean }
   visible: boolean; locked: boolean; canView: boolean; open: ControlHandle['open']; choose: ControlHandle['choose']
@@ -111,7 +114,7 @@ export function Devices({ rows, setRows, local, visible, locked, canView, open, 
   const [onlineOnly, setOnline] = useState(false)
   const generation = useRef(0)
   const changing = useRef(false)
-  const loading = useRef(false)
+  const loading = useRef<{ connect?: string } | null>(null)
   const query = search.trim().toLowerCase()
   const filtering = !!query || onlineOnly || !!role
   const showLocal = !role && (!onlineOnly || !local.retrying) && (local.name.toLowerCase() + ' 本机').includes(query)
@@ -158,9 +161,9 @@ export function Devices({ rows, setRows, local, visible, locked, canView, open, 
   }
 
   async function load(connect?: string) {
-    if (changing.current) return
+    if (changing.current || (connect && loading.current?.connect)) return
     const stamp = ++generation.current
-    loading.current = true
+    const request = loading.current = { connect }
     try {
       const list = await command<Device[]>('devices')
       if (stamp !== generation.current) return
@@ -175,11 +178,12 @@ export function Devices({ rows, setRows, local, visible, locked, canView, open, 
         await act(verified(auto) ? 'verified' : 'automatic', auto)
       } else if (connect && canView) {
         const row = list.find(d => d.id === connect)
-        if (!row || row.connected || row.hostLocked || !row.hostOnline || !available(row)) {
+        if (!row || host(row) || row.connected || row.hostLocked || !row.hostOnline || !available(row) ||
+            (!visible && !accountShare(row))) {
           message.info('这台电脑暂时无法连接。')
           return
         }
-        if (row.role === 'share' && row.number && row.accountJoin && sharing(row)) {
+        if (row.role === 'share' && row.number && accountShare(row)) {
           open({ number:row.number, password:'', bindName:local.name }, row.host)
         } else if (row.role === 'share' || row.needsPassword) {
           if (row.number) choose(row.number)
@@ -190,15 +194,26 @@ export function Devices({ rows, setRows, local, visible, locked, canView, open, 
       if (stamp === generation.current) {
         setRows(rows.filter(trusted).map(row => ({ ...row, request: '', viewerOnline: false })))
         setError('暂时无法获取设备状态，正在重试。')
+        if (connect && !visible) message.info('暂时无法获取设备状态，正在重试。')
       }
-    } finally { loading.current = false }
+    } finally {
+      // A superseded poll cannot clear the guard of a newer connection request.
+      if (loading.current === request) loading.current = null
+    }
   }
 
+  useImperativeHandle(ref, () => ({ connect: load }))
   const tick = useEffectEvent(() => { if (!loading.current) void load() })
   useEffect(() => {
     tick()
     const interval = setInterval(tick, 6000)
-    return () => { clearInterval(interval); generation.current++; loading.current = false }
+    window.addEventListener('online', tick)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('online', tick)
+      generation.current++
+      loading.current = null
+    }
   }, [visible])
 
   return <section id="device" aria-labelledby="device-tab" hidden={!visible}>

@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +15,10 @@ import (
 	"strings"
 	"time"
 )
+
+// DownloadTimeout covers one signed package, including all range requests.
+// The relay must allow at least this much time for a progressing download.
+const DownloadTimeout = 30 * time.Minute
 
 type Report struct {
 	Current string    `json:"current"`
@@ -56,7 +61,7 @@ func Download(ctx context.Context, server string, m Manifest, directory string) 
 	return native().download(ctx, server, m, directory)
 }
 
-func (c client) get(ctx context.Context, server, suffix string, limit time.Duration, offset int64) (*http.Response, error) {
+func (c client) get(ctx context.Context, server, suffix string, offset int64) (*http.Response, error) {
 	endpoint, err := Server(server)
 	if err != nil {
 		return nil, err
@@ -73,10 +78,19 @@ func (c client) get(ctx context.Context, server, suffix string, limit time.Durat
 		req.Header.Set("Range", "bytes="+strconv.FormatInt(offset, 10)+"-")
 		req.Header.Set("If-Range", strconv.Quote(strings.TrimPrefix(suffix, "/")))
 	}
-	h := http.Client{Timeout: limit, Transport: c.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	h := http.Client{Transport: c.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := h.Do(req)
 	if err != nil {
-		return nil, updateUnavailable
+		var cert *tls.CertificateVerificationError
+		if errors.As(err, &cert) {
+			return nil, updateUnavailable
+		}
+		return nil, temporary{updateUnavailable, 0}
+	}
+	switch resp.StatusCode {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		resp.Body.Close()
+		return nil, busyError(resp.Header.Get("Retry-After"))
 	}
 	return resp, nil
 }
@@ -93,8 +107,19 @@ func (c client) available(m Manifest) (bool, error) {
 }
 
 func (c client) check(ctx context.Context, server string) (Report, error) {
+	// One retry, inside the original metadata deadline (including backoff).
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	info, err := c.lookup(ctx, server)
+	if retry, ok := err.(temporary); ok && waitRetry(ctx, 1, retry.after) {
+		return c.lookup(ctx, server)
+	}
+	return info, err
+}
+
+func (c client) lookup(ctx context.Context, server string) (Report, error) {
 	info := Report{Current: c.current, Target: c.target}
-	resp, err := c.get(ctx, server, "", 10*time.Second, 0)
+	resp, err := c.get(ctx, server, "", 0)
 	if err != nil {
 		return info, err
 	}
@@ -109,6 +134,9 @@ func (c client) check(ctx context.Context, server string) (Report, error) {
 		return info, errors.New("更新服务暂不可用")
 	}
 	m, err := Decode(resp.Body, c.key)
+	if err == errReadManifest {
+		return info, temporary{err, 0}
+	}
 	if err != nil {
 		return info, err
 	}
@@ -135,7 +163,7 @@ func (c client) save(ctx context.Context, server string, m Manifest, directory s
 	if !filepath.IsAbs(directory) {
 		return "", errors.New("下载目录无效")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, DownloadTimeout)
 	defer cancel()
 	stream := packageStream{ctx: ctx, client: c, server: server, manifest: m, progress: progress}
 	if err := stream.open(); err != nil {
@@ -154,6 +182,9 @@ func (c client) save(ctx context.Context, server string, m Manifest, directory s
 	}
 	if e := f.Close(); err == nil {
 		err = e
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", errors.New("下载超时，请检查网络后重试")
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()

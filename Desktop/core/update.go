@@ -236,6 +236,13 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 	p.mu.Unlock()
 	path, e := task.Start(string(manifest), directory)
 	if e != nil {
+		if task.Withdrawn() {
+			p.mu.Lock()
+			p.update.offer = nil
+			p.mu.Unlock()
+			writeUpdate(w, http.StatusGone, object{"error": e.Error()})
+			return
+		}
 		writeUpdate(w, 400, object{"error": e.Error()})
 		return
 	}
