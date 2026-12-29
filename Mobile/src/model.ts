@@ -1,8 +1,9 @@
 import {useEffect, useState} from 'react';
 import Spark from '../specs/NativeSparkMobile';
+import type {DeviceEdit, DeviceNote} from '../../Shared/Directory';
 
 export type Page = 'control' | 'devices' | 'settings';
-export type Device = {
+export type Device = DeviceNote & {
   id: string;
   number?: string;
   sharing?: boolean;
@@ -71,7 +72,7 @@ export type AppState = {
   keep?: boolean;
   version: string;
   updates?: {auto: boolean; checking: boolean; available: boolean; message: string};
-  tabs: {id: string; title: string}[];
+  tabs: {id: string; title: string; device?: string}[];
   session?: Session;
 };
 
@@ -90,6 +91,7 @@ type Intent = {
   update: void;
   dismiss: void;
   join: {id: string; password?: string};
+  edit: DeviceEdit & {id: string};
   disconnect: {id: string};
   forget: {id: string};
   tab: {id: string};

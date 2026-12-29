@@ -26,6 +26,7 @@ type Quality = { type: 'tune'; quality: string; edge: number; fps: number; codec
 type QualityForm = HTMLFormElement & { elements: Record<'fps' | 'quality' | 'edge' | 'codec', HTMLSelectElement> }
 type Header = { id: string; instance: string; source: string; codec: 'jpeg' | 'avc'; avcParameterSets?: string[] }
 type Frame = { meta: Header; id: number; generation: number }
+const frameHeader = new TextDecoder()
 type Point = [number, number]
 type Pointer = { id: number; x: number; y: number }
 
@@ -40,30 +41,27 @@ declare global {
 // All host platforms publish four-byte length-prefixed NAL units. WebCodecs
 // accepts Annex B without a description. Prefix SPS/PPS only for sync frames.
 function annexB(bytes: Uint8Array, sets: Uint8Array[]) {
-  const parts: Uint8Array[] = [],
-    view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  let size = 0
-  const add = (part: Uint8Array) => {
-    if (!part.length || parts.length >= 2048) throw Error()
-    parts.push(part)
-    size += 4 + part.length
-  }
-  for (const set of sets) add(set)
+  // The WebSocket message belongs to this frame. Each length occupies
+  // exactly the space of its start code, so delta frames need no copy.
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let count = sets.length
   for (let i = 0; i < bytes.length;) {
     const n = view.getUint32(i)
-    i += 4
-    if (!n || i + n > bytes.length) throw Error()
-    add(bytes.subarray(i, i + n))
-    i += n
+    if (!n || n > bytes.length - i - 4 || ++count > 2048) throw Error()
+    view.setUint32(i, 1)
+    i += 4 + n
   }
-  const data = new Uint8Array(size)
+  if (!sets.length) return bytes
+  const data = new Uint8Array(sets.reduce((size, set) => size + 4 + set.length, bytes.length))
   let offset = 0
-  for (const part of parts) {
+  for (const part of sets) {
+    if (!part.length) throw Error()
     data[offset + 3] = 1
     offset += 4
     data.set(part, offset)
     offset += part.length
   }
+  data.set(bytes, offset)
   return data
 }
 
@@ -116,6 +114,7 @@ export class Viewer {
   private readonly picker: SourcePicker
   private readonly trend: TrendPanel
   private readonly ws: WebSocket
+  onConnected?: (binding: string) => void
 
   online = false
   syncing = false
@@ -275,7 +274,12 @@ export class Viewer {
         this.recover()
       }
     }
-    ws.onclose = () => this.close('连接已结束，请检查服务和登录状态。')
+    ws.onclose = () => {
+      // Before the socket opens, no pairing request has reached the relay.
+      const message = request ? '无法连接本机画面服务，请检查本地网络权限或重启客户端。' : '连接已结束，请检查服务和登录状态。'
+      request = null
+      this.close(message)
+    }
   }
   send(kind: string, body = '') {
     if (this.closed || this.ws.readyState !== WebSocket.OPEN) return false
@@ -361,6 +365,7 @@ export class Viewer {
   event({ kind, body }: { kind: string; body: string }) {
     if (kind === 'pending') this.clear(body)
     else if (kind === 'connected') {
+      if (body) this.onConnected?.(body)
       this.online = true
       this.canSuspend = this.suspended = false
       this.resuming = true
@@ -568,6 +573,7 @@ export class Viewer {
       if (!w || !h || w > 8192 || h > 8192 || w * h > 24000000) throw Error()
       const resize = this.canvas.width !== w || this.canvas.height !== h
       const first = !this.info
+      const formatChanged = this.info?.codec !== meta.codec
       if (resize) {
         this.canvas.width = w
         this.canvas.height = h
@@ -581,14 +587,21 @@ export class Viewer {
       this.canvas.hidden = false
       if (first || resize) this.placePicture()
       if (first) this.updateViewControls()
-      const label = ['中转', w + ' × ' + h, meta.codec === 'avc' ? 'H.264' : 'JPEG'].join(' · ')
-      if (this.transport.textContent !== label) this.transport.textContent = label
+      if (resize || formatChanged) {
+        this.transport.textContent = ['中转', w + ' × ' + h, meta.codec === 'avc' ? 'H.264' : 'JPEG'].join(' · ')
+      }
     } else this.send('seen', meta.id)
+  }
+  // Hardware decoders can keep a frame in flight continuously. Measure
+  // lack of output, not the time since the queue was last empty.
+  private watchDecoder(stalled: () => void) {
+    clearTimeout(this.watchdog)
+    if (this.frames.size) this.watchdog = setTimeout(stalled, this.software ? 2500 : 1200)
   }
   frame(buffer: ArrayBuffer) {
     const len = new DataView(buffer).getUint32(0)
     if (len > 16384 || buffer.byteLength <= 4 + len) throw Error()
-    const meta: Header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, len)))
+    const meta: Header = JSON.parse(frameHeader.decode(new Uint8Array(buffer, 4, len)))
     if (
       !this.online ||
       this.suspended ||
@@ -636,9 +649,10 @@ export class Viewer {
           output: (picture) => {
             try {
               const pending = this.frames.get(picture.timestamp)
+              if (!pending) return
               this.frames.delete(picture.timestamp)
-              if (!this.frames.size) clearTimeout(this.watchdog)
-              if (pending) this.present(picture, pending)
+              this.watchDecoder(bad)
+              this.present(picture, pending)
             } catch {
               bad()
             } finally {
@@ -655,8 +669,8 @@ export class Viewer {
       }
     }
     if (!this.decoder || this.frames.size >= 16) throw Error()
-    if (!this.frames.size) this.watchdog = setTimeout(bad, this.software ? 2500 : 1200)
     this.frames.set(item.id, item)
+    if (this.frames.size === 1) this.watchDecoder(bad)
     this.decoder.decode(
       new EncodedVideoChunk({ type: sets.length ? 'key' : 'delta', timestamp: item.id, data: annexB(bytes, sets) }),
     )

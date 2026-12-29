@@ -24,7 +24,8 @@
   margin-bottom: 17px;
 }
 .launch-heading h2 { flex: none; font-size: 21px; font-weight: 650; line-height: 1.4; }
-#edit-permissions, #choose-share {
+.share-shortcuts { display: flex; align-items: center; min-width: 0; max-width: 100%; margin-left: auto; gap: 12px; }
+#edit-permissions, .share-shortcuts button {
   flex: none;
   margin-left: auto;
   min-height: 32px;
@@ -34,9 +35,9 @@
   font-weight: 500;
 }
 #edit-permissions .icon, #choose-share .icon { width: 17px; height: 17px; }
-#choose-share { flex-shrink: 1; min-width: 0; max-width: 100%; }
-#choose-share span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#edit-permissions:hover, #choose-share:hover { text-decoration: underline; text-underline-offset: 3px; }
+.share-shortcuts button:first-child { flex-shrink: 1; min-width: 0; }
+.share-shortcuts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#edit-permissions:hover, .share-shortcuts button:hover { text-decoration: underline; text-underline-offset: 3px; }
 #state {
   display: flex;
   align-items: center;

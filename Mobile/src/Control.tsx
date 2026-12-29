@@ -5,6 +5,7 @@ import {Displays, Mark, Tide} from './Artwork';
 import {accountShare, Computer, connectable} from './Devices';
 import {blue, ink, muted, Notice, Primary, Row, styles as ui, Tap, teal} from './ui';
 import {completeInvitation, send, type AppState} from './model';
+import {deviceOrder} from '../../Shared/Directory';
 
 export function Control({state, devices, split, initialNumber}: {state: AppState; devices: () => void; split: boolean; initialNumber: string}) {
   const {width, height, fontScale} = useWindowDimensions();
@@ -19,15 +20,19 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
   const [submitted, setSubmitted] = useState(false);
   const compact = height < 700;
   const narrow = width < 380 || (split && width < 860) || fontScale > 1.18;
-  const reconnecting = state.retrying || state.offline;
-  const online = state.stale || reconnecting ? [] : state.devices.filter(connectable);
+  const reconnecting = state.stale || state.retrying || state.offline;
+  const online = reconnecting ? [] : state.devices.filter(row =>
+    connectable(row) && !state.tabs.some(tab => tab.device === row.id));
   const sharing = online.filter(row => row.sharing);
-  const choices = sharing.length ? sharing : online;
+  const choices = (sharing.length ? sharing : online).sort(deviceOrder(connectable, false));
+  const shortcut = choices.length === 1 ? choices[0] :
+    choices.find(row => (row.favorite || row.lastConnected) && (accountShare(row) ||
+      (!row.unbound && row.canReturn && !row.needsPassword && !row.needsCode)));
   const slim = compact || choices.length > 0;
   const number = value.replace(/\s/g, '').replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10))
     .replace(/^(\d{3})[-－](\d{3})[-－](\d{3})$/, '$1$2$3');
   const validNumber = /^[1-9][0-9]{8}$/.test(number);
-  const known = !linkMode && validNumber && !state.stale && !reconnecting
+  const known = !linkMode && validNumber && !reconnecting
     ? state.devices.find(row => row.number === number && (row.unbound || row.enabled) && row.online && !row.connected)
     : undefined;
   const direct = accountShare(known);
@@ -101,17 +106,18 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
     requestAnimationFrame(() => pin.current?.focus());
   }
 
-  const quick = choices.length > 1 ? <Tap label="选择设备" onPress={devices} style={[ui.card, s.picker]}>
+  const quick = !shortcut && choices.length > 1 ? <Tap label="选择设备" onPress={devices} style={[ui.card, s.picker]}>
     <Text style={ui.title}>{choices.length} 台电脑{sharing.length ? '正在共享' : '在线'}</Text>
     <Text style={[ui.link, {marginLeft:'auto'}]}>选择设备</Text><ChevronRight size={16} color={blue}/>
-  </Tap> : choices[0] && <View style={s.quick}>
+  </Tap> : shortcut && <View style={s.quick}>
     <View style={s.quickHead}>
       <Text style={ui.title}>我的电脑</Text>
       <Tap label="全部设备" onPress={devices} style={{paddingHorizontal:4}}>
-        <Text style={ui.link}>全部设备</Text><ChevronRight size={16} color={blue}/>
+        <Text style={ui.link}>{choices.length > 1 ? '全部 ' + choices.length + ' 台' : '全部设备'}</Text>
+        <ChevronRight size={16} color={blue}/>
       </Tap>
     </View>
-    <Computer name={draft.trim()} quick row={choices[0]} stale={false} choose={choose}/>
+    <Computer name={draft.trim()} row={shortcut} stale={false} choose={choose}/>
   </View>;
   return <>
     <View style={[s.head, compact && s.shortHead]}>

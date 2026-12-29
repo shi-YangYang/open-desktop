@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,12 +32,19 @@ type deviceIdentity struct {
 // Keep the body compatible with relays that reject unknown JSON fields.
 // A lock is metadata, not a replacement for a device or approval proof.
 type devicePresence struct {
-	Proofs []map[string]string `json:"proofs"`
+	Proofs []deviceProof `json:"proofs"`
 	state  string
+}
+
+type deviceProof struct {
+	ID       string `json:"id"`
+	Token    string `json:"token"`
+	Approval string `json:"approval"`
 }
 
 type deviceAccess struct {
 	permission
+	owner    *Account
 	endpoint string
 	devices  []deviceIdentity
 }
@@ -44,6 +53,9 @@ func devicesKey(server string) string { return "devices-" + loginKey(server) }
 func (a *Account) directory() (deviceAccess, error) {
 	a.op.Lock()
 	defer a.op.Unlock()
+	return a.directoryLocked()
+}
+func (a *Account) directoryLocked() (deviceAccess, error) {
 	a.mu.Lock()
 	server := a.server
 	a.mu.Unlock()
@@ -51,7 +63,7 @@ func (a *Account) directory() (deviceAccess, error) {
 	if err != nil {
 		return deviceAccess{}, err
 	}
-	access := deviceAccess{permission: permit, endpoint: server}
+	access := deviceAccess{permission: permit, owner: a, endpoint: server}
 	if a.store == nil {
 		return access, noVault
 	}
@@ -61,7 +73,11 @@ func (a *Account) directory() (deviceAccess, error) {
 	}
 	return access, nil
 }
-func (a *Account) saveDevice(d deviceAccess, entry deviceIdentity, remove bool) error {
+
+// Reconcile against the latest vault contents, not the snapshot sent to
+// presence. A concurrent bind must survive an older response. Up to sixteen
+// removals still take a single write to each vault item.
+func (a *Account) saveDevices(d deviceAccess, add *deviceIdentity, remove ...deviceIdentity) error {
 	a.op.Lock()
 	defer a.op.Unlock()
 	if d.ctx.Err() != nil || a.store == nil {
@@ -72,18 +88,26 @@ func (a *Account) saveDevice(d deviceAccess, entry deviceIdentity, remove bool) 
 	if raw := a.store.ReadLogin(key); raw != "" && json.Unmarshal([]byte(raw), &list) != nil {
 		return noVault
 	}
-	for i, v := range list {
-		if v.ID == entry.ID {
-			if remove {
-				list = append(list[:i], list[i+1:]...)
-			} else {
+	var removed []string
+	if add != nil {
+		for _, v := range list {
+			if v.ID == add.ID {
 				return noDevice
 			}
-			break
 		}
-	}
-	if !remove {
-		list = append(list, entry)
+		list = append(list, *add)
+	} else {
+		// Match the original credentials too, in case the ID was rebound.
+		list = slices.DeleteFunc(list, func(v deviceIdentity) bool {
+			if !slices.Contains(remove, v) {
+				return false
+			}
+			removed = append(removed, v.ID)
+			return true
+		})
+		if len(removed) == 0 {
+			return nil
+		}
 	}
 	if len(list) > 16 {
 		return errors.New("本机最多绑定 16 台设备，请先解除旧绑定")
@@ -99,6 +123,25 @@ func (a *Account) saveDevice(d deviceAccess, entry deviceIdentity, remove bool) 
 	a.store.WriteLogin(key, want)
 	if a.store.ReadLogin(key) != want {
 		return noVault
+	}
+	book := a.bookLocked(d.endpoint)
+	if add != nil {
+		// The initial binding is established only on an already live link.
+		if book != nil {
+			_ = a.setNoteLocked(book, add.ID, deviceNote{LastConnected: time.Now().Unix()})
+		}
+		return nil
+	}
+	var notes map[string]deviceNote
+	if book != nil {
+		notes = maps.Clone(book.notes)
+	}
+	for _, id := range removed {
+		delete(notes, id)
+		a.clearApproval(id)
+	}
+	if book != nil && len(notes) != len(book.notes) {
+		_ = a.saveBookLocked(book, notes)
 	}
 	return nil
 }
@@ -154,7 +197,7 @@ func (a *Account) BindDisplay(l *Link, name, display string) error {
 	if ack.ID != entry.ID {
 		return invalidResponse
 	}
-	if err = a.saveDevice(d, entry, false); err != nil {
+	if err = a.saveDevices(d, &entry); err != nil {
 		_ = enroll(d.ctx, d.endpoint, "unbind", entry.Token, d.token, map[string]string{"id": entry.ID}, nil)
 		return err
 	}
@@ -177,16 +220,17 @@ func (a *Account) Devices() (string, error) {
 		return "[]", nil
 	}
 	cycle := a.desktopCycle
-	presence := devicePresence{state: a.desktopState}
-	for _, v := range d.devices {
-		proof := ""
-		if presence.state != devicepolicy.DesktopLocked {
-			proof = a.validApproval(v.ID).proof
+	presence := devicePresence{state: a.desktopState, Proofs: make([]deviceProof, len(d.devices))}
+	for i, v := range d.devices {
+		proof := deviceProof{ID: v.ID, Token: v.Token}
+		if v.Role == "host" && presence.state != devicepolicy.DesktopLocked {
+			proof.Approval = a.validApproval(v.ID).proof
 		}
-		presence.Proofs = append(presence.Proofs, map[string]string{"id": v.ID, "token": v.Token, "approval": proof})
+		presence.Proofs[i] = proof
 	}
 	a.mu.Unlock()
 	type deviceRow struct {
+		deviceNote
 		AccountJoin   bool                `json:"accountJoin,omitempty"`
 		NeedsPassword bool                `json:"needsPassword,omitempty"`
 		OnlineSince   int64               `json:"onlineSince,omitempty"`
@@ -213,6 +257,24 @@ func (a *Account) Devices() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A missing body (204) or null is not an authoritative empty list.
+	// Never erase bindings on a malformed or interrupted response.
+	if rows == nil {
+		return "", invalidResponse
+	}
+	if d.ctx.Err() != nil {
+		return "", loginRequired
+	}
+	var notes map[string]deviceNote
+	if len(d.devices) != 0 {
+		a.op.Lock()
+		if d.ctx.Err() == nil && a.store != nil {
+			if book := a.bookLocked(d.endpoint); book != nil {
+				notes = book.notes
+			}
+		}
+		a.op.Unlock()
+	}
 	seen := map[string]bool{}
 	for i, v := range rows {
 		if v.Role == "share" {
@@ -230,6 +292,7 @@ func (a *Account) Devices() (string, error) {
 		if err != nil || v.Role != own.Role || seen[v.ID] {
 			return "", invalidResponse
 		}
+		rows[i].deviceNote = notes[v.ID]
 		if v.Number != "" && !paircode.Number(v.Number) {
 			return "", invalidResponse
 		}
@@ -259,27 +322,33 @@ func (a *Account) Devices() (string, error) {
 		a.desktopState = ""
 	}
 	blocked := cycle != a.desktopCycle || a.desktopState != "" || presence.state == devicepolicy.DesktopLocked
-	a.mu.Unlock()
+	// Apply the same lock/approval snapshot to the whole list. Only a
+	// host can have a local grant to compare against the relay's expiry.
 	for i, v := range rows {
-		if blocked && v.Role == "host" {
+		rows[i].TrustedUntil, rows[i].Renewable = 0, false
+		if v.Role != "host" {
+			continue
+		}
+		if blocked {
 			rows[i].Request, rows[i].Verified = "", false
+		} else if v.TrustedUntil > time.Now().Unix() {
+			if arm := a.validApproval(v.ID); arm.proof != "" {
+				rows[i].TrustedUntil = min(v.TrustedUntil, arm.until.Unix())
+				rows[i].Renewable = arm.renewable
+			}
 		}
-		arm := a.approvalFor(v.ID)
-		if v.Role != "host" || arm.proof == "" || v.TrustedUntil <= time.Now().Unix() {
-			rows[i].TrustedUntil = 0
-		} else {
-			rows[i].TrustedUntil = min(v.TrustedUntil, arm.until.Unix())
-			rows[i].Renewable = arm.renewable
-		}
-		if v.Role == "host" {
-			rows[i].CanReturn = rows[i].TrustedUntil > 0
-		}
+		rows[i].CanReturn = rows[i].TrustedUntil > 0
 	}
+	a.mu.Unlock()
+	var missing []deviceIdentity
 	for _, v := range d.devices {
 		if !seen[v.ID] {
-			if err = a.saveDevice(d, v, true); err != nil {
-				return "", err
-			}
+			missing = append(missing, v)
+		}
+	}
+	if len(missing) != 0 {
+		if err = a.saveDevices(d, nil, missing...); err != nil {
+			return "", err
 		}
 	}
 	if len(rows) == 0 {
@@ -302,7 +371,7 @@ func (a *Account) ForgetDevice(id string) error {
 	if err != nil && !errors.Is(err, expired) {
 		return err
 	}
-	return a.saveDevice(d, v, true)
+	return a.saveDevices(d, nil, v)
 }
 
 func (d deviceAccess) join(v deviceIdentity, g grant, request string, renewal *approvalRenewal) (*Link, error) {
@@ -323,7 +392,10 @@ func (d deviceAccess) join(v deviceIdentity, g grant, request string, renewal *a
 	if v.Display != "" {
 		g.display = v.Display
 	}
-	return d.protect(startRole(d.endpoint, g, [32]byte(key), nil, v.Role == "host", renewal)), nil
+	owner, ctx, id := d.owner, d.ctx, v.ID
+	return d.protect(startRole(d.endpoint, g, [32]byte(key), nil, v.Role == "host", renewal, func(at time.Time) {
+		owner.rememberConnection(ctx, id, at)
+	})), nil
 }
 
 func (a *Account) AnswerDevice(id, request string, allow bool) (*Link, error) {

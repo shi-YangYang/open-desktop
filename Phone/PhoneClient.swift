@@ -139,7 +139,13 @@ final class PhoneClient: ObservableObject {
             "error":account.message, "canScan":Scanner.supported
         ]
         if account.ready {
-            data["tabs"] = sessionList.map { ["id":$0.id, "title":$0.label] }
+            data["tabs"] = sessionList.map { tab in
+                let id = tab.viewer.deviceID
+                if let row = directory.rows.first(where: { $0.role == "viewer" && $0.id == id }) {
+                    tab.title = row.name
+                }
+                return ["id":tab.id, "title":tab.label, "device":id]
+            }
             if let tab = selected {
                 var snapshot = tab.describe()
                 snapshot["landscape"] = landscape
@@ -147,8 +153,9 @@ final class PhoneClient: ObservableObject {
                 snapshot["fill"] = landscape && tab.fill
                 data["session"] = snapshot
             }
-            data["devices"] = directory.rows.filter { !$0.localHost }.map { row -> [String:Any] in
-                ["id":row.id, "name":row.name, "number":row.number ?? "", "enabled":row.rights.enabled, "online":row.online,
+            data["devices"] = (selected == nil ? directory.rows.filter { !$0.localHost } : []).map { row -> [String:Any] in
+                ["id":row.id, "name":row.host, "number":row.number ?? "", "enabled":row.rights.enabled, "online":row.online,
+                 "alias":row.alias ?? "", "group":row.group ?? "", "favorite":row.favorite == true, "lastConnected":row.lastConnected ?? 0,
                  "connected":row.connected == true, "control":row.rights.control, "hostLocked":row.hostLocked == true,
                  "needsCode":row.needsCode == true, "canReturn":row.returning,
                  "sharing":row.sharing == true, "unbound":row.role == "share",
@@ -230,9 +237,10 @@ final class PhoneClient: ObservableObject {
             connect(data[number.isEmpty ? "link" : "password"] as? String ?? "", number:number)
         case "update": checkVersion()
         case "autoUpdate": defaults.set(on ? account.server : "", forKey:updateKey)
-        case "join", "disconnect", "forget":
+        case "join", "disconnect", "forget", "edit":
             guard let row = directory.rows.first(where: { $0.role == "viewer" && $0.id == id }) else { return }
-            if op == "disconnect" { directory.change("disconnect",row) }
+            if op == "edit" { directory.change("edit",row,payload:raw) }
+            else if op == "disconnect" { directory.change("disconnect",row) }
             else if op == "forget" { removal = row }
             else if row.online, row.rights.enabled, row.connected != true, row.hostLocked != true, directory.message.isEmpty {
                 if row.needsPassword == true { connect(data["password"] as? String ?? "",device:row) }
@@ -285,6 +293,10 @@ final class PhoneClient: ObservableObject {
 
     private func connect(_ input: String, device: DeviceRow? = nil, number: String = "") {
         guard account.ready, selected == nil, UIApplication.shared.applicationState != .background else { return }
+        if let device, let tab = sessionList.first(where: { $0.viewer.deviceID == device.id }) {
+            select(tab)
+            return
+        }
         guard sessionList.count < 6 else { message = "最多同时连接 6 台设备。"; changed(); return }
         message = ""
         serial += 1

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Account, Action } from './Account'
-import { command } from './native'
+import { command, commandText } from './native'
 
 export interface Snapshot {
   account: Account
@@ -33,6 +33,7 @@ export function useSession() {
   const pending = useRef<AbortController | null>(null)
   const changing = useRef(false)
   const retryServer = useRef('')
+  const previous = useRef('')
 
   const refresh = useCallback(async () => {
     if (changing.current) return
@@ -41,9 +42,14 @@ export function useSession() {
     const timer = setTimeout(() => request.abort(), 5000)
     const started = Date.now()
     try {
-      const data = await command<Snapshot>('status', undefined, request.signal)
+      const raw = await commandText('status', undefined, request.signal)
       if (request !== pending.current || changing.current) return
       setOffline(false)
+      // Keep the native health check, but don't rebuild an idle workspace
+      // (including every device and tab) for an identical snapshot.
+      if (previous.current === raw) return
+      const data: Snapshot = JSON.parse(raw)
+      previous.current = raw
       // Keep one-shot action errors until the next action or login transition.
       setAccount(last => last?.phase !== data.account.phase || data.account.phase === 'ready' || data.account.error
         ? data.account : last)
@@ -63,6 +69,7 @@ export function useSession() {
   const action: Action = useCallback(async (op, value = '') => {
     if (changing.current) return
     pending.current?.abort()
+    previous.current = ''
     changing.current = true
     retryServer.current = ''
     setBusy(true)

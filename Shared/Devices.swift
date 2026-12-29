@@ -35,6 +35,9 @@ struct DeviceRow: Identifiable, Decodable, Equatable, Sendable {
         let enabled, control, sound, clipboard, files, unattended: Bool
     }
     let id, role, host, viewer: String
+    let alias, group: String?
+    let favorite: Bool?
+    let lastConnected: Int64?
     let number: String?
     let hostOnline, viewerOnline: Bool
     let rights: Rights
@@ -45,7 +48,7 @@ struct DeviceRow: Identifiable, Decodable, Equatable, Sendable {
     let renewable: Bool?
     let needsCode, canReturn, verified, connected, hostLocked, sharing: Bool?
     var localHost: Bool { role == "host" }
-    var name: String { localHost ? viewer : host }
+    var name: String { alias ?? (localHost ? viewer : host) }
     var online: Bool { localHost ? viewerOnline : hostOnline }
     var expiry: Date { Date(timeIntervalSince1970:TimeInterval(trustedUntil ?? 0)) }
     var trusted: Bool { localHost && expiry > Date() && rights.enabled && rights.unattended }
@@ -145,9 +148,9 @@ final class DeviceDirectory: ObservableObject {
         }
     }
 
-    private static nonisolated func send(_ op:String, _ row:DeviceRow) async throws {
+    private static nonisolated func send(_ op:String, _ row:DeviceRow, payload:String? = nil) async throws {
         try await Task.detached(priority:.userInitiated) {
-            let raw = op.withCString { action in row.id.withCString { key in (row.request ?? "").withCString { request in
+            let raw = op.withCString { action in row.id.withCString { key in (payload ?? row.request ?? "").withCString { request in
                 SparkManageDevice(UnsafeMutablePointer(mutating:action),UnsafeMutablePointer(mutating:key),
                                   UnsafeMutablePointer(mutating:request))
             }}}
@@ -155,7 +158,7 @@ final class DeviceDirectory: ObservableObject {
         }.value
     }
 
-    func change(_ op:String, _ row:DeviceRow) {
+    func change(_ op:String, _ row:DeviceRow, payload:String? = nil) {
         guard !busy else {return}
         busy = true
         revision += 1
@@ -164,9 +167,9 @@ final class DeviceDirectory: ObservableObject {
             defer {busy = false}
             do {
                 guard stamp == generation else {return}
-                try await Self.send(op,row)
+                try await Self.send(op,row,payload:payload)
                 if stamp == generation {await refresh()}
-            } catch { message = error.localizedDescription }
+            } catch { if stamp == generation { message = error.localizedDescription } }
         }
     }
 

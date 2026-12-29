@@ -26,7 +26,9 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
   const [name, setName] = useState(readName)
   const [display, setDisplay] = useState<ComponentProps<typeof Sharing>['display']>()
   const [update, setUpdate] = useState(false)
-  const [devices, setDevices] = useState<Device[]>([])
+  const [{ rows, stale }, setDevices] = useState<{ rows: Device[]; stale: boolean }>({ rows: [], stale: false })
+  const [sessions, setSessions] = useState<ReadonlyMap<string, number>>(new Map())
+  const [checking, setChecking] = useState<string>()
   const [waiting, setWaiting] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -76,14 +78,15 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
       <div className="brand" aria-label="Open Desktop"><span>Open Desktop</span></div>
     </aside>
     <main>
-      <Devices ref={directory} rows={devices} setRows={setDevices} visible={page === 'device'} locked={locked && !snapshot?.link} canView={canOpen && viewers < 6} waiting={setWaiting}
+      <Devices ref={directory} rows={rows} stale={stale} update={setDevices} visible={page === 'device'} locked={locked && !snapshot?.link} canView={canOpen && viewers < 6} waiting={setWaiting}
+        checking={checking} setChecking={setChecking} sessions={sessions} resumeTab={tab => control.current?.resume(tab)}
         local={{ name: localName, retrying: account.retrying || offline, sharing: active }}
         home={home} refresh={refresh} choose={number => control.current?.choose(number)} open={(request, title) => control.current?.open(request, title)} />
       <div id="home" hidden={page !== 'home'}>
         <Sharing data={snapshot} signedIn={!!account.authenticated} server={account.server} offline={offline} computer={computer} display={display}
           refresh={refresh} pinned={boot.pinned} starting={starting} setStarting={setStarting} />
-        <Control ref={control} devices={devices} computer={computer} enabled={enabled} visible={enabled && page === 'home'}
-          canOpen={canOpen} home={home} chooseShare={id => id ? directory.current?.connect(id) : select('device')} refresh={refresh} />
+        <Control ref={control} devices={stale || account.retrying || offline ? [] : rows} computer={computer} enabled={enabled} visible={enabled && page === 'home'}
+          checking={checking} canOpen={canOpen} home={home} setSessions={setSessions} chooseShare={id => id ? directory.current?.connect(id) : select('device')} refresh={refresh} />
       </div>
       <section id="settings" aria-labelledby="settings-tab" hidden={page !== 'settings'}>
         {boot.platform === 'windows' && <Displays visible={page === 'settings'} value={display?.id ?? ''} select={setDisplay} />}

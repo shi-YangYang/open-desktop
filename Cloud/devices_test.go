@@ -216,15 +216,24 @@ func TestRememberedDeviceApproval(t *testing.T) {
 		t.Fatal("admin device summary")
 	}
 	for _, vault := range []testLoginStore{f.hv, f.vv} {
-		for _, raw := range vault {
-			var saved []struct{ Token, Secret string }
-			if json.Unmarshal([]byte(raw), &saved) != nil || len(saved) != 1 {
-				t.Fatal("expected secure vault entry")
+		var notes, binding string
+		for key, raw := range vault {
+			if strings.HasPrefix(key, "devices-notes-") {
+				notes = raw
+			} else {
+				binding = raw
 			}
-			for _, s := range []string{saved[0].Token, saved[0].Secret} {
-				if len(s) != 43 || strings.Contains(string(disk), s) || strings.Contains(admin, s) {
-					t.Fatal("stored plaintext proof or device key")
-				}
+		}
+		if !strings.Contains(notes, f.device) || len(vault) != 2 {
+			t.Fatal("expected separate binding and local directory records")
+		}
+		var saved []struct{ Token, Secret string }
+		if json.Unmarshal([]byte(binding), &saved) != nil || len(saved) != 1 {
+			t.Fatal("expected secure vault entry")
+		}
+		for _, s := range []string{saved[0].Token, saved[0].Secret} {
+			if len(s) != 43 || strings.Contains(string(disk), s) || strings.Contains(admin, s) || strings.Contains(notes, s) {
+				t.Fatal("stored plaintext proof or device key")
 			}
 		}
 	}
@@ -308,6 +317,47 @@ func TestRememberedDeviceApproval(t *testing.T) {
 		if p.binding == f.device {
 			t.Fatal("room survived revoke")
 		}
+	}
+}
+
+func TestLocalDeviceBook(t *testing.T) {
+	f := pairDevices(t)
+	var rows []struct {
+		Alias, Host, Group string
+		Favorite           bool
+		LastConnected      int64
+	}
+	if err := f.viewer.EditDevice("share:123456789", "临时", "", true); err == nil {
+		t.Fatal("temporary discovery accepted")
+	}
+	if err := f.viewer.EditDevice(f.device, "家中\n电脑", "", false); err == nil {
+		t.Fatal("multiline alias accepted")
+	}
+	if err := f.viewer.EditDevice(f.device, "  家中电脑 ", "  私人 ", true); err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.host.Devices()
+	admin := string(f.admin.do("GET", "/v1/admin/devices", "", nil, 200))
+	if err != nil || strings.Contains(other+admin, "家中电脑") || strings.Contains(other+admin, "私人") {
+		t.Fatal("local preferences leaked", err)
+	}
+	reopened := session.NewAccount()
+	defer reopened.Close()
+	reopened.SetLoginStore(f.vv)
+	reopened.Action("connect", f.srv.URL)
+	raw, err := reopened.Devices()
+	if err != nil || json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 1 {
+		t.Fatal("reopen directory", err)
+	}
+	row := rows[0]
+	if row.Alias != "家中电脑" || row.Group != "私人" || !row.Favorite || row.LastConnected == 0 || row.Host != "工作室" {
+		t.Fatal("missing preferences or overwritten device name", row)
+	}
+	if err = reopened.ForgetDevice(f.device); err != nil || len(f.vv) != 0 {
+		t.Fatal("unbinding left local device metadata behind", err)
+	}
+	if err = reopened.EditDevice(f.device, "已解绑", "", true); err == nil {
+		t.Fatal("edited a removed binding")
 	}
 }
 func TestClosedApprovalDoesNotBlockNewRequest(t *testing.T) {

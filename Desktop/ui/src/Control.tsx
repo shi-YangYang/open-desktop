@@ -2,10 +2,11 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type
 import { Confirmation, invalidMessage, message } from '@ui'
 import type { Computer } from './Sharing'
 import { Viewer, type ViewerRequest } from './viewer/Viewer'
-import { accountShare, sharing, type Device } from './Devices'
+import { deviceOrder } from '../../../Shared/Directory'
+import { accountShare, nameOf, quickShare, sharing, type Device } from './Devices'
 
-export type ControlHandle = { choose: (number: string) => void; open: (request: ViewerRequest, title?: string) => void }
-type Tab = { id: number; view: Viewer; title: string; alias: string }
+export type ControlHandle = { choose: (number: string) => void; open: (request: ViewerRequest, title?: string) => void; resume: (id: number) => void }
+type Tab = { id: number; view: Viewer; title: string; alias: string; binding?: string }
 type Props = {
   ref: Ref<ControlHandle>
   computer: Computer
@@ -13,14 +14,16 @@ type Props = {
   enabled: boolean
   visible: boolean
   canOpen: boolean
+  checking?: string
   home: () => void
+  setSessions: (sessions: ReadonlyMap<string, number>) => void
   chooseShare: (id?: string) => void
   refresh: () => Promise<void>
 }
 
 // Keep the high-rate canvas and input loop outside the React commit cycle.
 // Tabs own the lifetime of the viewer; background sessions pause their video.
-export function Control({ ref, computer, devices, enabled, visible, canOpen, home, chooseShare, refresh }: Props) {
+export function Control({ ref, computer, devices, enabled, visible, canOpen, checking, home, setSessions, chooseShare, refresh }: Props) {
   const sequence = useRef(0)
   const tabList = useRef<HTMLDivElement>(null)
   const linkField = useRef<HTMLInputElement>(null)
@@ -29,19 +32,25 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
   const number = destination.replace(/\s/g, '').replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10))
     .replace(/^(\d{3})[-－](\d{3})[-－](\d{3})$/, '$1$2$3')
   const linkMode = /[^0-9－-]/.test(number)
-  const shares = devices.filter(sharing)
-  const single = shares.length === 1 && shares[0] && accountShare(shares[0]) ? shares[0] : undefined
+  const [tabs, setTabs] = useState<Tab[]>([])
+  const shares = devices.filter(d => sharing(d) && !tabs.some(tab => tab.binding === d.id)).sort(deviceOrder(sharing, false))
+  const shortcut = shares.find(d => quickShare(d) && (shares.length === 1 || d.favorite || d.lastConnected))
   const known = number ? devices.find(d => d.role !== 'host' && d.number === number &&
     (d.role === 'share' || d.rights.enabled) && d.hostOnline && !d.connected) : undefined
   const direct = known && accountShare(known)
   const hostLocked = known?.hostLocked
   const returning = known?.canReturn && !known.needsCode && !known.needsPassword && !hostLocked ? known : undefined
   const surfaces = useRef<HTMLDivElement>(null)
-  const [tabs, setTabs] = useState<Tab[]>([])
   const [active, setActive] = useState<number>()
   const [clipboard, setClipboard] = useState<Viewer>()
   const viewers = useRef(new Map<number, { view: Viewer; peer?: string }>())
   const alive = useRef(true)
+
+  useLayoutEffect(() => {
+    const sessions = new Map<string, number>()
+    for (const tab of tabs) if (tab.binding) sessions.set(tab.binding, tab.id)
+    setSessions(sessions)
+  }, [tabs, setSessions])
 
   useEffect(() => {
     if (!enabled) {
@@ -71,7 +80,10 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     home()
     if (passwordField.current) passwordField.current.value = ''
     if (linkMode) setDestination('')
-    const peer = 'device' in request ? 'device:' + request.device : 'number' in request ? 'number:' + request.number : undefined
+    const binding = 'device' in request ? request.device : undefined
+    const peer = binding ? 'device:' + binding : 'number' in request ? 'number:' + request.number : undefined
+    const existing = binding && tabs.find(tab => tab.binding === binding && !tab.view.closed)
+    if (existing) { setActive(existing.id); return }
     if (peer) {
       for (const [id, entry] of viewers.current) {
         if (entry.peer === peer && !entry.view.closed) { setActive(id); return }
@@ -94,9 +106,13 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
         if (reason) message.info(original + ' · ' + reason)
         void refresh()
       }, setClipboard)
+      if (!binding) view.onConnected = device => {
+        // Pairing with a link or number only establishes an ID once connected.
+        view.onConnected = undefined
+        if (!view.closed) setTabs(last => last.map(tab => tab.id === id ? { ...tab, binding: device } : tab))
+      }
       const editor: HTMLDialogElement = view.editor
       const field = editor.querySelector('input')!
-      editor.querySelector('bdi')!.textContent = original
       editor.querySelector<HTMLButtonElement>('button[type=button]')!.onclick = () => editor.close()
       editor.querySelector('form')!.onsubmit = event => {
         event.preventDefault()
@@ -106,7 +122,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
         editor.close()
       }
       viewers.current.set(id, { view, peer })
-      setTabs(last => [...last, { id, view, title: original, alias: '' }])
+      setTabs(last => [...last, { id, view, title: original, alias: '', binding }])
       setActive(id)
       void refresh()
     } catch {
@@ -116,6 +132,12 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
   }
   useImperativeHandle(ref, () => ({
     open,
+    resume(id) {
+      const entry = viewers.current.get(id)
+      if (!enabled || !entry || entry.view.closed) return
+      home()
+      setActive(id)
+    },
     choose(number) {
       if (!canOpen) return
       setActive(undefined)
@@ -126,10 +148,11 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     },
   }))
 
-  function rename({ view, alias, id }: Tab) {
+  function rename({ view, alias, id }: Tab, name: string) {
     if (active !== id || view.closed || view.backgrounded) return
     view.releaseKeys?.()
     const editor: HTMLDialogElement = view.editor
+    editor.querySelector('bdi')!.textContent = name
     const input = editor.querySelector('input')!
     input.value = alias
     editor.showModal()
@@ -139,10 +162,12 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
   return <section id="control" hidden={!enabled} aria-label="控制其他设备">
     <div id="view-tabs" aria-label="设备标签" ref={tabList} hidden={!tabs.length}>
       {tabs.map(tab => {
-        const title = tab.alias ? tab.alias + ' · ' + tab.title : tab.title
+        const device = devices.find(d => d.role === 'viewer' && d.id === tab.binding)
+        const name = device ? nameOf(device) : tab.title
+        const title = tab.alias ? tab.alias + ' · ' + name : name
         return <div className="tab" key={tab.id} aria-current={active === tab.id ? 'page' : undefined}>
-          <button className="tab-label" title={title} onClick={() => setActive(tab.id)}>{tab.alias || tab.title}</button>
-          <button className="rename" title="标签备注 · 仅本次连接" aria-label={'备注 ' + title} aria-haspopup="dialog" onClick={() => rename(tab)}>✎</button>
+          <button className="tab-label" title={title} onClick={() => setActive(tab.id)}>{tab.alias || name}</button>
+          <button className="rename" title="标签备注 · 仅本次连接" aria-label={'备注 ' + title} aria-haspopup="dialog" onClick={() => rename(tab, name)}>✎</button>
           <button className="dismiss" aria-label={'结束本次远控 ' + title} onClick={() => tab.view.close()}>×</button>
         </div>
       })}
@@ -153,7 +178,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     </div>
     <form id="control-launch" hidden={active !== undefined} onSubmit={event => {
       event.preventDefault()
-      if (!canOpen || hostLocked || active !== undefined) return
+      if (checking || !canOpen || hostLocked || active !== undefined) return
       const bindName = computer.name.trim() || computer.placeholder
       if (linkMode) {
         if (!destination.trim().startsWith('spark-sharkode://')) {
@@ -170,11 +195,11 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
       }
       const password = passwordField.current?.value ?? ''
       if (direct) {
-        if (known.role === 'share') open({ number, password: '', bindName }, known.host)
-        else open({ device: known.id }, known.host)
-      } else if (!password && returning) open({ device: returning.id }, returning.host)
+        if (known.role === 'share') open({ number, password: '', bindName }, nameOf(known))
+        else open({ device: known.id }, nameOf(known))
+      } else if (!password && returning) open({ device: returning.id }, nameOf(returning))
       else if (/^[0-9]{4,8}$/.test(password)) {
-        if (known?.needsPassword) open({ device: known.id, code: password }, known.host)
+        if (known?.needsPassword) open({ device: known.id, code: password }, nameOf(known))
         else open({ number, password, bindName }, number)
       } else {
         passwordField.current?.focus()
@@ -183,11 +208,16 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
     }}>
       <header className="launch-heading">
         <h2>控制其他设备</h2>
-        {shares.length > 0 && canOpen && <button type="button" className="text" id="choose-share"
-          title={single?.host} onClick={() => chooseShare(single?.id)}>
-          <span>{single ? '连接 ' + single.host : shares.length + ' 台电脑正在共享'}</span>
-          <svg className="icon" aria-hidden><use href="#arrow" /></svg>
-        </button>}
+        {shares.length > 0 && canOpen && <div className="share-shortcuts">
+          {shortcut && <button type="button" className="text" id="quick-share" disabled={!!checking} aria-busy={!!checking}
+            title={nameOf(shortcut)} onClick={() => chooseShare(shortcut.id)}>
+            <span>{checking ? '正在连接…' : '连接 ' + nameOf(shortcut)}</span>
+          </button>}
+          {(!shortcut || shares.length > 1) && <button type="button" className="text" id="choose-share" onClick={() => chooseShare()}>
+            <span>{shortcut ? '全部 ' + shares.length + ' 台' : shares.length + ' 台电脑正在共享'}</span>
+            <svg className="icon" aria-hidden><use href="#arrow" /></svg>
+          </button>}
+        </div>}
       </header>
       <label className="new-view-name">本机名称
         <input id="viewer-name" maxLength={32} autoComplete="off" placeholder={computer.placeholder} value={computer.name}
@@ -210,7 +240,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, hom
               disabled={hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '连接密码'} autoComplete="off" />
           </div>}
         </div>
-        <button id="connect-peer" disabled={!canOpen || hostLocked}>{hostLocked ? '等待解锁' : '连接'}<svg className="icon" aria-hidden><use href="#arrow" /></svg></button>
+        <button id="connect-peer" disabled={!!checking || !canOpen || hostLocked}>{hostLocked ? '等待解锁' : '连接'}<svg className="icon" aria-hidden><use href="#arrow" /></svg></button>
       </div>
     </form>
     <div id="viewers" ref={surfaces} />

@@ -21,8 +21,8 @@ final class RemoteTab {
     private final ClientWorkspace workspace;
     final String title;
     String alias="";
-    String tabName(){return alias.isEmpty()?title:alias;}
-    String tabDetail(){return alias.isEmpty()?title:alias+" · "+title;}
+    String tabName(){return alias.isEmpty()?workspace.devices.title(binding(),title):alias;}
+    String tabDetail(){return alias.isEmpty()?tabName():alias+" · "+title;}
     final String device;
     private String pairedRow;
     boolean disconnectRequested;
@@ -232,8 +232,8 @@ final class RemoteTab {
             +(viewport.scale()>1?" · "+Math.round(viewport.scale()*100)+"%":""));
     }
 
-    boolean matchesRow(String id){
-        return id.equals(device)||id.equals(pairedRow);
+    String binding(){
+        return device.isEmpty()?pairedRow:device;
     }
     void open(String text,String name,String number){
         int epoch=++generation;

@@ -5,7 +5,7 @@ import SwiftUI
 final class PhoneSession: ObservableObject, Identifiable {
     let id = UUID().uuidString
     let viewer = Viewer()
-    let title: String
+    var title: String
     var alias = ""
     var label: String { alias.isEmpty ? title : alias }
     @Published var focused = false

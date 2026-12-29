@@ -70,10 +70,10 @@ func start(endpoint string, g grant, key [32]byte, invite string) *Link {
 	if invite != "" {
 		offer = &invitation{value: invite}
 	}
-	return startRole(endpoint, g, key, offer, offer != nil, nil)
+	return startRole(endpoint, g, key, offer, offer != nil, nil, nil)
 }
 
-func startRole(endpoint string, g grant, key [32]byte, invite *invitation, host bool, renewal *approvalRenewal) *Link {
+func startRole(endpoint string, g grant, key [32]byte, invite *invitation, host bool, renewal *approvalRenewal, joined func(time.Time)) *Link {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &Link{client: sessionClient(), dialer: websocket.DefaultDialer, ctx: ctx, cancel: cancel, endpoint: endpoint, grant: g, key: key, host: host, events: make(chan *Event, 8)}
 	if host {
@@ -89,7 +89,7 @@ func startRole(endpoint string, g grant, key [32]byte, invite *invitation, host 
 		}
 		l.invite.Store(invite)
 	}
-	go l.run()
+	go l.run(joined)
 	return l
 }
 
@@ -157,7 +157,7 @@ const connectWindow = 5 * time.Minute
 // rotation. A local stop, account expiry or administrator cancellation wins.
 func (l *Link) Reoffer() bool { return l.ctx.Err() == nil && l.reoffer.Load() }
 
-func (l *Link) run() {
+func (l *Link) run(joined func(time.Time)) {
 	defer close(l.events)
 	defer l.invite.Store(nil)
 	wait, offline := l.invite.Load() != nil, false
@@ -196,6 +196,10 @@ func (l *Link) run() {
 				}
 				offline = false
 				connected = true
+				if joined != nil {
+					go joined(time.Now())
+					joined = nil
+				}
 				l.emit(&Event{Kind: "connected"})
 				started := time.Now()
 				err = c.serve()

@@ -130,6 +130,13 @@ func (p *panel) viewerRoutes(mux *http.ServeMux, origin, route string) {
 			event := l.Next()
 			if event != nil {
 				switch event.Kind {
+				case "connected":
+					// Identify this local tab by its binding, not a rotating
+					// number or a possibly duplicated display name.
+					event.Body = request.Device
+					if event.Body == "" {
+						event.Body = l.PairingID()
+					}
 				case "locked", "offline", "ended":
 					canClip.Store(false)
 					p.clip.disable(l)

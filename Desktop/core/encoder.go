@@ -73,10 +73,9 @@ func (b *encoderBridge) encode(ctx context.Context, p *pixelCache, fps, bitrate 
 	if key {
 		head[0] = 1
 	}
-	payload := p.bgra
-	if b.ref != 0 && p.rows.base == b.ref && len(p.rows.patch) > 0 {
+	payload, patch := p.encoderInput(b.ref)
+	if patch {
 		head[1] = 1
-		payload = p.rows.patch
 	}
 	b.ref = 0
 	binary.BigEndian.PutUint16(head[2:], uint16(p.width))

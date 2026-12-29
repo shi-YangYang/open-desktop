@@ -20,6 +20,7 @@ func (a *Account) SetLoginStore(store LoginStore) {
 	a.op.Lock()
 	defer a.op.Unlock()
 	a.store = store
+	a.book = deviceBook{}
 }
 
 // Close stops this instance and its remote links. Unlike explicit logout,
@@ -31,6 +32,7 @@ func (a *Account) Close() {
 	defer a.mu.Unlock()
 	a.reset("")
 	a.store = nil
+	a.book = deviceBook{}
 }
 
 func loginKey(origin string) string {

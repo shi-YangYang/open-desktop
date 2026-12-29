@@ -1,2 +1,5 @@
+const path = require('node:path');
 const {getDefaultConfig} = require('@react-native/metro-config');
-module.exports = getDefaultConfig(__dirname);
+const config = getDefaultConfig(__dirname);
+config.watchFolders.push(path.resolve(__dirname, '../Shared/Directory'));
+module.exports = config;

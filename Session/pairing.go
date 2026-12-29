@@ -91,11 +91,20 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 	switch resp.StatusCode {
 	case 200:
 		if reply != nil {
-			limit := int64(4096)
 			if op == "presence" {
-				limit = 64 << 10
+				// The result can remove saved bindings. A valid prefix of a
+				// broken or oversized response is not a complete directory.
+				const limit = 64 << 10
+				raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+				if err != nil {
+					return err
+				}
+				if len(raw) > limit {
+					return invalidResponse
+				}
+				return json.Unmarshal(raw, reply)
 			}
-			return json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(reply)
+			return json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(reply)
 		}
 	case 204:
 	case 403:
@@ -215,7 +224,7 @@ func startInvitation(access permission, endpoint, host string, g grant, offer *i
 	invite := url.URL{Scheme: scheme, Host: host, RawQuery: url.Values{"device": {g.Device}, "claim": {g.Claim}}.Encode(), Fragment: encoding.EncodeToString(key[:])}
 	g.Claim = ""
 	offer.value = invite.String()
-	return access.protect(startRole(endpoint, g, key, offer, true, nil)), nil
+	return access.protect(startRole(endpoint, g, key, offer, true, nil, nil)), nil
 }
 
 func OpenViewer(link string) (*Link, error) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -144,6 +145,58 @@ type loginMemory map[string]string
 
 func (m loginMemory) ReadLogin(k string) string { return m[k] }
 func (m loginMemory) WriteLogin(k, v string)    { m[k] = v }
+
+func TestDeviceReconciliation(t *testing.T) {
+	var calls atomic.Int32
+	a := NewAccount()
+	defer a.Close()
+	store := loginMemory{}
+	a.SetLoginStore(store)
+	entry := func(id string) deviceIdentity {
+		return deviceIdentity{ID: id, Role: "viewer", Token: randomDeviceToken(), Secret: randomDeviceToken()}
+	}
+	late := entry("new")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusNoContent)
+		case 2:
+			fmt.Fprint(w, "null")
+		case 3:
+			fmt.Fprint(w, "[] []")
+		case 4:
+			fmt.Fprint(w, "[]", strings.Repeat(" ", 64<<10))
+		default:
+			// A new binding completes while presence for the old ones is in flight.
+			d, err := a.directory()
+			if err != nil || a.saveDevices(d, &late) != nil {
+				t.Error("concurrent bind failed")
+			}
+			fmt.Fprint(w, "[]")
+		}
+	}))
+	defer srv.Close()
+	defer func(before *http.Client) { httpClient = before }(httpClient)
+	httpClient = srv.Client()
+	a.server, a.phase, a.ctx, a.expires = srv.URL, "ready", context.Background(), time.Now().Add(time.Hour)
+	raw, _ := json.Marshal([]deviceIdentity{entry("first"), entry("second")})
+	store[devicesKey(srv.URL)] = string(raw)
+	if err := a.EditDevice("first", "工作室", "", true); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if _, err := a.Devices(); err == nil || store[devicesKey(srv.URL)] != string(raw) {
+			t.Fatal("invalid response erased local bindings")
+		}
+	}
+	if _, err := a.Devices(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := a.directory()
+	if err != nil || len(d.devices) != 1 || d.devices[0] != late || len(a.book.notes) != 1 || a.book.notes[late.ID].LastConnected == 0 {
+		t.Fatal("only the newly paired device and its note should remain")
+	}
+}
 
 func TestRestoreRequiresServer(t *testing.T) {
 	var status atomic.Int32

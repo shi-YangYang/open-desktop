@@ -21,6 +21,7 @@ final class Viewer: ObservableObject {
     lazy var touch = ScreenTouch { [weak self] in self?.send($0) }
     #endif
     @Published private(set) var binding = ""
+    private(set) var deviceID = ""
     let clipboard = ClipboardBridge()
     let files = FileBridge()
     private let player = RemoteAudioPlayer()
@@ -66,6 +67,7 @@ final class Viewer: ObservableObject {
         tabLabel.begin(device?.name ?? "")
         #endif
         active = true
+        deviceID = device?.id ?? ""
         status = device == nil ? "正在配对…" : "正在等待电脑响应，最多 45 秒…"
         error = ""
         task = Task {
@@ -82,6 +84,7 @@ final class Viewer: ObservableObject {
                     try Task.checkCancellation()
                     switch event.kind {
                     case "connected":
+                        if deviceID.isEmpty { deviceID = event.body }
                         canSuspend=false;suspended=false
                         online = true
                         error = ""
@@ -337,7 +340,7 @@ final class Viewer: ObservableObject {
         tabLabel.end()
         #endif
         active = false
-        binding = ""; readOnly = false; inputPaused = false
+        binding = ""; deviceID = ""; readOnly = false; inputPaused = false
         statistics = ""
         canTune = false
         online = false

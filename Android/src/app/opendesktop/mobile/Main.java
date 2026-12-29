@@ -111,8 +111,11 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
                     workspace.describe(state);
                     if(updates!=null)state.put("updates",updates.snapshot());
                     JSONArray sessions=new JSONArray();
-                    for(RemoteTab tab:tabs)
-                        sessions.put(new JSONObject().put("id",tab.id).put("title",tab.tabName()));
+                    for(RemoteTab tab:tabs){
+                        JSONObject item=new JSONObject().put("id",tab.id).put("title",tab.tabName());
+                        if(selected==null)item.put("device",tab.binding());
+                        sessions.put(item);
+                    }
                     state.put("tabs",sessions);
                     if(selected!=null)state.put("session",selected.snapshot());
                 }
@@ -171,8 +174,8 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
             if(number.isEmpty())connect(data.optString("link"));
             else open(data.optString("password"),"",workspace.bindingName(),number,number);
             break;
-        case "join":case "disconnect":case "forget":
-            workspace.devices.action(op,id,data.optString("password"));break;
+        case "join":case "disconnect":case "forget":case "edit":
+            workspace.devices.action(op,id,data);break;
         case "dismiss":workspace.message="";break;
         case "keep":workspace.setKeep(on);break;
         case "autoUpdate":if(updates!=null)updates.automatic(on);break;
@@ -259,11 +262,12 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
         open(text,"",workspace.bindingName(),"","");
     }
     void connectDevice(String id,String title,String pin){
-        for(RemoteTab tab:tabs)if(tab.device.equals(id)){select(tab);return;}
+        RemoteTab tab=tabForRow(id);
+        if(tab!=null){select(tab);return;}
         open(pin,id,"",title,"");
     }
     RemoteTab tabForRow(String id){
-        for(RemoteTab tab:tabs)if(tab.matchesRow(id))return tab;
+        for(RemoteTab tab:tabs)if(id.equals(tab.binding()))return tab;
         return null;
     }
     private void open(String text,String device,String name,String title,String number){
@@ -300,7 +304,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
     private void rename(RemoteTab tab){
         if(away||tabEditor!=null||!tabs.contains(tab))return;
         if(selected!=null)selected.releaseKeyboard();
-        EditText value=input(tab.title);
+        EditText value=input(workspace.devices.title(tab.binding(),tab.title));
         value.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});
         value.setText(tab.alias);value.selectAll();
         LinearLayout field=column();

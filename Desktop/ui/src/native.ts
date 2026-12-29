@@ -41,12 +41,16 @@ export async function desktop(path: string, options: RequestInit = {}): Promise<
   }
 }
 
-export async function command<T = void>(path: string, data?: object, signal?: AbortSignal): Promise<T> {
+export async function commandText(path: string, data?: object, signal?: AbortSignal) {
   const response = await desktop(path, data ? { method: 'POST', body: JSON.stringify(data), signal } : { signal })
   if (!response.ok) {
     const failure = await response.json().catch(() => null)
     throw new Error(failure?.error || '操作未完成，请稍后重试。')
   }
-  const text = await response.text()
+  return response.text()
+}
+
+export async function command<T = void>(path: string, data?: object, signal?: AbortSignal): Promise<T> {
+  const text = await commandText(path, data, signal)
   return (text ? JSON.parse(text) : undefined) as T
 }

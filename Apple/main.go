@@ -13,6 +13,7 @@ typedef struct { int bitrate; int wantsFrame; int keyframe; } SparkBudget;
 */
 import "C"
 import (
+	"encoding/json"
 	"errors"
 	"runtime/cgo"
 	"spark-sharkode/Session"
@@ -93,6 +94,15 @@ func SparkClearApprovals() { account.ClearApprovals() }
 func SparkManageDevice(op, id, request *C.char) *C.char {
 	key := C.GoString(id)
 	switch C.GoString(op) {
+	case "edit":
+		var note struct {
+			Alias, Group string
+			Favorite     bool
+		}
+		if err := json.Unmarshal([]byte(C.GoString(request)), &note); err != nil {
+			return message(errors.New("无效的设备设置"))
+		}
+		return message(account.EditDevice(key, note.Alias, note.Group, note.Favorite))
 	case "decline":
 		_, err := account.AnswerDevice(key, C.GoString(request), false)
 		return message(err)
@@ -210,9 +220,13 @@ func SparkInviteSeconds(n C.uintptr_t) C.int {
 
 //export SparkNext
 func SparkNext(n C.uintptr_t) C.SparkEvent {
-	e := lookup(n).Next()
+	link := lookup(n)
+	e := link.Next()
 	if e == nil {
 		return C.SparkEvent{}
+	}
+	if e.Kind == "connected" {
+		e.Body = link.PairingID()
 	}
 	v := C.SparkEvent{kind: C.CString(e.Kind), body: C.CString(e.Body), count: C.int(len(e.Data))}
 	if len(e.Data) > 0 {

@@ -25,13 +25,30 @@ func (p *pixelCache) update(bgra []byte, w, h int) {
 	if !p.changed {
 		return
 	}
-	if p.rows.ref != 0 && w == p.width && h == p.height {
-		p.rows.prepare(p.bgra, bgra, w, h)
+	if p.rows.ref != 0 && w == p.width && h == p.height && len(bgra) == len(p.bgra) {
+		start, end := p.rows.prepare(p.bgra, bgra, w, h)
+		copy(p.bgra[start:end], bgra[start:end])
+	} else {
+		p.bgra = append(p.bgra[:0], bgra...)
 	}
 	p.rows.ref = 0
 	p.width, p.height = w, h
 	p.still = nil
-	p.bgra = append(p.bgra[:0], bgra...)
+}
+
+// A static desktop still needs the occasional refresh or keyframe. Reuse
+// the encoder's acknowledged scanlines instead of resending all BGRA pixels.
+func (p *pixelCache) encoderInput(ref uint32) ([]byte, bool) {
+	if ref == 0 {
+		return p.bgra, false
+	}
+	if !p.changed && ref == p.rows.ref && p.height > 0 && p.height < 32768 {
+		return p.rows.repeat(p.height), true
+	}
+	if p.rows.base == ref && len(p.rows.patch) != 0 {
+		return p.rows.patch, true
+	}
+	return p.bgra, false
 }
 
 func (p *pixelCache) jpeg(quality int) ([]byte, error) {

@@ -30,6 +30,7 @@ type Account struct {
 	lifetime                context.Context // application lifetime, separate from each login
 	installSeed             string          // fallback when the native store is unavailable; protected by op
 	store                   LoginStore      // protected by op; credential I/O must not block status reads
+	book                    deviceBook      // local display preferences, protected by op
 	phase, server, reason   string
 	proof, returnURL, token string
 	android                 *dinglogin.AndroidLogin

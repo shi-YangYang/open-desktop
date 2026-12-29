@@ -15,16 +15,17 @@ import org.json.*;
 import session.Account;
 import session.Link;
 
-/** All vault and network work is serialized off the main thread. Each
- * callback is tied to the visible account, never a previous login. */
+/** Serialize directory changes without making edits, binds or disconnects
+ * wait for a slow presence poll. Callbacks belong to one visible account. */
 final class DeviceList {
     private final Main host;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService work=Executors.newSingleThreadExecutor();
+    private final ExecutorService presence=Executors.newSingleThreadExecutor();
     private final Runnable update=this::refresh;
     private JSONArray rows=new JSONArray();
     private int epoch;
-    private boolean active, reading, showing=true, stale;
+    private boolean active, reading, refreshAgain, showing=true, stale;
     private String last;
     private Account account;
     private AlertDialog confirmation;
@@ -32,11 +33,24 @@ final class DeviceList {
     DeviceList(Main host) { this.host=host; }
 
     void describe(JSONObject state) throws JSONException {
-        state.put("devices", rows).put("stale", stale);
+        // Statistics update throughout a session. The viewer only needs
+        // tab names, not another copy of the entire directory each time.
+        state.put("devices", showing ? rows : new JSONArray()).put("stale", stale);
+    }
+
+    String title(String id,String fallback){
+        if(id==null||id.isEmpty())return fallback;
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);
+            if(!id.equals(row.optString("id"))||row.optBoolean("unbound"))continue;
+            String alias=row.optString("alias");
+            return alias.isEmpty()?row.optString("name",fallback):alias;
+        }
+        return fallback;
     }
 
     void account(Account next){
-        epoch++;account=next;reading=false;
+        epoch++;account=next;reading=false;refreshAgain=false;
         if(confirmation!=null)confirmation.dismiss();
         last=null;rows=new JSONArray();stale=false;refresh();
     }
@@ -62,10 +76,14 @@ final class DeviceList {
     void refresh(){
         ui.removeCallbacks(update);
         Account current=account;
-        if(!active||current==null||reading)return;
+        if(!active||current==null)return;
+        // A resume, just-finished bind or disconnect may arrive while the
+        // previous snapshot is in flight. Coalesce these into one fresh read.
+        if(reading){refreshAgain=true;return;}
+        refreshAgain=false;
         reading=true;
         int version=epoch;
-        work.execute(()->{
+        presence.execute(()->{
             String result;
             try{result=current.devices();}catch(Exception failure){result="";}
             String data=result;
@@ -73,6 +91,7 @@ final class DeviceList {
                 if(version!=epoch)return;
                 reading=false;
                 if(!active)return;
+                if(refreshAgain){refresh();return;}
                 if(showing&&!data.equals(last))render(data);
                 // The directory also reports presence (35 s window). Keep that alive
                 // without rebuilding hidden rows or polling at the interactive rate.
@@ -93,6 +112,8 @@ final class DeviceList {
                 JSONObject rights=row.getJSONObject("rights");
                 fresh.put(new JSONObject().put("id", row.getString("id"))
                     .put("number", row.optString("number"))
+                    .put("alias",row.optString("alias")).put("group",row.optString("group"))
+                    .put("favorite",row.optBoolean("favorite")).put("lastConnected",row.optLong("lastConnected"))
                     .put("sharing", row.optBoolean("sharing")).put("unbound", unbound)
                     .put("accountJoin",row.optBoolean("accountJoin")).put("needsPassword",row.optBoolean("needsPassword"))
                     .put("onlineSince",row.optLong("onlineSince"))
@@ -108,22 +129,48 @@ final class DeviceList {
         host.changed();
     }
 
-    void action(String action,String id,String password) {
+    void action(String action,String id,JSONObject data) {
         if(!active || account==null || confirmation!=null) return;
         for(int i=0;i<rows.length();i++) {
             JSONObject row=rows.optJSONObject(i);
             if(!id.equals(row.optString("id")) || row.optBoolean("unbound")) continue;
-            String name=row.optString("name");
-            if("forget".equals(action)) remove(id,name);
+            String alias=row.optString("alias");
+            String name=alias.isEmpty()?row.optString("name"):alias;
+            if("edit".equals(action)) edit(id,data.optString("alias"),data.optString("group"),data.optBoolean("favorite"));
+            else if("forget".equals(action)) remove(id,name);
             else if("disconnect".equals(action)) disconnect(id);
             else if("join".equals(action) && !stale && row.optBoolean("online")
                 && row.optBoolean("enabled") && !row.optBoolean("connected") && !row.optBoolean("hostLocked")) {
-                if(row.optBoolean("needsPassword")) host.connectDevice(id,name,password);
+                if(row.optBoolean("needsPassword")) host.connectDevice(id,name,data.optString("password"));
                 else if(row.optBoolean("needsCode")) verify(id,name);
                 else host.connectDevice(id,name,"");
             }
             return;
         }
+    }
+
+    private void edit(String id,String alias,String group,boolean favorite){
+        int version=epoch;
+        Account current=account;
+        work.execute(()->{
+            try{current.editDevice(id,alias,group,favorite);}
+            catch(Exception error){note(version,"无法保存设备设置，请重试。");return;}
+            ui.post(()->{
+                if(version!=epoch)return;
+                // This change is local. Don't make a successful edit depend
+                // on a second round trip to the relay.
+                last=null;
+                if(reading)refreshAgain=true;
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.optJSONObject(i);
+                    if(!id.equals(row.optString("id")))continue;
+                    try{row.put("alias",alias).put("group",group).put("favorite",favorite);}
+                    catch(JSONException error){refresh();return;}
+                    host.changed();
+                    break;
+                }
+            });
+        });
     }
 
     private void verify(String id,String label){
@@ -213,6 +260,7 @@ final class DeviceList {
         active=false;epoch++;account=null;
         ui.removeCallbacksAndMessages(null);
         if(confirmation!=null)confirmation.dismiss();
+        presence.shutdownNow();
         work.shutdownNow();
     }
 }

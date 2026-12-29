@@ -60,6 +60,8 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 	mux.HandleFunc("POST "+route+"devices", p.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Op, ID, Request string
+			Alias, Group    string
+			Favorite        bool
 			Options         shareOptions
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&input) != nil {
@@ -68,6 +70,8 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 		}
 		var err error
 		switch input.Op {
+		case "edit":
+			err = p.account.EditDevice(input.ID, input.Alias, input.Group, input.Favorite)
 		case "disconnect":
 			err = p.account.DisconnectDevice(input.ID)
 		case "code":
