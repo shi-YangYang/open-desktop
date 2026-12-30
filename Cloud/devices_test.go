@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,11 +125,28 @@ func (f *deviceFixture) requestWithCode(code string) (string, chan answerResult,
 	}
 	ch := make(chan answerResult, 1)
 	go func() { l, e := call.AwaitConnection(); ch <- answerResult{l, e} }()
+	abandon := func() {
+		call.Cancel()
+		// AwaitConnection withdraws the request over HTTP before it exits.
+		// Finish that work before the fixture restores its test transport.
+		if result := <-ch; result.link != nil {
+			result.link.Close()
+		}
+	}
 	limit := time.Now().Add(3 * time.Second)
 	for time.Now().Before(limit) {
 		raw, err := f.host.Devices()
 		var rows []deviceView
-		if err != nil || json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 1 {
+		if err == nil {
+			err = json.Unmarshal([]byte(raw), &rows)
+		}
+		// A same-account destination also has a display-only local history
+		// row. The actual request must be on the one proven host binding.
+		rows = slices.DeleteFunc(rows, func(row deviceView) bool {
+			return row.Role == "self" && validProof(row.BookKey) && row.Request == "" && !row.Rights.Enabled
+		})
+		if err != nil || len(rows) != 1 || rows[0].Role != "host" || rows[0].ID != f.device {
+			abandon()
 			f.t.Fatal("host presence", err)
 		}
 		if rows[0].Request != "" {
@@ -136,7 +154,7 @@ func (f *deviceFixture) requestWithCode(code string) (string, chan answerResult,
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	call.Cancel()
+	abandon()
 	f.t.Fatal("missing request")
 	return "", nil, nil
 }

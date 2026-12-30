@@ -1,13 +1,14 @@
-import { useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { createPortal } from 'react-dom'
 import { Confirmation, invalidMessage, message, Message } from '@ui'
 import { Ellipsis, Star } from 'lucide-react'
-import { deviceGroups, deviceOrder, deviceSearch, inCollection, lastConnection, type DeviceNote } from '../../../Shared/Directory'
+import { deviceGroups, deviceOrder, deviceSearch, displayCode, favoriteEdit, inCollection, lastConnection, type DeviceNote } from '../../../Shared/Directory'
 import type { ControlHandle } from './Control'
 import { DeviceEditor } from './DeviceEditor'
 import { command, commandText } from './native'
 
 export type Device = DeviceNote & {
-  id: string; number?: string; host: string; viewer: string; role: 'host' | 'viewer' | 'share'; sharing?: boolean
+  id: string; number?: string; host: string; viewer: string; role: 'host' | 'viewer' | 'share' | 'saved' | 'self'; sharing?: boolean
   accountJoin?: boolean; needsPassword?: boolean
   hostOnline: boolean; viewerOnline: boolean; connected?: boolean; hostLocked?: boolean
   request?: string; verified?: boolean; needsCode?: boolean; canReturn?: boolean
@@ -20,83 +21,97 @@ type Code = { row: Device; value?: string }
 export type DeviceHandle = { connect: (id: string) => void }
 const expiry = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const host = (d: Device) => d.role === 'host'
+const bound = (d: Device) => host(d) || d.role === 'viewer'
 const originalName = (d: Device) => host(d) ? d.viewer : d.host
 export const nameOf = (d: Device) => d.alias || originalName(d)
 const online = (d: Device) => host(d) ? d.viewerOnline : d.hostOnline
 const available = (d: Device) => d.role === 'share' || d.rights.enabled
-export const sharing = (d: Device) => !host(d) && !!d.sharing && available(d) && d.hostOnline && !d.connected && !d.hostLocked
-export const accountShare = (d: Device) => sharing(d) && d.accountJoin && !d.needsPassword && !d.needsCode && (d.role !== 'share' || !!d.number)
-export const quickShare = (d: Device) => accountShare(d) ||
-  (sharing(d) && d.role === 'viewer' && d.canReturn && !d.needsPassword && !d.needsCode)
+export const canConnect = (d: Device) => (d.role === 'viewer' || d.role === 'share') &&
+  available(d) && d.hostOnline && !d.connected && !d.hostLocked && (d.role !== 'share' || !!(d.number && d.sharing))
+export const needsPassword = (d: Device) => d.needsPassword || (d.role === 'share' && !d.accountJoin)
+const sameTarget = (a: Device, b: Device) => a.id === b.id && a.role === b.role && a.bookKey === b.bookKey && a.number === b.number
+export const accountShare = (d: Device) => canConnect(d) && d.sharing && d.accountJoin && !d.needsPassword && !d.needsCode
 const trusted = (d: Device) => host(d) && (d.trustedUntil ?? 0) * 1000 > Date.now()
 const verified = (d: Device) => d.verified && d.rights.unattended
 const incoming = (d: Device) => host(d) && !!d.request && d.rights.enabled
 const pending = (d: Device) => incoming(d) && !trusted(d) && !verified(d)
 
-function CodeDialog({ code: { row, value }, close, open }: { code: Code; close: () => void; open: ControlHandle['open'] }) {
+function CodeDialog({ code: { row, value }, close, open, bindName }: { code: Code; close: () => void; open: ControlHandle['open']; bindName: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const password = !value && needsPassword(row)
+  const prompt = password ? '4～8 位连接密码' : '8 位设备验证码'
   useLayoutEffect(() => {
     const node = dialog.current!
     node.showModal()
     const timer = value ? setTimeout(() => node.close(), 300000) : undefined
     return () => { clearTimeout(timer); node.close() }
   }, [value])
-  return <dialog id="device-code" ref={dialog} aria-labelledby="code-title" onClose={close}>
+  return createPortal(<dialog id="device-code" ref={dialog} aria-labelledby="code-title" onClose={close}>
     <form onSubmit={e => {
       e.preventDefault()
       if (value) return
       const code = String(new FormData(e.currentTarget).get('code'))
       close()
-      open({ device: row.id, code }, nameOf(row))
+      if (row.role === 'share' && row.number) open({ number: row.number, password: code, bindName }, nameOf(row))
+      else open({ device: row.id, code }, nameOf(row))
     }}>
       <h2 id="code-title">{value ? '设备验证码' : `连接「${nameOf(row)}」`}</h2>
-      <p id="code-hint">{value ? `仅限「${row.viewer}」，5 分钟内可用一次。` : '在被控电脑的设备列表中查看验证码。'}</p>
+      {!password && <p id="code-hint">{value ? `仅限「${row.viewer}」，5 分钟内可用一次。` : '在被控电脑的设备列表中查看验证码。'}</p>}
       {value ? <output id="code-value">{value}</output> :
-        <input name="code" id="code-entry" aria-label="设备验证码" type="password" inputMode="numeric"
-          autoComplete="one-time-code" maxLength={8} pattern="[0-9]{8}" placeholder="8 位设备验证码"
-          onInvalid={invalidMessage('请输入 8 位设备验证码。')} required />}
+        <input name="code" id="code-entry" aria-label={password ? '连接密码' : '设备验证码'} type="password" inputMode="numeric"
+          autoComplete={password ? 'off' : 'one-time-code'} maxLength={8} pattern={password ? '[0-9]{4,8}' : '[0-9]{8}'} placeholder={prompt}
+          onInvalid={invalidMessage('请输入 ' + prompt + '。')} required />}
       <div className="tools">
         <button type="button" id="code-cancel" className="text" onClick={close}>{value ? '关闭' : '取消'}</button>
         {!value && <button type="submit" id="code-connect">连接</button>}
       </div>
     </form>
-  </dialog>
+  </dialog>, document.body)
 }
 
-function Row({ row, busy, locked, canView, stale, recent, act, connect, edit, resume, checking }: {
+function Favorite({ row, disabled, act }: { row: Device; disabled: boolean; act: Act }) {
+  const label = row.favorite ? '取消收藏' : '收藏'
+  return <button type="button" className="text favorite" aria-label={label + '：' + nameOf(row)} title={label}
+    aria-pressed={!!row.favorite} disabled={disabled} onClick={() => act('edit', row, favoriteEdit(row))}>
+    <Star size={17} aria-hidden fill={row.favorite ? 'currentColor' : 'none'} />
+  </button>
+}
+
+function Row({ row, busy, locked, canView, stale, recent, act, connect, edit, resume, checking, group }: {
   row: Device; busy: boolean; locked: boolean; canView: boolean; stale: boolean; recent: boolean
-  checking?: string
+  checking?: string; group: ReactNode
   act: Act; connect: () => void; edit: () => void; resume?: () => void
 }) {
   const { control, clipboard, files, unattended: reconnect } = row.rights
   const enabled = available(row)
-  const shared = !stale && sharing(row)
+  const shared = !stale && row.sharing && canConnect(row)
   const [sound, setSound] = useState(false)
   const returning = host(row) ? trusted(row) : row.canReturn
-  const bits = [stale ? '状态待更新' : !enabled ? '已停用' : row.connected ? '已连接' : row.hostLocked ? '已锁屏，解锁后可连接' : shared ? '共享中' : online(row) ? '在线' : '离线']
-  if (shared && row.number) bits.push(row.number.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3'))
+  const bits = [row.role === 'saved' ? '未在本机绑定' : stale ? '状态待更新' : !enabled ? '已停用' : row.connected ? '已连接' : row.hostLocked ? '已锁屏，解锁后可连接' : shared ? '共享中' : online(row) ? '在线' : '离线']
+  if (shared && needsPassword(row)) bits.push('需密码')
+  if (shared && row.number) bits.push(displayCode(row.number))
   if (!stale && enabled && row.role !== 'share' && !control) bits.push('仅查看')
   if (!stale && enabled && returning && host(row) && !row.renewable) bits.push('固定期限')
   if (recent && row.lastConnected) bits.push(lastConnection(row.lastConnected))
   const grants = [clipboard && '同步新复制的文本', files && '自动接收文件'].filter(Boolean)
   return <article className={!stale && (row.connected || row.request) ? 'priority' : shared ? 'sharing' : ''}>
     <svg className="icon" aria-hidden><use href={host(row) ? '#devices-icon' : '#monitor'} /></svg>
-    <h3 title={originalName(row) + ' · ' + (!host(row) && row.number || row.id.slice(0, 8))}>
+    <h3 title={row.role === 'saved' ? originalName(row) : originalName(row) + ' · ' + (!host(row) && row.number || row.id.slice(0, 8))}>
       <bdi>{nameOf(row)}</bdi>
-      {row.favorite && <Star size={15} className="favorite" aria-label="已收藏" fill="currentColor" />}
-      {row.group && <span className="group">{row.group}</span>}
+      {(bound(row) || row.bookKey) && !row.canImport && <Favorite row={row} disabled={busy || (!!row.bookKey && stale)} act={act} />}
+      {group}
     </h3>
     <span className={'device-status' + (!stale && enabled && (online(row) || row.connected) ? ' online' : '')}
       title={!stale && trusted(row) ? '免验证码至 ' + expiry.format(row.trustedUntil! * 1000) : undefined}>{bits.join(' · ')}</span>
     <div className="tools">
-      {resume ? <button onClick={resume}>返回会话</button> : !host(row) && !row.connected &&
+      {resume ? <button onClick={resume}>返回会话</button> : !host(row) && row.role !== 'saved' && !row.connected &&
         <button disabled={busy || !!checking || stale || !enabled || !online(row) || row.hostLocked || !canView}
           aria-busy={checking === row.id} onClick={connect}>{checking === row.id ? '正在连接…' : '连接'}</button>}
       {row.connected || row.hostLocked || (returning && (host(row) || resume))
         ? <button className="light disconnect" title="结束当前连接并取消免验证" disabled={busy} onClick={() => act('disconnect', row)}>断开连接</button>
         : !stale && host(row) && enabled && row.needsCode && !row.request &&
           <button className="light" disabled={busy || locked} onClick={() => act('code', row)}>查看验证码</button>}
-      {row.role !== 'share' && <button className="text device-settings" disabled={busy} title="设备设置" aria-label={'设备设置：' + nameOf(row)} onClick={edit}>
+      {(bound(row) || !!row.bookKey) && <button className="text device-settings" disabled={busy || (!!row.bookKey && stale)} title="设备设置" aria-label={'设备设置：' + nameOf(row)} onClick={edit}>
         <Ellipsis aria-hidden size={21} />
       </button>}
       {!stale && pending(row) && <>
@@ -114,13 +129,13 @@ function Row({ row, busy, locked, canView, stale, recent, act, connect, edit, re
   </article>
 }
 
-export function Devices({ ref, rows, stale, update, local, visible, locked, canView, open, choose, home, waiting, refresh, sessions, resumeTab, checking, setChecking }: {
+export function Devices({ ref, rows, stale, update, local, visible, locked, canView, open, home, waiting, refresh, sessions, resumeTab, checking, setChecking }: {
   ref: Ref<DeviceHandle>
   rows: Device[]; stale: boolean; update: (list: { rows: Device[]; stale: boolean }) => void
   local: { name: string; retrying: boolean; sharing: boolean }
   sessions: ReadonlyMap<string, number>; resumeTab: (tab: number) => void
   checking?: string; setChecking: (id?: string) => void
-  visible: boolean; locked: boolean; canView: boolean; open: ControlHandle['open']; choose: ControlHandle['choose']
+  visible: boolean; locked: boolean; canView: boolean; open: ControlHandle['open']
   home: () => void; waiting: (pending: boolean) => void; refresh: () => Promise<void>
 }) {
   const [error, setError] = useState('')
@@ -129,6 +144,7 @@ export function Devices({ ref, rows, stale, update, local, visible, locked, canV
   const [editing, setEditing] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [search, setSearch] = useState('')
+  const searchField = useRef<HTMLInputElement>(null)
   const [role, setRole] = useState('')
   const [onlineOnly, setOnline] = useState(false)
   const generation = useRef(0)
@@ -137,20 +153,56 @@ export function Devices({ ref, rows, stale, update, local, visible, locked, canV
   const lastRaw = useRef('')
   const lastRead = useRef(0)
   const current = rows.find(row => row.id === editing)
+  const self = rows.find(row => row.role === 'self')
   const groups = deviceGroups(rows)
   const collection = role.startsWith('group:') && !groups.includes(role.slice(6)) ? '' : role
   const matches = deviceSearch(search)
   const filtering = !!search.trim() || onlineOnly || !!collection
-  const showLocal = !collection && (!onlineOnly || !local.retrying) && matches(local.name + ' 本机')
+  const showLocal = (!collection || (self && collection !== 'host' && collection !== 'viewer' && inCollection(self, collection))) &&
+    (!onlineOnly || !local.retrying) && matches(local.name + ' 本机', self)
   const onlineNow = (row: Device) => !stale && online(row) && available(row)
-  const shown = rows.filter(row => (!stale && (row.connected || row.request)) ||
-    ((!onlineOnly || onlineNow(row)) && (collection !== 'host' || host(row)) && (collection !== 'viewer' || !host(row)) &&
+  const shown = rows.filter(row => (!stale && incoming(row)) ||
+    (row.role !== 'self' && (!onlineOnly || onlineNow(row)) && (collection !== 'host' || host(row)) && (collection !== 'viewer' || !host(row)) &&
       inCollection(row, collection) && matches(originalName(row), row, !host(row) ? row.number : undefined)))
     .sort(deviceOrder(onlineNow, collection === 'recent'))
 
+  function groupTag(group?: string) {
+    if (!group) return null
+    const value = 'group:' + group
+    const selected = collection === value
+    return <button type="button" className="group" aria-pressed={selected}
+      aria-label={(selected ? '取消分组筛选：' : '查看分组：') + group}
+      onClick={() => {
+        setRole(selected ? '' : value)
+        setSearch('')
+        searchField.current?.scrollIntoView({ block: 'nearest' })
+      }}>{group}</button>
+  }
+
   useEffect(() => { waiting(!stale && rows.some(pending)) }, [rows, stale, waiting])
   useEffect(() => {
-    if (!visible || stale || (code?.value ? locked : !canView)) setCode(undefined)
+    if (!visible) return
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented || event.altKey || document.querySelector('dialog[open]')) return
+      const find = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f'
+      const slash = event.key === '/' && !event.metaKey && !event.ctrlKey && !(event.target instanceof HTMLInputElement)
+      if ((!find && !slash) || !searchField.current?.offsetWidth) return
+      event.preventDefault()
+      searchField.current.focus()
+      searchField.current.select()
+    }
+    document.addEventListener('keydown', focusSearch)
+    return () => document.removeEventListener('keydown', focusSearch)
+  }, [visible])
+  useLayoutEffect(() => { setCode(undefined) }, [visible])
+  useEffect(() => {
+    if (code) {
+      const target = rows.find(row => sameTarget(row, code.row))
+      if (stale || !target || (code.value ? locked : !canView || !canConnect(target) ||
+        needsPassword(target) !== needsPassword(code.row) || target.needsCode !== code.row.needsCode)) setCode(undefined)
+    }
+  }, [rows, locked, canView, code, stale])
+  useEffect(() => {
     if (!visible) {
       setForget(undefined)
       setEditing(undefined)
@@ -158,7 +210,7 @@ export function Devices({ ref, rows, stale, update, local, visible, locked, canV
       setRole('')
       setOnline(false)
     }
-  }, [visible, locked, canView, code, stale])
+  }, [visible])
 
   async function act(op: Operation, row: Device, options = {}) {
     if (changing.current) return
@@ -170,11 +222,9 @@ export function Devices({ ref, rows, stale, update, local, visible, locked, canV
     const automatic = op === 'automatic' || op === 'verified'
     try {
       const result = await command<{ code?: string }>('devices', op === 'edit'
-        ? { op, id: row.id, ...options } : { op, id: row.id, request: row.request, options })
+        ? { op, id: row.id, edit: options } : { op, id: row.id, request: row.request, options })
       if (stamp !== generation.current) return
       if (op === 'edit') {
-        lastRaw.current = ''
-        update({ rows: rows.map(item => item.id === row.id ? { ...item, ...options } : item), stale })
         setEditing(undefined)
         return
       }
@@ -192,7 +242,8 @@ export function Devices({ ref, rows, stale, update, local, visible, locked, canV
     } finally {
       changing.current = false
       setBusy(false)
-      if (stamp === generation.current && !automatic && op !== 'edit') await load()
+      // A simultaneous edit may have merged fields not present in the form.
+      if (stamp === generation.current && !automatic) await load()
     }
   }
 
@@ -221,16 +272,14 @@ export function Devices({ ref, rows, stale, update, local, visible, locked, canV
         await act(verified(auto) ? 'verified' : 'automatic', auto)
       } else if (connect && canView) {
         const row = list.find(d => d.id === connect)
-        if (!row || host(row) || row.connected || row.hostLocked || !row.hostOnline || !available(row) ||
-            (!visible && !quickShare(row))) {
+        const previous = rows.find(d => d.id === connect)
+        if (!row || !canConnect(row) || !previous || !sameTarget(previous, row)) {
           message.info('这台电脑暂时无法连接。')
           return
         }
         if (row.role === 'share' && row.number && accountShare(row)) {
           open({ number:row.number, password:'', bindName:local.name }, nameOf(row))
-        } else if (row.role === 'share' || row.needsPassword) {
-          if (row.number) choose(row.number)
-        } else if (row.needsCode) setCode({ row })
+        } else if (row.needsCode || needsPassword(row)) setCode({ row })
         else open({ device: row.id }, nameOf(row))
       }
     } catch {
@@ -280,8 +329,18 @@ export function Devices({ ref, rows, stale, update, local, visible, locked, canV
   return <section id="device" aria-labelledby="device-tab" hidden={!visible}>
     <Message type="error">{visible ? error : ''}</Message>
     <div className="tools" id="device-filters" hidden={!rows.length && !filtering}>
-      <input type="search" id="device-search" aria-label="搜索名称、备注、分组或设备代码" placeholder="搜索名称、备注或代码" maxLength={64}
-        autoComplete="off" value={search} onChange={e => setSearch(e.target.value)} />
+      <input ref={searchField} type="search" id="device-search" aria-label="搜索名称、备注、分组或设备代码" placeholder="搜索名称、备注、分组或代码" maxLength={64}
+        autoComplete="off" value={search} onChange={e => setSearch(e.target.value)}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing || e.repeat) return
+          if (e.key === 'Escape') { setSearch(''); return }
+          if (e.key !== 'Enter' || !search.trim() || stale || busy || checking || showLocal || shown.length !== 1) return
+          const row = shown[0]!
+          if (host(row)) return
+          const tab = sessions.get(row.id)
+          if (tab !== undefined) resumeTab(tab)
+          else if (canView && canConnect(row)) void load(row.id)
+        }} />
       <select id="device-role" aria-label="设备筛选" value={collection} onChange={e => setRole(e.target.value)}>
         <option value="">全部设备</option><option value="favorite">我的收藏</option><option value="recent">最近连接</option>
         <option value="viewer">我连接的电脑</option><option value="host">连接本机的设备</option>
@@ -296,25 +355,32 @@ export function Devices({ ref, rows, stale, update, local, visible, locked, canV
     <div id="device-list">
       {showLocal && <article className="local-device">
         <svg className="icon" aria-hidden><use href="#monitor" /></svg>
-        <h3>{local.name}<span>本机</span></h3>
+        <h3 title={local.name}><bdi>{self?.alias || local.name}</bdi><span>本机</span>
+          {self && <Favorite row={self} disabled={busy || stale} act={act} />}
+          {groupTag(self?.group)}
+        </h3>
         <span className={local.retrying ? 'device-status' : 'device-status online'}>
           {local.retrying ? '正在重连' : local.sharing ? '共享中' : '在线'}
+          {collection === 'recent' && !!self?.lastConnected && ' · ' + lastConnection(self.lastConnected)}
         </span>
+        {self && <div className="tools"><button className="text device-settings" disabled={busy || stale} title="设备设置"
+          aria-label="设备设置：本机" onClick={() => setEditing(self.id)}><Ellipsis aria-hidden size={21} /></button></div>}
       </article>}
       {shown.map(row => {
         const tab = row.role === 'viewer' ? sessions.get(row.id) : undefined
         return <Row key={row.id + (row.request || '')} row={row} act={act} locked={locked} canView={canView} checking={checking}
           resume={tab === undefined ? undefined : () => resumeTab(tab)}
-          stale={stale} recent={collection === 'recent'} busy={busy} connect={() => load(row.id)} edit={() => setEditing(row.id)} />
+          stale={stale} recent={collection === 'recent'} group={groupTag(row.group)} busy={busy} connect={() => load(row.id)} edit={() => setEditing(row.id)} />
       })}
     </div>
     {!showLocal && !shown.length && <p id="device-empty" role="status">{error ? '正在重试…' : '没有匹配的设备'}</p>}
-    {code && <CodeDialog code={code} close={() => setCode(undefined)} open={open} />}
-    {current && <DeviceEditor key={current.id} name={originalName(current)} note={current} groups={groups} busy={busy}
+    {code && <CodeDialog code={code} bindName={local.name} close={() => setCode(undefined)} open={open} />}
+    {current && <DeviceEditor key={current.bookKey || current.id} name={current.role === 'self' ? local.name : originalName(current)}
+      note={current} groups={groups} busy={busy} saved={current.role === 'saved'}
       save={edit => void act('edit', current, edit)} close={() => setEditing(undefined)}
       disconnect={current.role === 'viewer' && current.canReturn && !current.connected && !current.hostLocked && !sessions.has(current.id)
         ? () => { setEditing(undefined); void act('disconnect', current) } : undefined}
-      forget={() => { setEditing(undefined); setForget(current) }} />}
+      forget={bound(current) ? () => { setEditing(undefined); setForget(current) } : undefined} />}
     {forget && <Confirmation title={`解除与「${nameOf(forget)}」的绑定？`} busy={busy} error="" confirm="解除绑定" danger
       close={() => setForget(undefined)} proceed={() => { void act('forget', forget); setForget(undefined) }}>
       <p>再次连接需要重新配对。</p>

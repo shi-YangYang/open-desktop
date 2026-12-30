@@ -113,7 +113,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
                     JSONArray sessions=new JSONArray();
                     for(RemoteTab tab:tabs){
                         JSONObject item=new JSONObject().put("id",tab.id).put("title",tab.tabName());
-                        if(selected==null)item.put("device",tab.binding());
+                        if(selected==null)item.put("device",tab.binding()).put("resume",tab==returnTab);
                         sessions.put(item);
                     }
                     state.put("tabs",sessions);
@@ -172,7 +172,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
             workspace.setName(data.optString("name"));
             String number=data.optString("number");
             if(number.isEmpty())connect(data.optString("link"));
-            else open(data.optString("password"),"",workspace.bindingName(),number,number);
+            else open(data.optString("password"),"",workspace.bindingName(),workspace.devices.sharingTitle(number),number);
             break;
         case "join":case "disconnect":case "forget":case "edit":
             workspace.devices.action(op,id,data);break;
@@ -287,7 +287,12 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
     }
     private void select(RemoteTab next){
         if(selected==next)return;
+        // The add-computer picker temporarily has no selected tab. Preserve
+        // manual rotation across it, without undoing an explicit tab choice.
+        RemoteTab previous=selected!=null?selected:returnTab;
         returnTab=next==null?selected:null;
+        if(previous!=null&&next!=null&&next.orientation==ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+            next.orientation=previous.orientation;
         if(selected!=null)selected.foreground(false);
         selected=next;
         if(next!=null&&!away)next.foreground(true);

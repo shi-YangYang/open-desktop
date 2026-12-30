@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"spark-sharkode/Session/devicepolicy"
+	"spark-sharkode/internal/devicebook"
 )
 
 // A binding is a relationship, never a reusable room. Each endpoint proves
@@ -32,6 +33,8 @@ const (
 type member struct {
 	Name  string
 	Proof [32]byte
+	// Scoped display identity only. Never use it to authorize a connection.
+	Install string `json:"install,omitempty"`
 }
 type deviceRecord struct {
 	HostIndex string               `json:"hostIndex,omitempty"`
@@ -79,8 +82,12 @@ type directory struct {
 	root    string
 	entries map[string]*deviceEntry
 	numbers hostNumbers
+	books   map[string]accountBook
 }
 type deviceView struct {
+	devicebook.Note
+	BookKey       string `json:"bookKey,omitempty"`
+	target        bookTarget
 	AccountJoin   bool                `json:"accountJoin,omitempty"`
 	NeedsPassword bool                `json:"needsPassword,omitempty"`
 	OnlineSince   int64               `json:"onlineSince,omitempty"`
@@ -114,6 +121,7 @@ func (g *gateway) loadDevices(dir string) error {
 		return err
 	}
 	d.entries = make(map[string]*deviceEntry)
+	d.books = make(map[string]accountBook)
 	files, err := os.ReadDir(d.root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -223,11 +231,12 @@ func (g *gateway) bind(r *http.Request, in deviceInput, login [32]byte, scope st
 		p.registration = &registration{ready: make(chan struct{})}
 	}
 	reg := p.registration
+	me := g.bookIdentity(login, scope)
 	g.mu.Unlock()
 	if reg.complete || reg.peers[side].Name != "" {
 		return 409, nil
 	}
-	reg.peers[side] = member{Name: in.Name, Proof: digest(in.Token)}
+	reg.peers[side] = member{Name: in.Name, Proof: digest(in.Token), Install: me.install}
 	if reg.peers[1-side].Name == "" {
 		d.mu.Unlock()
 		select {
@@ -256,10 +265,14 @@ func (g *gateway) bind(r *http.Request, in deviceInput, login [32]byte, scope st
 		if viewer := g.login.leases[p.viewerLogin]; viewer != nil {
 			entry.viewerDevice = viewer.device
 		}
+		host := g.bookIdentity(p.hostLogin, scope)
+		viewer := g.bookIdentity(p.viewerLogin, scope)
 		g.mu.Unlock()
 		d.entries[v.ID] = entry
 		reg.complete = true
 		close(reg.ready)
+		// Both authenticated endpoints have now supplied their display names.
+		d.recordPair(host, viewer, v, p.firstJoin)
 	}
 	return 200, map[string]string{"id": p.id}
 }

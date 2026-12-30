@@ -81,7 +81,7 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
       <Devices ref={directory} rows={rows} stale={stale} update={setDevices} visible={page === 'device'} locked={locked && !snapshot?.link} canView={canOpen && viewers < 6} waiting={setWaiting}
         checking={checking} setChecking={setChecking} sessions={sessions} resumeTab={tab => control.current?.resume(tab)}
         local={{ name: localName, retrying: account.retrying || offline, sharing: active }}
-        home={home} refresh={refresh} choose={number => control.current?.choose(number)} open={(request, title) => control.current?.open(request, title)} />
+        home={home} refresh={refresh} open={(request, title) => control.current?.open(request, title)} />
       <div id="home" hidden={page !== 'home'}>
         <Sharing data={snapshot} signedIn={!!account.authenticated} server={account.server} offline={offline} computer={computer} display={display}
           refresh={refresh} pinned={boot.pinned} starting={starting} setStarting={setStarting} />

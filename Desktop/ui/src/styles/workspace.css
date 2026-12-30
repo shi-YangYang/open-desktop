@@ -140,8 +140,18 @@ body:has(.pinned-bar) #desktop { --title-inset: 36px; }
 #device-list article > :not(.tools, .icon) { grid-column: 2; }
 #device-list .priority { order: -2; }
 #device-list h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; font-size: 16px; overflow-wrap: anywhere; }
-#device-list h3 .favorite { flex: none; color: #e59b13; }
-#device-list h3 .group { background: var(--tint); color: var(--muted); padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; }
+#device-list h3 .favorite {
+  flex: none;
+  padding: 0;
+  margin: -4px;
+  width: 30px;
+  min-height: 30px;
+  color: #8c9cb0;
+}
+#device-list h3 .favorite[aria-pressed=true] { color: #d78b09; }
+#device-list h3 .favorite:enabled:hover { background: #fff4d8; color: #b87401; }
+#device-list h3 .group { min-height: 24px; background: var(--tint); color: var(--muted); padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; }
+#device-list h3 .group:is(:hover, [aria-pressed=true]) { background: var(--ice); color: var(--primary-strong); filter: none; }
 #device-list .local-device h3 span {
   flex: none; font-size: 12px; font-weight: 500; color: var(--primary-strong);
   background: var(--ice); padding: 2px 8px; border-radius: 6px;

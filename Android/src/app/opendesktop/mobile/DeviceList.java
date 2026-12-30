@@ -49,6 +49,18 @@ final class DeviceList {
         return fallback;
     }
 
+    // A freshly discovered computer has no binding ID until both sides join.
+    // Keep the name the user selected while video is hiding the directory.
+    String sharingTitle(String number){
+        if(!stale)for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);
+            if(!row.optBoolean("sharing")||!number.equals(row.optString("number")))continue;
+            String alias=row.optString("alias");
+            return alias.isEmpty()?row.optString("name",number):alias;
+        }
+        return number;
+    }
+
     void account(Account next){
         epoch++;account=next;reading=false;refreshAgain=false;
         if(confirmation!=null)confirmation.dismiss();
@@ -107,11 +119,14 @@ final class DeviceList {
             JSONArray fresh=new JSONArray();
             for(int i=0;i<entries.length();i++) {
                 JSONObject row=entries.getJSONObject(i);
-                boolean unbound="share".equals(row.optString("role"));
-                if(!unbound&&!"viewer".equals(row.optString("role"))) continue;
+                String role=row.optString("role");
+                boolean unbound=!"viewer".equals(role);
+                if(unbound&&!"share".equals(role)&&!"saved".equals(role)&&!"self".equals(role)) continue;
                 JSONObject rights=row.getJSONObject("rights");
                 fresh.put(new JSONObject().put("id", row.getString("id"))
                     .put("number", row.optString("number"))
+                    .put("bookKey",row.optString("bookKey")).put("saved","saved".equals(role)).put("self","self".equals(role))
+                    .put("canImport",row.optBoolean("canImport"))
                     .put("alias",row.optString("alias")).put("group",row.optString("group"))
                     .put("favorite",row.optBoolean("favorite")).put("lastConnected",row.optLong("lastConnected"))
                     .put("sharing", row.optBoolean("sharing")).put("unbound", unbound)
@@ -133,10 +148,11 @@ final class DeviceList {
         if(!active || account==null || confirmation!=null) return;
         for(int i=0;i<rows.length();i++) {
             JSONObject row=rows.optJSONObject(i);
-            if(!id.equals(row.optString("id")) || row.optBoolean("unbound")) continue;
+            if(!id.equals(row.optString("id"))) continue;
+            if(row.optBoolean("unbound") && (!"edit".equals(action) || row.optString("bookKey").isEmpty())) continue;
             String alias=row.optString("alias");
             String name=alias.isEmpty()?row.optString("name"):alias;
-            if("edit".equals(action)) edit(id,data.optString("alias"),data.optString("group"),data.optBoolean("favorite"));
+            if("edit".equals(action)) edit(id,data.toString());
             else if("forget".equals(action)) remove(id,name);
             else if("disconnect".equals(action)) disconnect(id);
             else if("join".equals(action) && !stale && row.optBoolean("online")
@@ -149,27 +165,14 @@ final class DeviceList {
         }
     }
 
-    private void edit(String id,String alias,String group,boolean favorite){
+    private void edit(String id,String changes){
         int version=epoch;
         Account current=account;
         work.execute(()->{
-            try{current.editDevice(id,alias,group,favorite);}
-            catch(Exception error){note(version,"无法保存设备设置，请重试。");return;}
-            ui.post(()->{
-                if(version!=epoch)return;
-                // This change is local. Don't make a successful edit depend
-                // on a second round trip to the relay.
-                last=null;
-                if(reading)refreshAgain=true;
-                for(int i=0;i<rows.length();i++){
-                    JSONObject row=rows.optJSONObject(i);
-                    if(!id.equals(row.optString("id")))continue;
-                    try{row.put("alias",alias).put("group",group).put("favorite",favorite);}
-                    catch(JSONException error){refresh();return;}
-                    host.changed();
-                    break;
-                }
-            });
+            try{current.editDeviceNote(id,changes);}
+            catch(Exception error){note(version,"设备设置未保存，请刷新后重试。");}
+            // Use the merged server value, not a local copy of a stale form.
+            ui.post(()->{if(version==epoch)refresh();});
         });
     }
 

@@ -11,6 +11,8 @@ export type Device = DeviceNote & {
   needsPassword?: boolean;
   onlineSince?: number;
   unbound?: boolean;
+  saved?: boolean;
+  self?: boolean;
   name: string;
   enabled: boolean;
   online: boolean;
@@ -72,7 +74,7 @@ export type AppState = {
   keep?: boolean;
   version: string;
   updates?: {auto: boolean; checking: boolean; available: boolean; message: string};
-  tabs: {id: string; title: string; device?: string}[];
+  tabs: {id: string; title: string; device?: string; resume?: boolean}[];
   session?: Session;
 };
 

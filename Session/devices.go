@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"spark-sharkode/Session/devicepolicy"
+	"spark-sharkode/internal/devicebook"
 	"spark-sharkode/internal/paircode"
 )
 
@@ -124,14 +125,16 @@ func (a *Account) saveDevices(d deviceAccess, add *deviceIdentity, remove ...dev
 	if a.store.ReadLogin(key) != want {
 		return noVault
 	}
-	book := a.bookLocked(d.endpoint)
 	if add != nil {
 		// The initial binding is established only on an already live link.
-		if book != nil {
-			_ = a.setNoteLocked(book, add.ID, deviceNote{LastConnected: time.Now().Unix()})
+		if d.token == "" {
+			if book := a.bookLocked(d.endpoint); book != nil {
+				_ = a.setNoteLocked(book, add.ID, deviceNote{LastConnected: time.Now().Unix()})
+			}
 		}
 		return nil
 	}
+	book := a.bookLocked(d.endpoint)
 	var notes map[string]deviceNote
 	if book != nil {
 		notes = maps.Clone(book.notes)
@@ -231,6 +234,8 @@ func (a *Account) Devices() (string, error) {
 	a.mu.Unlock()
 	type deviceRow struct {
 		deviceNote
+		BookKey       string              `json:"bookKey,omitempty"`
+		CanImport     bool                `json:"canImport,omitempty"`
 		AccountJoin   bool                `json:"accountJoin,omitempty"`
 		NeedsPassword bool                `json:"needsPassword,omitempty"`
 		OnlineSince   int64               `json:"onlineSince,omitempty"`
@@ -277,6 +282,26 @@ func (a *Account) Devices() (string, error) {
 	}
 	seen := map[string]bool{}
 	for i, v := range rows {
+		if v.BookKey != "" {
+			if d.token == "" || !isLoginToken(v.BookKey) || !v.Normalize() || v.LastConnected < 0 {
+				return "", invalidResponse
+			}
+		} else if d.token == "" {
+			v.deviceNote = notes[v.ID]
+		} else {
+			v.deviceNote = deviceNote{}
+		}
+		if v.Role == "saved" || v.Role == "self" {
+			// Account history is never a local credential. Construct a
+			// display-only row rather than accepting any connection flags.
+			id := "note:" + v.BookKey
+			if v.BookKey == "" || seen[id] || v.ID != "" || v.Host == "" || v.Number != "" {
+				return "", invalidResponse
+			}
+			seen[id] = true
+			rows[i] = deviceRow{ID: id, Role: v.Role, Host: v.Host, BookKey: v.BookKey, deviceNote: v.deviceNote}
+			continue
+		}
 		if v.Role == "share" {
 			// Not a binding. Never accept an ID, permissions, a pending request
 			// or a reconnect grant for an account-discovered computer.
@@ -285,14 +310,20 @@ func (a *Account) Devices() (string, error) {
 				return "", invalidResponse
 			}
 			seen[id] = true
-			rows[i] = deviceRow{ID: id, Role: "share", Host: v.Host, Number: v.Number, HostOnline: true, Sharing: true, AccountJoin: v.AccountJoin}
+			rows[i] = deviceRow{ID: id, Role: "share", Host: v.Host, Number: v.Number, HostOnline: true, Sharing: true, AccountJoin: v.AccountJoin,
+				BookKey: v.BookKey, deviceNote: v.deviceNote}
 			continue
 		}
 		own, err := d.lookup(v.ID)
 		if err != nil || v.Role != own.Role || seen[v.ID] {
 			return "", invalidResponse
 		}
-		rows[i].deviceNote = notes[v.ID]
+		rows[i].deviceNote = v.deviceNote
+		// Old vault items are scoped to the relay, not a DingTalk user.
+		// Expose only the option to import, never another user's old labels.
+		old := notes[v.ID]
+		rows[i].CanImport = v.BookKey != "" && v.Labels == (devicebook.Labels{}) &&
+			(old.Labels != (devicebook.Labels{}) || old.LastConnected > v.LastConnected)
 		if v.Number != "" && !paircode.Number(v.Number) {
 			return "", invalidResponse
 		}
@@ -354,6 +385,9 @@ func (a *Account) Devices() (string, error) {
 	if len(rows) == 0 {
 		return "[]", nil
 	}
+	if d.ctx.Err() != nil {
+		return "", loginRequired
+	}
 	raw, err := json.Marshal(rows)
 	return string(raw), err
 }
@@ -392,10 +426,11 @@ func (d deviceAccess) join(v deviceIdentity, g grant, request string, renewal *a
 	if v.Display != "" {
 		g.display = v.Display
 	}
-	owner, ctx, id := d.owner, d.ctx, v.ID
-	return d.protect(startRole(d.endpoint, g, [32]byte(key), nil, v.Role == "host", renewal, func(at time.Time) {
-		owner.rememberConnection(ctx, id, at)
-	})), nil
+	var joined func(time.Time)
+	if d.token == "" {
+		joined = func(at time.Time) { d.owner.rememberConnection(d.ctx, v.ID, at) }
+	}
+	return d.protect(startRole(d.endpoint, g, [32]byte(key), nil, v.Role == "host", renewal, joined)), nil
 }
 
 func (a *Account) AnswerDevice(id, request string, allow bool) (*Link, error) {

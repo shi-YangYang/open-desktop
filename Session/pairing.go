@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"spark-sharkode/Session/devicepolicy"
 	"spark-sharkode/internal/accesscode"
+	"spark-sharkode/internal/devicebook"
 )
 
 const scheme = "spark-sharkode"
@@ -67,6 +68,9 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 	req.Header.Set("X-Spark-Policy", "1")
 	if presence, ok := data.(devicePresence); ok {
 		req.Header.Set(devicepolicy.ShareListHeader, "1")
+		if login != "" {
+			req.Header.Set(devicebook.Header, "1")
+		}
 		if presence.state != "" {
 			req.Header.Set(devicepolicy.DesktopStateHeader, presence.state)
 		}
@@ -94,12 +98,15 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 			if op == "presence" {
 				// The result can remove saved bindings. A valid prefix of a
 				// broken or oversized response is not a complete directory.
-				const limit = 64 << 10
+				limit := int64(64 << 10)
+				if login != "" {
+					limit = 128 << 10 // includes the account's display-only history
+				}
 				raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 				if err != nil {
 					return err
 				}
-				if len(raw) > limit {
+				if int64(len(raw)) > limit {
 					return invalidResponse
 				}
 				return json.Unmarshal(raw, reply)
@@ -110,6 +117,9 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 	case 403:
 		return loginRequired
 	case 401, 410:
+		if op == "device-note" {
+			return errors.New("设备记录已变化，请刷新后重试")
+		}
 		if op == "share" && resp.StatusCode == 401 {
 			if resp.Header.Get("X-Spark-Activation") == "owner" {
 				return ErrOwnerSetup
@@ -121,11 +131,17 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 		}
 		return expired
 	case 404:
+		if op == "device-note" {
+			return errors.New("请先升级中转服务以同步设备设置")
+		}
 		if op == "share" || op == "join" || op == "join-account" || op == "share-password" {
 			return errors.New("中转服务尚不支持设备代码，请先升级中转服务")
 		}
 		return errors.New("中转服务未找到对应功能")
 	case 409:
+		if op == "device-note" {
+			return errors.New("另一台设备已修改此设置，请刷新后重试")
+		}
 		if op == "share" {
 			return errors.New("本机已有连接，请先结束当前会话")
 		}
@@ -152,6 +168,9 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 		}
 		return errors.New("管理策略不允许此操作，请检查设备权限或更新客户端")
 	case 429:
+		if op == "device-note" {
+			return errors.New("设备设置已满，请先移除旧记录")
+		}
 		if op == "share" {
 			return errors.New("暂时无法开启共享，请稍后再试")
 		}

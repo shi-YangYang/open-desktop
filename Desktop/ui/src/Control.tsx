@@ -1,11 +1,12 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { ArrowUpRight, LockKeyhole, Monitor, Star } from 'lucide-react'
 import { Confirmation, invalidMessage, message } from '@ui'
 import type { Computer } from './Sharing'
 import { Viewer, type ViewerRequest } from './viewer/Viewer'
-import { deviceOrder } from '../../../Shared/Directory'
-import { accountShare, nameOf, quickShare, sharing, type Device } from './Devices'
+import { deviceCode, quickComputers, sessionLabels } from '../../../Shared/Directory'
+import { accountShare, canConnect, nameOf, needsPassword, type Device } from './Devices'
 
-export type ControlHandle = { choose: (number: string) => void; open: (request: ViewerRequest, title?: string) => void; resume: (id: number) => void }
+export type ControlHandle = { open: (request: ViewerRequest, title?: string) => void; resume: (id: number) => void }
 type Tab = { id: number; view: Viewer; title: string; alias: string; binding?: string }
 type Props = {
   ref: Ref<ControlHandle>
@@ -29,12 +30,11 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, che
   const linkField = useRef<HTMLInputElement>(null)
   const passwordField = useRef<HTMLInputElement>(null)
   const [destination, setDestination] = useState('')
-  const number = destination.replace(/\s/g, '').replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10))
-    .replace(/^(\d{3})[-－](\d{3})[-－](\d{3})$/, '$1$2$3')
-  const linkMode = /[^0-9－-]/.test(number)
+  const number = deviceCode(destination)
+  const linkMode = /[^0-9－–—-]/.test(number)
   const [tabs, setTabs] = useState<Tab[]>([])
-  const shares = devices.filter(d => sharing(d) && !tabs.some(tab => tab.binding === d.id)).sort(deviceOrder(sharing, false))
-  const shortcut = shares.find(d => quickShare(d) && (shares.length === 1 || d.favorite || d.lastConnected))
+  const recentTabs = useRef<number[]>([])
+  const quick = quickComputers(devices, d => canConnect(d) && !tabs.some(tab => tab.binding === d.id), nameOf)
   const known = number ? devices.find(d => d.role !== 'host' && d.number === number &&
     (d.role === 'share' || d.rights.enabled) && d.hostOnline && !d.connected) : undefined
   const direct = known && accountShare(known)
@@ -68,6 +68,7 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, che
     }
   }, [])
   useLayoutEffect(() => {
+    if (active !== undefined) recentTabs.current = [...recentTabs.current.filter(id => id !== active), active]
     for (const { id, view } of tabs) {
       view.root.hidden = active !== id
       view.background(!visible || id !== active)
@@ -100,7 +101,8 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, che
         viewers.current.delete(id)
         if (!alive.current) return
         setClipboard(current => current === view ? undefined : current)
-        const fallback = [...viewers.current.keys()].at(-1)
+        recentTabs.current = recentTabs.current.filter(other => viewers.current.has(other))
+        const fallback = recentTabs.current.at(-1) ?? [...viewers.current.keys()].at(-1)
         setTabs(last => last.filter(tab => tab.id !== id))
         setActive(last => last === id ? fallback : last)
         if (reason) message.info(original + ' · ' + reason)
@@ -138,14 +140,6 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, che
       home()
       setActive(id)
     },
-    choose(number) {
-      if (!canOpen) return
-      setActive(undefined)
-      setDestination(number)
-      if (passwordField.current) passwordField.current.value = ''
-      home()
-      requestAnimationFrame(() => passwordField.current?.focus())
-    },
   }))
 
   function rename({ view, alias, id }: Tab, name: string) {
@@ -159,14 +153,18 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, che
     input.select()
   }
 
+  const names = tabs.map(tab => {
+    const device = devices.find(d => d.role === 'viewer' && d.id === tab.binding)
+    return device ? nameOf(device) : tab.title
+  })
+  const labels = sessionLabels(tabs.map((tab, i) => tab.alias || names[i]!))
   return <section id="control" hidden={!enabled} aria-label="控制其他设备">
     <div id="view-tabs" aria-label="设备标签" ref={tabList} hidden={!tabs.length}>
-      {tabs.map(tab => {
-        const device = devices.find(d => d.role === 'viewer' && d.id === tab.binding)
-        const name = device ? nameOf(device) : tab.title
-        const title = tab.alias ? tab.alias + ' · ' + name : name
+      {tabs.map((tab, index) => {
+        const name = names[index]!
+        const title = tab.alias ? labels[index] + ' · ' + name : labels[index]
         return <div className="tab" key={tab.id} aria-current={active === tab.id ? 'page' : undefined}>
-          <button className="tab-label" title={title} onClick={() => setActive(tab.id)}>{tab.alias || name}</button>
+          <button className="tab-label" title={title} onClick={() => setActive(tab.id)}>{labels[index]}</button>
           <button className="rename" title="标签备注 · 仅本次连接" aria-label={'备注 ' + title} aria-haspopup="dialog" onClick={() => rename(tab, name)}>✎</button>
           <button className="dismiss" aria-label={'结束本次远控 ' + title} onClick={() => tab.view.close()}>×</button>
         </div>
@@ -208,17 +206,26 @@ export function Control({ ref, computer, devices, enabled, visible, canOpen, che
     }}>
       <header className="launch-heading">
         <h2>控制其他设备</h2>
-        {shares.length > 0 && canOpen && <div className="share-shortcuts">
-          {shortcut && <button type="button" className="text" id="quick-share" disabled={!!checking} aria-busy={!!checking}
-            title={nameOf(shortcut)} onClick={() => chooseShare(shortcut.id)}>
-            <span>{checking ? '正在连接…' : '连接 ' + nameOf(shortcut)}</span>
-          </button>}
-          {(!shortcut || shares.length > 1) && <button type="button" className="text" id="choose-share" onClick={() => chooseShare()}>
-            <span>{shortcut ? '全部 ' + shares.length + ' 台' : shares.length + ' 台电脑正在共享'}</span>
-            <svg className="icon" aria-hidden><use href="#arrow" /></svg>
-          </button>}
-        </div>}
+        {quick.total > 0 && <button type="button" className="text" id="choose-share" onClick={() => chooseShare()}>
+          {quick.total > quick.items.length && `${quick.total} 台可连接 · `}全部设备
+          <svg className="icon" aria-hidden><use href="#arrow" /></svg>
+        </button>}
       </header>
+      {quick.total > 0 && <div className="quick-computers" role="group" aria-label="可连接的电脑">
+        {quick.items.map(({ row, name, detail, ambiguous }) => {
+          const password = needsPassword(row)
+          const hint = password ? '需密码' : row.needsCode ? '需验证码' : row.sharing ? '共享中' : '在线'
+          return <button key={row.id} type="button" disabled={!!checking || !canOpen} aria-busy={checking === row.id}
+            title={[name, detail, hint].filter(Boolean).join(' · ')} onClick={() => chooseShare(row.id)}>
+            <span className="quick-icon"><Monitor size={20} aria-hidden /></span>
+            <span className="quick-info">
+              <strong><bdi>{name}</bdi>{row.favorite && <Star size={13} fill="currentColor" aria-label="已收藏" />}</strong>
+              <span>{checking === row.id ? '正在连接…' : ambiguous && detail ? detail : [hint, detail].filter(Boolean).join(' · ')}</span>
+            </span>
+            {password || row.needsCode ? <LockKeyhole size={16} aria-hidden /> : <ArrowUpRight size={17} aria-hidden />}
+          </button>
+        })}
+      </div>}
       <label className="new-view-name">本机名称
         <input id="viewer-name" maxLength={32} autoComplete="off" placeholder={computer.placeholder} value={computer.name}
           onChange={e => computer.setName(e.target.value)} />

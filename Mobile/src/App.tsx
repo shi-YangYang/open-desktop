@@ -2,10 +2,10 @@ import React, {useEffect, useState} from 'react';
 import {BackHandler, Keyboard, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {MD3LightTheme, PaperProvider} from 'react-native-paper';
 import {Laptop, MonitorSmartphone, Settings2} from 'lucide-react-native';
-import {useMobileState, send, type AppState, type Page} from './model';
+import {useMobileState, send, type AppState, type Device, type Page} from './model';
 import {Access, Loading} from './Access';
 import {Control} from './Control';
-import {Devices} from './Devices';
+import {DevicePassword, Devices} from './Devices';
 import {Settings} from './Settings';
 import {Remote, SessionTabs} from './Remote';
 import {blue, line, mist, muted, Notice, surface, Tap} from './ui';
@@ -19,7 +19,7 @@ const menu = [
 
 function Workspace({state}: {state: AppState}) {
   const [page, setPage] = useState<Page>('control');
-  const [chosen, setChosen] = useState('');
+  const [target, setTarget] = useState<Device>();
   const [typing, setTyping] = useState(false);
   const [size, setSize] = useState({width:0, height:0});
   const wide = size.width >= 685 && size.width > size.height;
@@ -34,15 +34,15 @@ function Workspace({state}: {state: AppState}) {
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       if (current !== 'control') {setPage('control'); return true;}
-      if (state.tabs.length) {send('tab', {id:state.tabs[state.tabs.length-1].id}); return true;}
+      const previous = state.tabs.find(tab => tab.resume) ?? state.tabs[state.tabs.length-1];
+      if (previous) {send('tab', {id:previous.id}); return true;}
       return false;
     });
     return () => back.remove();
   }, [current, state.tabs]);
 
-  function go(next: Page, number = '') {
+  function go(next: Page) {
     Keyboard.dismiss();
-    setChosen(number);
     setPage(next);
   }
   const nav = <View style={[s.nav, wide && s.rail]} accessibilityRole="tablist">
@@ -72,12 +72,13 @@ function Workspace({state}: {state: AppState}) {
         contentContainerStyle={s.content}>
         <View style={[s.column, split && current === 'control' && s.expanded]}>
           {current !== 'control' && <Notice text={state.message} dismiss={() => send('dismiss')}/>}
-          {current === 'control' ? <Control state={state} initialNumber={chosen} split={split} devices={() => go('devices')}/> :
-            current === 'devices' ? <Devices {...state} choose={number => go('control', number)}/> : <Settings {...state}/>}
+          {current === 'control' ? <Control state={state} choose={setTarget} split={split} devices={() => go('devices')}/> :
+            current === 'devices' ? <Devices {...state} choose={setTarget}/> : <Settings {...state}/>}
         </View>
       </ScrollView>
       {!wide && !typing && nav}
     </View>
+    {target && <DevicePassword target={target} state={state} close={() => setTarget(undefined)}/>}
   </View>;
 }
 

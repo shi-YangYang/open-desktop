@@ -121,6 +121,7 @@ func (g *gateway) livePreview(w http.ResponseWriter, r *http.Request) {
 	room.peers[index] = socket
 	if room.peers[1-index] != nil {
 		p.joined()
+		g.rememberPair(p)
 		close(room.ready)
 	}
 	g.mu.Unlock()

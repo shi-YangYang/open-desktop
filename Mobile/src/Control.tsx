@@ -1,19 +1,19 @@
 import React, {useRef, useState} from 'react';
-import {Keyboard, Platform, StyleSheet, Text, TextInput, useWindowDimensions, View} from 'react-native';
-import {ArrowRight, ChevronRight, Link2, LockKeyhole, Monitor, PencilLine, ScanLine, Smartphone, X} from 'lucide-react-native';
+import {Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View} from 'react-native';
+import {ArrowRight, ChevronRight, Link2, LockKeyhole, Monitor, PencilLine, ScanLine, Smartphone, Star, X} from 'lucide-react-native';
 import {Displays, Mark, Tide} from './Artwork';
-import {accountShare, Computer, connectable} from './Devices';
-import {blue, ink, muted, Notice, Primary, Row, styles as ui, Tap, teal} from './ui';
+import {accountShare, connectable, needsPassword, openComputer, type Choose} from './Devices';
+import {blue, ink, line, mist, muted, Notice, Primary, Row, styles as ui, Tap, teal, Tile} from './ui';
 import {completeInvitation, send, type AppState} from './model';
-import {deviceOrder} from '../../Shared/Directory';
+import {deviceCode, quickComputers} from '../../Shared/Directory';
 
-export function Control({state, devices, split, initialNumber}: {state: AppState; devices: () => void; split: boolean; initialNumber: string}) {
+export function Control({state, devices, split, choose}: {state: AppState; devices: () => void; split: boolean; choose: Choose}) {
   const {width, height, fontScale} = useWindowDimensions();
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const name = useRef<React.ComponentRef<typeof TextInput>>(null);
   const pin = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [linkMode, setLinkMode] = useState(false);
-  const [value, setValue] = useState(initialNumber);
+  const [value, setValue] = useState('');
   const [password, setPassword] = useState('');
   const [draft, setDraft] = useState(state.name);
   const [focus, setFocus] = useState<'target' | 'password'>();
@@ -21,16 +21,10 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
   const compact = height < 700;
   const narrow = width < 380 || (split && width < 860) || fontScale > 1.18;
   const reconnecting = state.stale || state.retrying || state.offline;
-  const online = reconnecting ? [] : state.devices.filter(row =>
-    connectable(row) && !state.tabs.some(tab => tab.device === row.id));
-  const sharing = online.filter(row => row.sharing);
-  const choices = (sharing.length ? sharing : online).sort(deviceOrder(connectable, false));
-  const shortcut = choices.length === 1 ? choices[0] :
-    choices.find(row => (row.favorite || row.lastConnected) && (accountShare(row) ||
-      (!row.unbound && row.canReturn && !row.needsPassword && !row.needsCode)));
-  const slim = compact || choices.length > 0;
-  const number = value.replace(/\s/g, '').replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10))
-    .replace(/^(\d{3})[-－](\d{3})[-－](\d{3})$/, '$1$2$3');
+  const quick = quickComputers(state.devices,
+    row => !reconnecting && connectable(row) && !state.tabs.some(tab => tab.device === row.id),
+    row => row.alias || row.name);
+  const number = deviceCode(value);
   const validNumber = /^[1-9][0-9]{8}$/.test(number);
   const known = !linkMode && validNumber && !reconnecting
     ? state.devices.find(row => row.number === number && (row.unbound || row.enabled) && row.online && !row.connected)
@@ -80,47 +74,63 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
     clearEntry();
     send('scan');
   }
-  const hero = <View style={[s.hero, {minHeight:slim ? 180 : 248}]}>
+  const hero = <View style={[s.hero, {minHeight:compact ? 180 : 248}]}>
     <Tide/>
     <View pointerEvents="none" style={[s.displays, {width:narrow ? '46%' : '52%'}]}>
       <Displays/>
     </View>
-    <View style={[s.copy, slim && {paddingVertical:17}, narrow && {paddingLeft:17}]}>
+    <View style={[s.copy, compact && {paddingVertical:17}, narrow && {paddingLeft:17}]}>
       <Text style={[s.heroTitle, narrow && {fontSize:24}]} maxFontSizeMultiplier={1.22}>连接电脑</Text>
       <Text style={s.tip} maxFontSizeMultiplier={1.16}>
         {narrow ? '在电脑上打开\n「共享本机」' : '电脑上打开「共享本机」'}
       </Text>
-      <View style={{marginTop:slim ? 17 : 34, alignSelf:'flex-start'}}>
+      <View style={{marginTop:compact ? 17 : 34, alignSelf:'flex-start'}}>
         <Primary title={state.canScan ? '扫码连接' : linkMode ? '设备代码' : '粘贴链接'}
           onPress={state.canScan ? scan : switchEntry}
-          icon={state.canScan ? ScanLine : linkMode ? Monitor : Link2} inverted small={narrow || slim}/>
+          icon={state.canScan ? ScanLine : linkMode ? Monitor : Link2} inverted small={narrow || compact}/>
       </View>
     </View>
   </View>;
 
-  function choose(number: string) {
-    setLinkMode(false);
-    setValue(number);
-    setPassword('');
-    setSubmitted(false);
-    requestAnimationFrame(() => pin.current?.focus());
-  }
-
-  const quick = !shortcut && choices.length > 1 ? <Tap label="选择设备" onPress={devices} style={[ui.card, s.picker]}>
-    <Text style={ui.title}>{choices.length} 台电脑{sharing.length ? '正在共享' : '在线'}</Text>
-    <Text style={[ui.link, {marginLeft:'auto'}]}>选择设备</Text><ChevronRight size={16} color={blue}/>
-  </Tap> : shortcut && <View style={s.quick}>
+  const launcher = quick.total > 0 && <View style={s.quick}>
     <View style={s.quickHead}>
-      <Text style={ui.title}>我的电脑</Text>
+      <Text style={ui.title}>我的电脑{quick.total > quick.items.length ? ' · ' + quick.total : ''}</Text>
       <Tap label="全部设备" onPress={devices} style={{paddingHorizontal:4}}>
-        <Text style={ui.link}>{choices.length > 1 ? '全部 ' + choices.length + ' 台' : '全部设备'}</Text>
+        <Text style={ui.link}>全部设备</Text>
         <ChevronRight size={16} color={blue}/>
       </Tap>
     </View>
-    <Computer name={draft.trim()} row={shortcut} stale={false} choose={choose}/>
+    <View style={ui.card}>
+      {quick.items.map(({row, name:label, detail, ambiguous}, index) => {
+        const password = needsPassword(row);
+        const hint = password ? '需密码' : row.needsCode ? '需验证码' : row.sharing ? '共享中' : '在线';
+        return <Pressable key={row.id} accessibilityRole="button" accessibilityLabel={'连接：' + label}
+          accessibilityHint={[hint, detail].filter(Boolean).join(' · ')}
+          onPress={() => {Keyboard.dismiss(); openComputer(row, draft.trim(), choose);}}
+          style={({pressed}) => [s.shortcut, pressed && {backgroundColor:mist}]}>
+          <Tile icon={Monitor}/>
+          <View style={[s.shortcutBody, index > 0 && s.divider]}>
+            <View style={{flex:1, gap:4}}>
+              <View style={s.label}>
+                <Text numberOfLines={2} textBreakStrategy="balanced" style={[ui.title, {flexShrink:1}]}>{label}</Text>
+                {row.favorite && <Star color="#D99011" size={14} fill="#FFBC3C"/>}
+              </View>
+              <View style={s.label}>
+                <View style={ui.dot}/>
+                <Text style={s.hint}>{hint}</Text>
+                {!!detail && <Text style={s.extra} numberOfLines={1} adjustsFontSizeToFit={ambiguous}>{detail}</Text>}
+              </View>
+            </View>
+            <View style={s.arrow}>
+              {password || row.needsCode ? <LockKeyhole color={blue} size={16}/> : <ArrowRight color={blue} size={19}/>}
+            </View>
+          </View>
+        </Pressable>;
+      })}
+    </View>
   </View>;
   return <>
-    <View style={[s.head, compact && s.shortHead]}>
+    <View style={[s.head, (compact || quick.total > 0) && s.shortHead]}>
       <View style={s.brand}><Mark/><Text style={s.wordmark} numberOfLines={1} adjustsFontSizeToFit>Open Desktop</Text></View>
       <View style={s.health}>
         <View style={[ui.dot, reconnecting && {backgroundColor:'#E1A13F'}]}/>
@@ -130,10 +140,17 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
       </View>
     </View>
     <View style={split ? s.split : undefined}>
-      {!split && quick}
+      {!split && launcher}
       <View style={[s.shell, split && {flex:1.16}]}>
-        {hero}
-        <View style={s.manual}>
+        {quick.total ? <View style={s.other}>
+          <Text style={ui.title}>连接其他电脑</Text>
+          <Tap label={state.canScan ? '扫码连接' : linkMode ? '设备代码' : '粘贴链接'} style={{paddingHorizontal:6}}
+            onPress={state.canScan ? scan : switchEntry}>
+            {state.canScan ? <ScanLine color={blue} size={19}/> : <Link2 color={blue} size={18}/>}
+            <Text style={ui.link}>{state.canScan ? '扫码' : linkMode ? '设备代码' : '粘贴链接'}</Text>
+          </Tap>
+        </View> : hero}
+        <View style={[s.manual, quick.total > 0 && {paddingTop:4}]}>
           <View style={[s.entry, focus === 'target' && s.focused, submitted && !!error && !validNumber && s.invalid]}>
             {linkMode ? <Link2 color={muted} size={21}/> : <Monitor color={muted} size={21}/>}
             <TextInput key={linkMode ? 'link' : 'number'} ref={input} value={value}
@@ -156,7 +173,7 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
           </View>
           {!linkMode && !direct && <View style={[s.entry, focus === 'password' && s.focused, submitted && !!error && validNumber && s.invalid]}>
             <LockKeyhole color={muted} size={21}/>
-            <TextInput ref={pin} autoFocus={!!initialNumber} accessibilityLabel="连接密码" editable={!hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '4～8 位连接密码'}
+            <TextInput ref={pin} accessibilityLabel="连接密码" editable={!hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '4～8 位连接密码'}
               placeholderTextColor="#7586A0" secureTextEntry keyboardType="number-pad" autoComplete="off"
               importantForAutofill="no" maxLength={12} returnKeyType="go" value={password}
               onFocus={() => setFocus('password')} onBlur={() => setFocus(undefined)}
@@ -168,7 +185,7 @@ export function Control({state, devices, split, initialNumber}: {state: AppState
         </View>
       </View>
       <View style={split && {flex:1}}>
-        {split && quick}
+        {split && launcher}
         <Notice text={state.message} dismiss={() => send('dismiss')}/>
         <Text style={[ui.section, compact && {marginTop:split ? 0 : 15}]}>连接偏好</Text>
         <View style={ui.card}>
@@ -200,7 +217,14 @@ const s = StyleSheet.create({
   heroTitle:{color:'#FFF', fontSize:28, letterSpacing:-.75, fontWeight:'800'},
   tip:{fontSize:13, lineHeight:19, color:'#F1F9FF', marginTop:9},
   displays:{position:'absolute', right:'1%', top:'6%', height:'88%'},
-  picker:{padding:16, marginBottom:17},
+  shortcut:{flexDirection:'row', alignItems:'center', gap:13, paddingLeft:16},
+  shortcutBody:{flex:1, flexDirection:'row', alignItems:'center', gap:7, paddingRight:16, paddingVertical:14, minHeight:76},
+  divider:{borderTopWidth:StyleSheet.hairlineWidth, borderTopColor:line},
+  label:{flexDirection:'row', alignItems:'center', gap:6},
+  hint:{fontSize:13, color:teal},
+  extra:{flexShrink:1, color:muted, fontSize:13, fontVariant:['tabular-nums']},
+  arrow:{width:34, height:34, borderRadius:13, backgroundColor:mist, alignItems:'center', justifyContent:'center'},
+  other:{paddingLeft:18, paddingRight:12, paddingTop:9, flexDirection:'row', alignItems:'center', justifyContent:'space-between'},
   quick:{gap:6, marginBottom:17},
   quickHead:{flexDirection:'row', alignItems:'center', justifyContent:'space-between', paddingHorizontal:3},
   shell:{backgroundColor:'white', borderRadius:25, overflow:'hidden'},

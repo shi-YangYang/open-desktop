@@ -1,18 +1,19 @@
 import React, {useState} from 'react';
 import {KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {Star, X} from 'lucide-react-native';
-import {aliasLimit, groupLimit} from '../../Shared/Directory';
+import {aliasLimit, groupLimit, labelsOf} from '../../Shared/Directory';
 import {send, type Device} from './model';
 import {blue, ink, line, mist, muted, Option, Primary, red, styles as ui, Tap} from './ui';
 
 export function DeviceEditor({row, groups, close, canDisconnect}: {row:Device; groups:string[]; close:()=>void; canDisconnect:boolean}) {
-  const [alias, setAlias] = useState(row.alias ?? '');
-  const [group, setGroup] = useState(row.group ?? '');
-  const [favorite, setFavorite] = useState(!!row.favorite);
-  const changed = alias.trim() !== (row.alias ?? '') || group.trim() !== (row.group ?? '') || favorite !== !!row.favorite;
+  const [before] = useState(() => labelsOf(row));
+  const [alias, setAlias] = useState(before.alias);
+  const [group, setGroup] = useState(before.group);
+  const [favorite, setFavorite] = useState(before.favorite);
+  const changed = alias.trim() !== before.alias || group.trim() !== before.group || favorite !== before.favorite;
   function save() {
     if (!changed) return;
-    send('edit', {id:row.id, alias:alias.trim(), group:group.trim(), favorite});
+    send('edit', {id:row.id, alias:alias.trim(), group:group.trim(), favorite, before, bookKey:row.bookKey});
     close();
   }
   return <Modal transparent animationType="fade" onRequestClose={close}>
@@ -38,14 +39,20 @@ export function DeviceEditor({row, groups, close, canDisconnect}: {row:Device; g
           <View style={s.favorite}>
             <Option icon={Star} title="收藏设备" value={favorite} onChange={setFavorite} last/>
           </View>
+          {row.canImport && !changed && <Tap label="将本机旧记录导入当前钉钉账号" style={s.disconnect} onPress={() => {
+            close(); send('edit', {id:row.id, ...before, before, bookKey:row.bookKey, importLocal:true});
+          }}><Text style={{color:blue, fontSize:14}}>将本机旧记录导入当前钉钉账号</Text></Tap>}
           {canDisconnect && <Tap label="断开连接" style={s.disconnect} onPress={() => {close(); send('disconnect', {id:row.id});}}>
             <Text style={{color:blue, fontSize:15}}>断开连接</Text>
           </Tap>}
         </ScrollView>
         <View style={s.actions}>
-          <Tap label="解除绑定" style={s.unbind} onPress={() => {close(); send('forget', {id:row.id});}}>
+          {!row.unbound && <Tap label="解除绑定" style={s.unbind} onPress={() => {close(); send('forget', {id:row.id});}}>
             <Text style={{color:red, fontSize:15}}>解除绑定</Text>
-          </Tap>
+          </Tap>}
+          {row.saved && <Tap label="移除记录" style={s.unbind} onPress={() => {
+            close(); send('edit', {id:row.id, ...before, before, bookKey:row.bookKey, remove:true});
+          }}><Text style={{color:red, fontSize:15}}>移除记录</Text></Tap>}
           <Primary title="保存" small disabled={!changed} onPress={save}/>
         </View>
       </View>
@@ -65,6 +72,6 @@ const s = StyleSheet.create({
   group: {backgroundColor:mist, minHeight:38, paddingHorizontal:12},
   favorite: {marginHorizontal:-15, marginVertical:5},
   disconnect: {backgroundColor:mist, marginBottom:8},
-  actions: {flexDirection:'row', alignItems:'center', paddingHorizontal:22, paddingBottom:18, paddingTop:6},
+  actions: {flexDirection:'row', alignItems:'center', justifyContent:'flex-end', paddingHorizontal:22, paddingBottom:18, paddingTop:6},
   unbind: {marginRight:'auto'},
 });

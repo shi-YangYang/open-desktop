@@ -36,6 +36,7 @@ type pairing struct {
 	expiry                 time.Time // original invite or absolute eight-hour cap
 	connectBy              time.Time // non-zero until both peers have joined
 	joins                  int
+	firstJoin              int64 // server time of the first authenticated pair, not a retry
 	room                   *liveRoom
 }
 
@@ -58,6 +59,9 @@ func (p *pairing) awaitingPeers(now time.Time) {
 
 func (p *pairing) joined() {
 	p.joins++
+	if p.joins == 1 {
+		p.firstJoin = time.Now().Unix()
+	}
 	p.connectBy = time.Time{}
 	p.timer.Reset(time.Until(p.expiry))
 }

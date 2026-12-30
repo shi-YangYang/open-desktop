@@ -158,7 +158,8 @@ final class PhoneClient: ObservableObject {
                  "alias":row.alias ?? "", "group":row.group ?? "", "favorite":row.favorite == true, "lastConnected":row.lastConnected ?? 0,
                  "connected":row.connected == true, "control":row.rights.control, "hostLocked":row.hostLocked == true,
                  "needsCode":row.needsCode == true, "canReturn":row.returning,
-                 "sharing":row.sharing == true, "unbound":row.role == "share",
+                 "sharing":row.sharing == true, "unbound":row.role != "viewer",
+                 "bookKey":row.bookKey ?? "", "saved":row.role == "saved", "self":row.role == "self", "canImport":row.canImport == true,
                  "onlineSince":row.onlineSince ?? 0, "accountJoin":row.accountJoin == true, "needsPassword":row.needsPassword == true]
             }
             data["stale"] = !directory.message.isEmpty
@@ -238,7 +239,8 @@ final class PhoneClient: ObservableObject {
         case "update": checkVersion()
         case "autoUpdate": defaults.set(on ? account.server : "", forKey:updateKey)
         case "join", "disconnect", "forget", "edit":
-            guard let row = directory.rows.first(where: { $0.role == "viewer" && $0.id == id }) else { return }
+            guard let row = directory.rows.first(where: { $0.id == id && ($0.role == "viewer" ||
+                (op == "edit" && !$0.localHost && $0.bookKey != nil)) }) else { return }
             if op == "edit" { directory.change("edit",row,payload:raw) }
             else if op == "disconnect" { directory.change("disconnect",row) }
             else if op == "forget" { removal = row }
@@ -300,7 +302,10 @@ final class PhoneClient: ObservableObject {
         guard sessionList.count < 6 else { message = "最多同时连接 6 台设备。"; changed(); return }
         message = ""
         serial += 1
-        let tab = PhoneSession(title:device?.name ?? (number.isEmpty ? "桌面 \(serial)" : number)) { [weak self] in self?.changed() }
+        let shared = directory.message.isEmpty && !number.isEmpty ?
+            directory.rows.first { !$0.localHost && $0.sharing == true && $0.number == number } : nil
+        let title = device?.name ?? shared?.name ?? (number.isEmpty ? "桌面 \(serial)" : number)
+        let tab = PhoneSession(title:title) { [weak self] in self?.changed() }
         sessionList.append(tab)
         selected = tab
         tab.viewer.connect(input,

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"spark-sharkode/Session/devicepolicy"
+	"spark-sharkode/internal/devicebook"
 )
 
 var deviceRoles = [...]string{"host", "viewer"}
@@ -46,6 +47,7 @@ func (g *gateway) deviceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/enroll/join-account", g.joinAccount)
 	mux.HandleFunc("POST /v1/enroll/share-password", g.changePassword)
 	mux.HandleFunc("POST /v1/enroll/approval-heartbeat", g.approvalHeartbeat)
+	mux.HandleFunc("POST /v1/enroll/device-note", g.editDeviceNote)
 	for _, op := range []string{"bind", "presence", "request", "collect", "accept", "decline", "cancel", "unbind", "arm", "automatic", "disconnect", "device-code", "verified"} {
 		mux.HandleFunc("POST /v1/enroll/"+op, func(w http.ResponseWriter, r *http.Request) {
 			var in deviceInput
@@ -72,7 +74,8 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	defer d.mu.Unlock()
 	login := digest(r.Header.Get("X-Spark-Session"))
 	if op == "presence" {
-		return g.presence(in.Proofs, login, r.Header.Get(devicepolicy.DesktopStateHeader), r.Header.Get(devicepolicy.ShareListHeader) == "1")
+		return g.presence(in.Proofs, login, r.Header.Get(devicepolicy.DesktopStateHeader),
+			r.Header.Get(devicepolicy.ShareListHeader) == "1", r.Header.Get(devicebook.Header) == "1")
 	}
 	g.mu.Lock()
 	scope, valid := g.scope(), g.validLogin(login) && !g.draining
@@ -114,22 +117,24 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 
 // deviceOp holds the directory lock. Take one consistent snapshot of the
 // login, policy and rooms instead of locking and hashing the scope twice.
-func (g *gateway) presence(proofs []deviceProof, login [32]byte, state string, includeShares bool) (int, any) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.validLogin(login) || g.draining {
-		return 403, nil
-	}
+func (g *gateway) presence(proofs []deviceProof, login [32]byte, state string, includeShares, includeBook bool) (int, any) {
 	if len(proofs) > 16 {
 		return 400, nil
+	}
+	g.mu.Lock()
+	if !g.validLogin(login) || g.draining {
+		g.mu.Unlock()
+		return 403, nil
 	}
 	now := time.Now()
 	// Distinguish a connected room from a device that is merely online.
 	d := &g.registry
 	var scope string
 	active := make(map[string]bool, len(proofs))
-	if len(proofs) != 0 {
+	if len(proofs) != 0 || includeBook {
 		scope = g.scope()
+	}
+	if len(proofs) != 0 {
 		for _, proof := range proofs {
 			active[proof.ID] = false
 		}
@@ -192,7 +197,16 @@ func (g *gateway) presence(proofs []deviceProof, login [32]byte, state string, i
 		}
 		rows = append(rows, row)
 	}
-	return 200, mergeShares(rows, g.waitingShares(login, now, includeShares, rows))
+	rows = mergeShares(rows, g.waitingShares(login, now, includeShares, rows))
+	var me bookIdentity
+	if includeBook {
+		me = g.bookIdentity(login, scope)
+	}
+	g.mu.Unlock()
+	if me.owner != "" {
+		return d.withBook(me, rows)
+	}
+	return 200, rows
 }
 
 // Snapshot only display metadata under gateway.mu. A bound peer may see that
@@ -242,6 +256,7 @@ func (g *gateway) waitingShares(login [32]byte, now time.Time, include bool, row
 			if row.Host == "" {
 				row.Host = "电脑"
 			}
+			row.target = g.sharedTarget(p, row.Host)
 		}
 		waiting[inv.number] = row
 	}

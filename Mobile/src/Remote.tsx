@@ -1,5 +1,5 @@
-import React, {useEffect, useState} from 'react';
-import {BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import React, {useEffect, useRef, useState} from 'react';
+import {BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View} from 'react-native';
 import {
   Activity, ArrowUp, AudioLines, Check, ChevronRight, CircleStop, Clipboard, Expand,
   FileUp, Focus, Keyboard as Keys, Maximize, Monitor, Mouse, Pause, Play, Plus,
@@ -7,6 +7,7 @@ import {
 } from 'lucide-react-native';
 import {blue, ink, line, mist, muted, Notice, red, styles as ui, Tap} from './ui';
 import {send, type Session, type AppState, type Tool, type Transfer} from './model';
+import {sessionLabels} from '../../Shared/Directory';
 
 const shortcuts = [
   'Esc', 'Tab', '←', '↑', '↓', '→', '⌫', '↩', 'space', '⌘|c', '⌘|v', '⌘|z', '⌘|a', '⌘|x', '⌘|s', '⌘|f',
@@ -16,17 +17,37 @@ const shortcuts = [
 type Dispatch = (tool: Tool, value?: string) => void;
 
 export function SessionTabs({state, children}: {state: AppState; children?: React.ReactNode}) {
-  return <View style={s.tabLine}>
-    <ScrollView horizontal style={{flex:1}} contentContainerStyle={s.tabs} showsHorizontalScrollIndicator={false}>
-      {state.session && <Tap label="连接另一台电脑" onPress={() => send('home')} style={s.plus}>
-        <Plus size={19} color={blue}/>
-      </Tap>}
-      {state.tabs.map(({id, title}) => {
+  const rail = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [width, setWidth] = useState(0);
+  const floating = !!state.session?.landscape;
+  const labels = sessionLabels(state.tabs.map(tab => tab.title));
+  const current = state.session?.id ?? state.tabs.find(tab => tab.resume)?.id;
+  // Keep two entire targets visible even on a small phone. For more tabs
+  // scroll by whole slots so the selected target never gets clipped.
+  const columns = Math.min(labels.length, Math.max(2, Math.floor((width - 6) / 89)));
+  const slot = width && columns > 1 ? Math.max(50, (width - 6) / columns) : 0;
+  const compact = slot > 0 && slot < 138;
+  const currentIndex = state.tabs.findIndex(tab => tab.id === current);
+  const reveal = () => {
+    if (slot) rail.current?.scrollTo({x:Math.max(0, currentIndex - columns + 1) * slot, animated:false});
+  };
+  useEffect(reveal, [slot, currentIndex, columns]);
+  return <View style={[s.tabLine, floating && s.floatingTabs]}>
+    {state.session && !floating && <Tap label="连接另一台电脑" onPress={() => send('home')} style={s.plus}>
+      <Plus size={19} color={blue}/>
+    </Tap>}
+    <ScrollView ref={rail} horizontal style={{flex:1}} contentContainerStyle={s.tabs}
+      showsHorizontalScrollIndicator={labels.length > columns} snapToInterval={slot || undefined}
+      onLayout={event => setWidth(event.nativeEvent.layout.width)} onContentSizeChange={reveal}>
+      {state.tabs.map(({id}, index) => {
+        const title = labels[index]!;
         const selected = id === state.session?.id;
         return <Tap key={id} label={title} selected={selected} onPress={() => send(selected ? 'rename' : 'tab', {id})}
-          longPress={() => send('rename', {id})} style={[s.tab, selected && {backgroundColor:mist}]}>
-          <Monitor size={16} color={selected ? blue : muted}/>
-          <Text numberOfLines={1} style={[s.name, selected && {color:blue}]}>{title}</Text>
+          longPress={() => send('rename', {id})} style={[s.tab, slot ? {width:slot-6} : undefined,
+            compact && {paddingHorizontal:4}, selected && {backgroundColor:mist}]}>
+          {!compact && <Monitor size={16} color={selected ? blue : muted}/>}
+          <Text numberOfLines={1} ellipsizeMode="middle" adjustsFontSizeToFit={compact} minimumFontScale={0.88}
+            style={[s.name, selected && {color:blue}]}>{title}</Text>
         </Tap>;
       })}
     </ScrollView>
@@ -109,6 +130,7 @@ function FileProgress({transfer:t, run}: {transfer: Transfer; run: Dispatch}) {
 export function Remote({state, active:a}: {state:AppState; active:Session}) {
   const [keys, setKeys] = useState(false);
   const [short, setShort] = useState(false);
+  const narrow = useWindowDimensions().width < 400;
   const wide = !!a.landscape;
   const menu = wide && !!a.toolsOpen;
   const layout = wide ? 'floating' : short ? 'compact' : 'dock';
@@ -192,7 +214,7 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
         onPress={() => run('stats')}>
         <Activity color={a.warning ? red : blue} size={14}/>
         <Text style={[s.caption, {color:a.warning ? red : muted}]} numberOfLines={1}>
-          {showTabs ? a.metrics : a.metrics.split(' · ', 2).join(' · ')}
+          {showTabs && !narrow ? a.metrics : a.metrics.split(' · ', 2).join(' · ')}
         </Text>
         {a.detail && <ChevronRight color={muted} size={14}/>}
       </Tap>}
@@ -223,6 +245,7 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
       {dismiss}
       <View style={s.topLine} pointerEvents="box-none">{header}{hide}</View>
       <ScrollView style={s.menu} contentContainerStyle={s.menuContent}>
+        {state.tabs.length > 1 && <SessionTabs state={state}/>}
         <Notice text={a.message}/>
         {!a.locked && <>
           {a.transfer?.state ? <FileProgress transfer={a.transfer} run={run}/> : null}
@@ -266,10 +289,11 @@ const s = StyleSheet.create({
     marginTop:'auto', alignSelf:'center', maxWidth:840},
   tabLine:{flexDirection:'row', alignItems:'center', paddingRight:12, backgroundColor:'#FFF',
     borderBottomWidth:StyleSheet.hairlineWidth, borderColor:line},
-  tabs:{alignItems:'center', gap:6, paddingVertical:4, paddingHorizontal:12},
-  plus:{width:44},
+  floatingTabs:{borderRadius:16, paddingRight:4, overflow:'hidden'},
+  tabs:{alignItems:'center', gap:6, paddingVertical:4, paddingHorizontal:6},
+  plus:{width:44, marginLeft:6},
   tab:{paddingHorizontal:13},
-  name:{maxWidth:148, color:muted, fontSize:14, fontWeight:'600'},
+  name:{flexShrink:1, maxWidth:148, color:muted, fontSize:14, fontWeight:'600'},
   dock:{paddingHorizontal:13, paddingTop:8, paddingBottom:16, width:'100%', maxWidth:820, alignSelf:'center', gap:12},
   header:{flexDirection:'row', alignItems:'center', gap:7, paddingHorizontal:13, width:'100%', maxWidth:820,
     alignSelf:'center', paddingTop:5, minHeight:53},

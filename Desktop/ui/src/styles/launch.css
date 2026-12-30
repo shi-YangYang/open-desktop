@@ -24,8 +24,7 @@
   margin-bottom: 17px;
 }
 .launch-heading h2 { flex: none; font-size: 21px; font-weight: 650; line-height: 1.4; }
-.share-shortcuts { display: flex; align-items: center; min-width: 0; max-width: 100%; margin-left: auto; gap: 12px; }
-#edit-permissions, .share-shortcuts button {
+#edit-permissions, #choose-share {
   flex: none;
   margin-left: auto;
   min-height: 32px;
@@ -35,9 +34,53 @@
   font-weight: 500;
 }
 #edit-permissions .icon, #choose-share .icon { width: 17px; height: 17px; }
-.share-shortcuts button:first-child { flex-shrink: 1; min-width: 0; }
-.share-shortcuts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#edit-permissions:hover, .share-shortcuts button:hover { text-decoration: underline; text-underline-offset: 3px; }
+#edit-permissions:hover, #choose-share:hover { text-decoration: underline; text-underline-offset: 3px; }
+#home:has(.quick-computers) #sharing { padding-top: clamp(14px, 35vh - 200px, 100px); }
+.quick-computers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 172px), 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.quick-computers button {
+  justify-content: start;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 12px;
+  text-align: left;
+  background: #f5f8fc;
+  color: var(--muted);
+}
+.quick-computers button:enabled:hover, .quick-computers button[aria-busy=true] {
+  background: var(--ice);
+  color: var(--primary-strong);
+  filter: none;
+}
+.quick-computers button > svg { flex: none; }
+.quick-icon { color: var(--blue); position: relative; display: grid; margin-inline: 2px 3px; }
+.quick-icon::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  bottom: 1px;
+  width: 7px;
+  height: 7px;
+  background: var(--aqua);
+  border: 1.5px solid white;
+  border-radius: 50%;
+}
+.quick-info { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.quick-info strong { display: flex; align-items: center; gap: 5px; color: var(--ink); font-size: 15px; }
+.quick-info strong svg { color: #e59b13; flex: none; }
+.quick-info > span, .quick-info bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-info > span { font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.quick-computers button:only-child .quick-info { display: flex; align-items: baseline; gap: 12px; }
+.quick-computers button:only-child strong { min-width: 0; max-width: 66%; }
+@media (min-width: 641px) and (max-width: 890px) {
+  .quick-computers:has(> button:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .quick-computers button { padding-inline: 9px; gap: 5px; }
+  .quick-computers button > svg { display: none; }
+}
 #state {
   display: flex;
   align-items: center;
