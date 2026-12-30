@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Message, Messages, Spinner } from '@ui'
 import { Login, Settings, type Account } from './Account'
@@ -21,8 +21,21 @@ function readName() {
   catch { return '' }
 }
 
+function listEdge(main: HTMLElement) {
+  return Math.max(main.getBoundingClientRect().top, main.querySelector('#device-filters')?.getBoundingClientRect().bottom ?? 0)
+}
+
+// Pin the first readable device when leaving or replacing the list, without
+// measuring rows on scroll. A delayed poll can reorder favorites on return.
+function rememberList(main: HTMLElement) {
+  if (main.scrollTop <= 0) return
+  const edge = listEdge(main)
+  const row = [...main.querySelectorAll<HTMLElement>('[data-device-key]')].find(item => item.getBoundingClientRect().top >= edge)
+  return { offset: main.scrollTop, key: row?.dataset.deviceKey, gap: row ? row.getBoundingClientRect().top - edge : 0 }
+}
+
 function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: Session & { boot: Boot; account: Account }) {
-  const [page, select] = useState<Page>('home')
+  const [page, setPage] = useState<Page>('home')
   const [name, setName] = useState(readName)
   const [display, setDisplay] = useState<ComponentProps<typeof Sharing>['display']>()
   const [update, setUpdate] = useState(false)
@@ -30,11 +43,14 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
   const [sessions, setSessions] = useState<ReadonlyMap<string, number>>(new Map())
   const [checking, setChecking] = useState<string>()
   const [waiting, setWaiting] = useState(false)
-  const [downloading, setDownloading] = useState(false)
+  const [requestedDownload, setDownloading] = useState(false)
   const [starting, setStarting] = useState(false)
   const control = useRef<ControlHandle>(null)
   const directory = useRef<DeviceHandle>(null)
+  const main = useRef<HTMLElement>(null)
+  const devicePosition = useRef<ReturnType<typeof rememberList>>(undefined)
   const { active = false, viewers = 0, installed = '', download = null } = snapshot ?? {}
+  const downloading = requestedDownload || !!download
   const enabled = !active && !installed
   const canOpen = enabled && !offline && !starting && !downloading
   const locked = !!(active || viewers || installed || downloading || starting)
@@ -42,6 +58,31 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
   const localName = name.trim() || computer.placeholder
   const home = () => select('home')
 
+  function select(next: Page) {
+    if (page !== next) directory.current?.cancelChoice()
+    if (page === 'device' && next !== page && main.current) devicePosition.current = rememberList(main.current)
+    setPage(next)
+  }
+
+  function replaceDevices(next: { rows: Device[]; stale: boolean }) {
+    if (page === 'device' && main.current && next.rows !== rows) devicePosition.current = rememberList(main.current)
+    setDevices(next)
+  }
+
+  // The three pages share a scroller. Restore only the directory, not the
+  // previous screen's offset, when returning from a remote session.
+  useLayoutEffect(() => {
+    if (page !== 'device' && main.current) main.current.scrollTop = 0
+  }, [page])
+  useLayoutEffect(() => {
+    const pane = main.current
+    if (page !== 'device' || !pane) return
+    const position = devicePosition.current
+    pane.scrollTop = position?.offset ?? 0
+    if (!position?.key) return
+    const row = [...pane.querySelectorAll<HTMLElement>('[data-device-key]')].find(item => item.dataset.deviceKey === position.key)
+    if (row) pane.scrollTop += row.getBoundingClientRect().top - listEdge(pane) - position.gap
+  }, [page, rows])
   useEffect(() => {
     // Store just this computer's display name, never the connection form.
     try {
@@ -51,8 +92,9 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
   }, [name])
   useEffect(() => {
     if (installed || (active && page === 'settings')) select('home')
+    else if (downloading && !active && page !== 'settings') select('settings')
     if (installed) setDownloading(false)
-  }, [active, page, installed])
+  }, [active, page, installed, downloading])
   useEffect(() => {
     if (boot.platform === 'windows') window.encoderAvailable(true, boot.stream)
     return () => window.encoderAvailable(false)
@@ -71,22 +113,28 @@ function Workspace({ boot, account, action, busy, offline, snapshot, refresh }: 
           aria-label={id === 'settings' && update ? '设置，有新版本' : undefined}
           data-live={id === 'home' && active ? '' : undefined}
           data-waiting={id === 'device' && waiting ? '' : undefined}
-          data-update={id === 'settings' && update ? '' : undefined} onClick={() => select(id)}>
+          data-update={id === 'settings' && update ? '' : undefined} onClick={() => {
+            if (id === 'device' && page === id) main.current?.scrollTo(0, 0)
+            else select(id)
+          }}>
           <svg className="icon" aria-hidden><use href={'#' + pages[id][1]} /></svg><span>{pages[id][0]}</span>
         </button>)}
       </nav>
       <div className="brand" aria-label="Open Desktop"><span>Open Desktop</span></div>
     </aside>
-    <main>
-      <Devices ref={directory} rows={rows} stale={stale} update={setDevices} visible={page === 'device'} locked={locked && !snapshot?.link} canView={canOpen && viewers < 6} waiting={setWaiting}
+    <main ref={main}>
+      <Devices ref={directory} rows={rows} stale={stale} update={replaceDevices} visible={page === 'device'} locked={locked && !snapshot?.link} canView={canOpen && viewers < 6} waiting={setWaiting}
         checking={checking} setChecking={setChecking} sessions={sessions} resumeTab={tab => control.current?.resume(tab)}
         local={{ name: localName, retrying: account.retrying || offline, sharing: active }}
         home={home} refresh={refresh} open={(request, title) => control.current?.open(request, title)} />
       <div id="home" hidden={page !== 'home'}>
         <Sharing data={snapshot} signedIn={!!account.authenticated} server={account.server} offline={offline} computer={computer} display={display}
           refresh={refresh} pinned={boot.pinned} starting={starting} setStarting={setStarting} />
-        <Control ref={control} devices={stale || account.retrying || offline ? [] : rows} computer={computer} enabled={enabled} visible={enabled && page === 'home'}
-          checking={checking} canOpen={canOpen} home={home} setSessions={setSessions} chooseShare={id => id ? directory.current?.connect(id) : select('device')} refresh={refresh} />
+        <Control ref={control} devices={rows} stale={stale || !!account.retrying || offline} computer={computer} enabled={enabled} visible={enabled && page === 'home'}
+          checking={checking} cancelChoice={() => directory.current?.cancelChoice()} canOpen={canOpen} home={home} setSessions={setSessions} chooseShare={id => {
+            if (id) directory.current?.connect(id)
+            else { devicePosition.current = undefined; directory.current?.reset(); select('device') }
+          }} refresh={refresh} />
       </div>
       <section id="settings" aria-labelledby="settings-tab" hidden={page !== 'settings'}>
         {boot.platform === 'windows' && <Displays visible={page === 'settings'} value={display?.id ?? ''} select={setDisplay} />}

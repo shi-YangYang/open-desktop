@@ -8,6 +8,7 @@ import {
 import {blue, ink, line, mist, muted, Notice, red, styles as ui, Tap} from './ui';
 import {send, type Session, type AppState, type Tool, type Transfer} from './model';
 import {sessionLabels} from '../../Shared/Directory';
+import {fileSize} from '../../Shared/fileSize';
 
 const shortcuts = [
   'Esc', 'Tab', '←', '↑', '↓', '→', '⌫', '↩', 'space', '⌘|c', '⌘|v', '⌘|z', '⌘|a', '⌘|x', '⌘|s', '⌘|f',
@@ -20,7 +21,7 @@ export function SessionTabs({state, children}: {state: AppState; children?: Reac
   const rail = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [width, setWidth] = useState(0);
   const floating = !!state.session?.landscape;
-  const labels = sessionLabels(state.tabs.map(tab => tab.title));
+  const labels = sessionLabels(state.tabs);
   const current = state.session?.id ?? state.tabs.find(tab => tab.resume)?.id;
   // Keep two entire targets visible even on a small phone. For more tabs
   // scroll by whole slots so the selected target never gets clipped.
@@ -110,11 +111,12 @@ function FileProgress({transfer:t, run}: {transfer: Transfer; run: Dispatch}) {
   const progress = Math.floor(100*t.done/Math.max(1,t.size));
   const phase = invited ? '请求发送' : verified ? '校验通过' : t.state === 'reading' ? '读取中'
     : t.state === 'offered' ? '正在准备传输'
-    : t.state === 'sent' ? '等待校验' : (t.state === 'receiving' ? '接收中 ' : '发送中 ') + progress + '%';
+    : t.state === 'sent' ? '等待接收确认' : t.state === 'verified' ? '正在保存' + (progress ? ' ' + progress + '%' : '')
+    : (t.state === 'receiving' ? '接收中 ' : '发送中 ') + progress + '%';
   return <View style={s.file}>
     <View style={{flex:1}}>
       <Text style={s.keyText} numberOfLines={2}>{t.name}</Text>
-      <Text style={ui.detail}>{phase} · {(t.size/1048576).toFixed(2)} MB</Text>
+      <Text style={ui.detail}>{phase} · {fileSize(t.size)}</Text>
     </View>
     {(invited || verified) && <Tap label={confirm} onPress={() => run(invited ? 'accept' : 'save', t.id)}>
       <Check size={17} color={blue}/><Text style={ui.link}>{confirm}</Text>

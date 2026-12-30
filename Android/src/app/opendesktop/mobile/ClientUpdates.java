@@ -13,7 +13,10 @@ import android.os.Looper;
 import android.view.View;
 import android.widget.*;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.math.BigInteger;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -60,7 +63,7 @@ final class ClientUpdates {
     }
     JSONObject snapshot() throws org.json.JSONException {
         return new JSONObject().put("auto",automatic).put("checking",checking).put("available",offer!=null)
-            .put("message",offer==null?message:"可更新至 v"+offer.optString("version"));
+            .put("message",offer==null?message:(ready?"已下载 v":"可更新至 v")+offer.optString("version"));
     }
     void checkOrShow() {
         if(offer==null)lookup();
@@ -144,17 +147,38 @@ final class ClientUpdates {
         activity.changed();render();
         tasks.execute(()->{
             try{
-                JSONObject response=new JSONObject(access.account.checkUpdate());
+                JSONObject release=new JSONObject(access.account.checkUpdate()).optJSONObject("release");
+                boolean available=release!=null&&!release.optString("signature").equals(withdrawn);
+                boolean cached=available&&matchesCache(release);
                 ui.post(()->{
                     if(!live())return;
                     checking=false;
-                    offer=response.optJSONObject("release");
-                    if(offer!=null&&offer.optString("signature").equals(withdrawn))offer=null;
+                    offer=available?release:null;
+                    ready=cached;
                     message=offer!=null?"":withdrawn==null?"已是最新版本":"该版本暂不可用，请稍后再检查。";
                     activity.changed();render();
                 });
             }catch(Exception e){ui.post(()->failed(e));}
         });
+    }
+
+    // The system installer can outlive our process. Reuse only the exact APK
+    // from the current signed offer, not a saved flag or a matching version.
+    private boolean matchesCache(JSONObject release){
+        File apk=UpdatePackage.file(activity);
+        if(!apk.isFile()||apk.length()!=release.optLong("size"))return false;
+        try(FileInputStream file=new FileInputStream(apk)){
+            MessageDigest digest=MessageDigest.getInstance("SHA-256");
+            byte[] buffer=new byte[64*1024];
+            for(int n;(n=file.read(buffer))>0;){
+                if(Thread.currentThread().isInterrupted())return false;
+                digest.update(buffer,0,n);
+            }
+            String hash=String.format(java.util.Locale.ROOT,"%064x",new BigInteger(1,digest.digest()));
+            if(!hash.equals(release.getString("sha256")))return false;
+            validate(apk,release.getString("version"));
+            return true;
+        }catch(Exception stale){return false;}
     }
     private void failed(Exception e){
         if(!live())return;
@@ -210,7 +234,7 @@ final class ClientUpdates {
             transfer=null;
             ui.removeCallbacks(progressTick);
             ready=true;
-            render();
+            activity.changed();render();
             if(dialog.isShowing()&&(activity.hasWindowFocus()||dialog.getWindow().getDecorView().hasWindowFocus()))install();
         }finally{verified.delete();}
     }
@@ -228,7 +252,7 @@ final class ClientUpdates {
         if(!live()||!ready||awaitingPermission||!activity.canInstallUpdate())return;
         try{
             if(!UpdatePackage.file(activity).isFile()){
-                ready=false;message="安装包已清理，请重新下载。";render();return;
+                ready=false;message="安装包已清理，请重新下载。";activity.changed();render();return;
             }
             if(!activity.getPackageManager().canRequestPackageInstalls()){
                 activity.startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,

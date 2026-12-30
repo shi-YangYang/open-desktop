@@ -31,6 +31,8 @@ final class PhoneClient: ObservableObject {
     private var scheduled = false
     private var mounted = false
     private var message = ""
+    private var deviceSave: [String:Any]?
+    private var refreshTask: Task<Void,Never>?
     private var versionNote = ""
     private var updateTask: Task<Void,Never>?
     private var store: URL?
@@ -70,6 +72,9 @@ final class PhoneClient: ObservableObject {
         guard ready != available else { return }
         ready = available
         if !available {
+            deviceSave = nil
+            refreshTask?.cancel()
+            refreshTask = nil
             panel = nil
             verification = nil
             removal = nil
@@ -143,8 +148,10 @@ final class PhoneClient: ObservableObject {
                 let id = tab.viewer.deviceID
                 if let row = directory.rows.first(where: { $0.role == "viewer" && $0.id == id }) {
                     tab.title = row.name
+                    tab.group = row.group ?? ""
+                    tab.suffix = String((row.number ?? "").suffix(4))
                 }
-                return ["id":tab.id, "title":tab.label, "device":id]
+                return ["id":tab.id, "title":tab.label, "device":id, "group":tab.group, "suffix":tab.suffix]
             }
             if let tab = selected {
                 var snapshot = tab.describe()
@@ -163,6 +170,8 @@ final class PhoneClient: ObservableObject {
                  "onlineSince":row.onlineSince ?? 0, "accountJoin":row.accountJoin == true, "needsPassword":row.needsPassword == true]
             }
             data["stale"] = !directory.message.isEmpty
+            data["deviceSave"] = deviceSave
+            data["refreshingDevices"] = refreshTask != nil
             data["message"] = message
             data["name"] = name
             data["version"] = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
@@ -230,6 +239,14 @@ final class PhoneClient: ObservableObject {
             return
         }
         switch op {
+        case "refreshDevices":
+            guard refreshTask == nil, !directory.busy else { return }
+            refreshTask = Task {
+                await directory.refresh()
+                guard !Task.isCancelled else { return }
+                refreshTask = nil
+                changed()
+            }
         case "name": name = value
         case "dismiss": message = ""
         case "connect":
@@ -238,11 +255,22 @@ final class PhoneClient: ObservableObject {
             connect(data[number.isEmpty ? "link" : "password"] as? String ?? "", number:number)
         case "update": checkVersion()
         case "autoUpdate": defaults.set(on ? account.server : "", forKey:updateKey)
-        case "join", "disconnect", "forget", "edit":
-            guard let row = directory.rows.first(where: { $0.id == id && ($0.role == "viewer" ||
-                (op == "edit" && !$0.localHost && $0.bookKey != nil)) }) else { return }
-            if op == "edit" { directory.change("edit",row,payload:raw) }
-            else if op == "disconnect" { directory.change("disconnect",row) }
+        case "edit", "group":
+            let row = directory.rows.first { $0.id == id && ($0.role == "viewer" || (!$0.localHost && $0.bookKey != nil)) }
+            let saveID = data["saveId"] as? String
+            guard op == "group" || row != nil else {
+                if let saveID { deviceSave = ["id":saveID, "ok":false] }
+                return
+            }
+            if let saveID {
+                directory.change(op,row,payload:raw) { [weak self] ok in
+                    self?.deviceSave = ["id":saveID, "ok":ok]
+                    self?.changed()
+                }
+            } else { directory.change(op,row,payload:raw) }
+        case "join", "disconnect", "forget":
+            guard let row = directory.rows.first(where: { $0.id == id && $0.role == "viewer" }) else { return }
+            if op == "disconnect" { directory.change("disconnect",row) }
             else if op == "forget" { removal = row }
             else if row.online, row.rights.enabled, row.connected != true, row.hostLocked != true, directory.message.isEmpty {
                 if row.needsPassword == true { connect(data["password"] as? String ?? "",device:row) }
@@ -304,8 +332,11 @@ final class PhoneClient: ObservableObject {
         serial += 1
         let shared = directory.message.isEmpty && !number.isEmpty ?
             directory.rows.first { !$0.localHost && $0.sharing == true && $0.number == number } : nil
-        let title = device?.name ?? shared?.name ?? (number.isEmpty ? "桌面 \(serial)" : number)
+        let source = device ?? shared
+        let title = source?.name ?? (number.isEmpty ? "桌面 \(serial)" : number)
         let tab = PhoneSession(title:title) { [weak self] in self?.changed() }
+        tab.group = source?.group ?? ""
+        tab.suffix = String((source?.number ?? number).suffix(4))
         sessionList.append(tab)
         selected = tab
         tab.viewer.connect(input,

@@ -148,9 +148,9 @@ final class DeviceDirectory: ObservableObject {
         }
     }
 
-    private static nonisolated func send(_ op:String, _ row:DeviceRow, payload:String? = nil) async throws {
+    private static nonisolated func send(_ op:String, _ row:DeviceRow?, payload:String? = nil) async throws {
         try await Task.detached(priority:.userInitiated) {
-            let raw = op.withCString { action in row.id.withCString { key in (payload ?? row.request ?? "").withCString { request in
+            let raw = op.withCString { action in (row?.id ?? "").withCString { key in (payload ?? row?.request ?? "").withCString { request in
                 SparkManageDevice(UnsafeMutablePointer(mutating:action),UnsafeMutablePointer(mutating:key),
                                   UnsafeMutablePointer(mutating:request))
             }}}
@@ -158,8 +158,8 @@ final class DeviceDirectory: ObservableObject {
         }.value
     }
 
-    func change(_ op:String, _ row:DeviceRow, payload:String? = nil) {
-        guard !busy else {return}
+    func change(_ op:String, _ row:DeviceRow?, payload:String? = nil, completion: ((Bool) -> Void)? = nil) {
+        guard !busy else {completion?(false); return}
         busy = true
         revision += 1
         let stamp = generation
@@ -168,8 +168,17 @@ final class DeviceDirectory: ObservableObject {
             do {
                 guard stamp == generation else {return}
                 try await Self.send(op,row,payload:payload)
-                if stamp == generation {await refresh()}
-            } catch { if stamp == generation { message = error.localizedDescription } }
+                if stamp == generation {
+                    completion?(true)
+                    await refresh()
+                }
+            } catch {
+                guard stamp == generation else {return}
+                if let completion {
+                    completion(false)
+                    await refresh()
+                } else { message = error.localizedDescription }
+            }
         }
     }
 

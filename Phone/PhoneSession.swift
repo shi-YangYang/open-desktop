@@ -7,6 +7,8 @@ final class PhoneSession: ObservableObject, Identifiable {
     let viewer = Viewer()
     var title: String
     var alias = ""
+    var group = ""
+    var suffix = ""
     var label: String { alias.isEmpty ? title : alias }
     @Published var focused = false
     @Published var fill = true

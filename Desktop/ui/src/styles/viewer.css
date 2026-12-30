@@ -64,9 +64,12 @@
 .trend dd{margin:3px 0 0;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
 .trend p,.trend small{font-size:13px}
 .trend .usage{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);background:var(--tint);border-radius:9px;padding:10px}
-.file-panel{border:1px solid var(--line);border-radius:12px;background:white;padding:10px 14px;display:grid;gap:var(--tight)}
+.file-panel{border:1px solid var(--line);border-radius:12px;background:white;padding:10px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--tight);align-items:center}
+.file-panel :is(.tools,p){grid-column:1/-1}
 .file-panel p{overflow-wrap:anywhere}
 .file-panel progress{width:100%;accent-color:var(--blue)}
+.file-panel progress[hidden]+.file-percent{display:none}
+.file-percent{font-size:13px;color:var(--ink);font-variant-numeric:tabular-nums;text-align:right;min-width:4ch}
 .file-panel .tools button{font-size:13px;min-height:32px;padding-block:5px}
 .file-panel .tools .reject{color:var(--red)}
 .file-panel p:empty{display:none}

@@ -29,14 +29,15 @@ const (
 )
 
 type filePacket struct {
-	Type   string `json:"type"`
-	ID     string `json:"id"`
-	Op     string `json:"op"`
-	Name   string `json:"name,omitempty"`
-	Size   *int64 `json:"size,omitempty"`
-	SHA    string `json:"sha,omitempty"`
-	Offset *int64 `json:"offset,omitempty"`
-	Data   []byte `json:"data,omitempty"`
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	Op        string `json:"op"`
+	Name      string `json:"name,omitempty"`
+	Size      *int64 `json:"size,omitempty"`
+	SHA       string `json:"sha,omitempty"`
+	Offset    *int64 `json:"offset,omitempty"`
+	Data      []byte `json:"data,omitempty"`
+	TrackSave bool   `json:"trackSave,omitempty"`
 }
 type fileStatus struct {
 	ID      string `json:"id"`
@@ -51,20 +52,22 @@ type fileStatus struct {
 // Staging uses a private, anonymous file instead of several full-size copies
 // in the Go, Swift or Java heaps. Close on revoke, disconnect or offline.
 type FileTransfer struct {
-	mu       sync.Mutex
-	folder   string
-	send     func(string) error
-	detach   func() bool
-	state    fileStatus
-	stage    *os.File
-	checksum hash.Hash
-	expected string
-	wireID   string
-	sent     int64
-	timer    *time.Timer
-	deadline time.Time
-	closed   bool
-	auto     bool
+	mu             sync.Mutex
+	folder         string
+	send           func(string) error
+	detach         func() bool
+	state          fileStatus
+	stage          *os.File
+	checksum       hash.Hash
+	expected       string
+	wireID         string
+	sent           int64
+	window         fileWindow
+	timer          *time.Timer
+	deadline       time.Time
+	nextSaveReport time.Time
+	closed         bool
+	auto           bool
 }
 
 func (l *Link) NewFileTransfer(cache string) *FileTransfer {
@@ -115,6 +118,7 @@ func (f *FileTransfer) clear(message string) {
 	}
 	f.closeStage()
 	f.sent = 0
+	f.nextSaveReport = time.Time{}
 	f.expected = ""
 	f.wireID = ""
 	f.checksum = nil
@@ -288,6 +292,23 @@ func (f *FileTransfer) ReadBytes(id string, offset int64) ([]byte, error) {
 	}
 	return f.readAt(offset, fileBuffer)
 }
+
+// Saving reports actual writes to the local inbox. A slow copy can take
+// longer than fileWait; only an advancing offset extends the sender's wait.
+// Older senders don't request these messages. Saved remains the only commit.
+func (f *FileTransfer) Saving(id string, written int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.auto || f.state.State != "verified" || f.state.ID != id || written <= f.state.Done || written >= f.state.Size {
+		return
+	}
+	f.state.Done = written
+	if !f.nextSaveReport.IsZero() && !time.Now().Before(f.nextSaveReport) {
+		f.nextSaveReport = time.Now().Add(5 * time.Second)
+		_ = f.emit(filePacket{Op: "saving", Offset: &written})
+	}
+}
+
 func (f *FileTransfer) Saved(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -323,8 +344,43 @@ func (f *FileTransfer) readAt(offset, n int64) ([]byte, error) {
 	return data, nil
 }
 
+// File chunks share the socket with the screen and input. Measure the
+// spacing within a group of ACKs, not the round trip to a distant computer.
+// Keep the wire format and the receiver's four-block bound unchanged.
+type fileWindow struct {
+	limit, acks int
+	start       time.Time
+}
+
+func (w *fileWindow) acknowledge(now time.Time) {
+	w.acks++
+	if w.limit == 1 {
+		// One outstanding block can't measure spacing. Occasionally try a pair.
+		if w.acks >= 32 || now.Sub(w.start) >= 6*time.Second {
+			w.limit, w.acks = 2, 0
+		}
+		return
+	}
+	if w.acks == 1 {
+		w.start = now
+	}
+	if w.acks < w.limit {
+		return
+	}
+	gap := now.Sub(w.start) / time.Duration(w.acks-1)
+	w.acks = 0
+	switch {
+	case gap >= 80*time.Millisecond:
+		w.limit, w.start = 1, now
+	case gap <= 40*time.Millisecond:
+		w.limit = 4
+	default:
+		w.limit = 2
+	}
+}
+
 func (f *FileTransfer) pump() {
-	for f.sent < f.state.Size && f.sent-f.state.Done < 4*fileBlock {
+	for f.sent < f.state.Size && f.sent-f.state.Done < int64(f.window.limit)*fileBlock {
 		data, err := f.readAt(f.sent, fileBlock)
 		if err != nil {
 			f.abort("读取临时文件失败")
@@ -388,6 +444,7 @@ func (f *FileTransfer) Receive(body string) {
 	case "offered":
 		if p.Op == "accept" {
 			f.state.State = "sending"
+			f.window = fileWindow{limit: 2}
 			f.pump()
 			return
 		}
@@ -395,6 +452,7 @@ func (f *FileTransfer) Receive(body string) {
 		if p.Op == "ack" && p.Offset != nil && *p.Offset <= f.sent &&
 			*p.Offset == f.state.Done+min(fileBlock, f.state.Size-f.state.Done) {
 			f.state.Done = *p.Offset
+			f.window.acknowledge(time.Now())
 			f.pump()
 			return
 		}
@@ -421,7 +479,12 @@ func (f *FileTransfer) Receive(body string) {
 			f.timer.Stop()
 			f.timer = nil
 			f.state.State = "verified"
-			if !f.auto {
+			if f.auto {
+				f.state.Done = 0
+				if p.TrackSave {
+					f.nextSaveReport = time.Now().Add(5 * time.Second)
+				}
+			} else {
 				_ = f.emit(filePacket{Op: "verified"})
 			}
 			return

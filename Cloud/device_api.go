@@ -48,6 +48,7 @@ func (g *gateway) deviceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/enroll/share-password", g.changePassword)
 	mux.HandleFunc("POST /v1/enroll/approval-heartbeat", g.approvalHeartbeat)
 	mux.HandleFunc("POST /v1/enroll/device-note", g.editDeviceNote)
+	mux.HandleFunc("POST /v1/enroll/device-group", g.editDeviceGroup)
 	for _, op := range []string{"bind", "presence", "request", "collect", "accept", "decline", "cancel", "unbind", "arm", "automatic", "disconnect", "device-code", "verified"} {
 		mux.HandleFunc("POST /v1/enroll/"+op, func(w http.ResponseWriter, r *http.Request) {
 			var in deviceInput
@@ -75,7 +76,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 	login := digest(r.Header.Get("X-Spark-Session"))
 	if op == "presence" {
 		return g.presence(in.Proofs, login, r.Header.Get(devicepolicy.DesktopStateHeader),
-			r.Header.Get(devicepolicy.ShareListHeader) == "1", r.Header.Get(devicebook.Header) == "1")
+			r.Header.Get(devicepolicy.ShareListHeader) == "1", r.Header.Get(devicebook.Header) == "1", r.Header.Get(devicebook.HistoryHeader))
 	}
 	g.mu.Lock()
 	scope, valid := g.scope(), g.validLogin(login) && !g.draining
@@ -117,7 +118,7 @@ func (g *gateway) deviceOp(r *http.Request, op string, in deviceInput) (int, any
 
 // deviceOp holds the directory lock. Take one consistent snapshot of the
 // login, policy and rooms instead of locking and hashing the scope twice.
-func (g *gateway) presence(proofs []deviceProof, login [32]byte, state string, includeShares, includeBook bool) (int, any) {
+func (g *gateway) presence(proofs []deviceProof, login [32]byte, state string, includeShares, includeBook bool, historyTag string) (int, any) {
 	if len(proofs) > 16 {
 		return 400, nil
 	}
@@ -204,7 +205,7 @@ func (g *gateway) presence(proofs []deviceProof, login [32]byte, state string, i
 	}
 	g.mu.Unlock()
 	if me.owner != "" {
-		return d.withBook(me, rows)
+		return d.withBook(me, rows, historyTag)
 	}
 	return 200, rows
 }

@@ -116,7 +116,20 @@ body:has(.pinned-bar) #desktop { --title-inset: 36px; }
 #newnotes { overflow-wrap: anywhere; user-select: text; color: var(--muted); white-space: pre-wrap; max-height: 160px; overflow: auto; }
 
 #device-list { display: grid; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 561px) and (min-height: 420px) {
+  #device-filters {
+    position: sticky;
+    top: calc(-1 * var(--workspace-top));
+    z-index: 1;
+    margin-block: -10px;
+    padding-block: 10px;
+    background: var(--surface);
+  }
+  #device-list article { scroll-margin-top: 112px; }
+}
 #device-filters input[type=search] { flex: 1 1 180px; min-width: 0; margin: 0; padding: 8px 12px; }
+#device-filters .group-settings { padding: 0; width: 36px; background: var(--ice); }
+#device-filters .group-settings svg { vertical-align: middle; }
 #device-role {
   max-width: min(200px, 100%);
   text-overflow: ellipsis;
@@ -174,7 +187,9 @@ body:has(.pinned-bar) #desktop { --title-inset: 36px; }
 #device-list .device-settings { padding-inline: 8px; color: var(--muted); }
 #device-list .device-settings:hover { color: var(--blue); background: var(--tint); }
 .device-edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 8px; }
-.device-edit .existing-groups { display: flex; flex-wrap: wrap; gap: 8px; margin-top: -6px; }
+.device-edit .existing-groups { display: flex; flex-wrap: wrap; gap: 8px; margin-top: -6px; max-height: 140px; overflow: auto; }
+.device-edit p { margin: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.device-edit p button { min-height: 28px; padding: 0; }
 .existing-groups button { min-height: 30px; padding: 4px 11px; border-radius: 16px; background: var(--tint); color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .existing-groups button[aria-pressed=true] { color: var(--primary-strong); background: var(--ice); }
 .device-edit .dialog-actions { margin-top: 0; }
@@ -205,7 +220,8 @@ body:has(.pinned-bar) #desktop { --title-inset: 36px; }
 @media (min-width: 561px) {
   #desktop:not([data-focus]) main {
     margin-top: var(--title-inset);
-    padding-top: max(12px, 5vh - 24px);
+    --workspace-top: max(12px, 5vh - 24px);
+    padding-top: var(--workspace-top);
     height: calc(100dvh - var(--title-inset));
     overflow: auto;
   }

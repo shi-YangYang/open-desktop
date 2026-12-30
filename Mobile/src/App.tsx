@@ -1,11 +1,11 @@
 import React, {useEffect, useState} from 'react';
-import {BackHandler, Keyboard, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {BackHandler, type FlatList, Keyboard, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {MD3LightTheme, PaperProvider} from 'react-native-paper';
 import {Laptop, MonitorSmartphone, Settings2} from 'lucide-react-native';
 import {useMobileState, send, type AppState, type Device, type Page} from './model';
 import {Access, Loading} from './Access';
-import {Control} from './Control';
-import {DevicePassword, Devices} from './Devices';
+import {Control, type ManualRetry} from './Control';
+import {allDevices, DevicePassword, Devices, type DeviceFilters} from './Devices';
 import {Settings} from './Settings';
 import {Remote, SessionTabs} from './Remote';
 import {blue, line, mist, muted, Notice, surface, Tap} from './ui';
@@ -17,8 +17,28 @@ const menu = [
   {id:'settings', label:'设置', icon:Settings2},
 ] as const;
 
-function Workspace({state}: {state: AppState}) {
+// Keep navigation within this login only. A remote tab unmounts the manual
+// connection form (including its password), but not the device filters.
+function SignedIn({state}: {state: AppState}) {
   const [page, setPage] = useState<Page>('control');
+  const [filters, setFilters] = useState(allDevices);
+  const anchor = React.useRef<string | undefined>(undefined);
+  const [number, remember] = useState('');
+  // Consume the number on the first return to the form, or forget it as
+  // soon as pairing succeeds. No code is replayed on cancel or sign-out.
+  React.useLayoutEffect(() => {
+    if (!state.session || state.session.online || page !== 'control') remember('');
+  }, [state.session?.id, state.session?.online, state.message, page]);
+  return state.session ? <Remote key={state.session.id} state={state} active={state.session}/> :
+    <Workspace state={state} page={page} setPage={setPage} filters={filters} anchor={anchor}
+      retry={{number:state.message ? number : '', remember}}
+      setFilters={next => {anchor.current = undefined; setFilters(next);}}/>;
+}
+
+function Workspace({state, page, setPage, filters, setFilters, anchor, retry}: DeviceFilters & {
+  state:AppState; page:Page; setPage:(page:Page)=>void; retry:ManualRetry;
+}) {
+  const deviceList = React.useRef<FlatList<Device>>(null);
   const [target, setTarget] = useState<Device>();
   const [typing, setTyping] = useState(false);
   const [size, setSize] = useState({width:0, height:0});
@@ -43,6 +63,10 @@ function Workspace({state}: {state: AppState}) {
 
   function go(next: Page) {
     Keyboard.dismiss();
+    if (current === 'devices' && next === current) {
+      anchor.current = undefined;
+      deviceList.current?.scrollToOffset({offset:0, animated:true});
+    }
     setPage(next);
   }
   const nav = <View style={[s.nav, wide && s.rail]} accessibilityRole="tablist">
@@ -67,15 +91,18 @@ function Workspace({state}: {state: AppState}) {
     {locked && <SessionTabs state={state}/>}
     <View style={[s.root, wide && {flexDirection:'row'}]}>
       {wide && nav}
-      <ScrollView key={current} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      {current === 'devices' ? <View style={s.root}>
+        <Devices {...state} list={deviceList} choose={setTarget} filters={filters} setFilters={setFilters} anchor={anchor}/>
+      </View> : <ScrollView key={current} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} showsVerticalScrollIndicator={false}
         contentContainerStyle={s.content}>
         <View style={[s.column, split && current === 'control' && s.expanded]}>
-          {current !== 'control' && <Notice text={state.message} dismiss={() => send('dismiss')}/>}
-          {current === 'control' ? <Control state={state} choose={setTarget} split={split} devices={() => go('devices')}/> :
-            current === 'devices' ? <Devices {...state} choose={setTarget}/> : <Settings {...state}/>}
+          {current === 'settings' && <Notice text={state.message} dismiss={() => send('dismiss')}/>}
+          {current === 'control' ? <Control state={state} choose={setTarget} split={split} retry={retry}
+            devices={() => {setFilters(allDevices); go('devices');}}/> :
+            <Settings {...state}/>}
         </View>
-      </ScrollView>
+      </ScrollView>}
       {!wide && !typing && nav}
     </View>
     {target && <DevicePassword target={target} state={state} close={() => setTarget(undefined)}/>}
@@ -88,8 +115,7 @@ export default function App() {
     {/* Native hosts own the system bars and safe area, including on rotation. */}
     <View style={[s.root, state?.session?.landscape && {backgroundColor:'transparent'}]}>
       {!state ? <Loading/> : state.phase !== 'ready' ? <Access key={state.phase} state={state}/> :
-        state.session ? <Remote key={state.session.id} state={state} active={state.session}/> :
-        <Workspace state={state}/>}
+        <SignedIn state={state}/>}
     </View>
   </PaperProvider>;
 }

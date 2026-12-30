@@ -23,14 +23,19 @@ type packageStream struct {
 	cancel    context.CancelFunc
 	idle      *time.Timer
 	offset    int64
-	attempts  int
+	retries   int
+	streak    int
+	requestAt int64
 	resumable bool
 	progress  func(int64)
 }
 
 const (
-	packageIdle = 30 * time.Second
-	maxResumes  = 2
+	packageIdle    = 30 * time.Second
+	maxConsecutive = 2
+	maxHandover    = 5
+	maxResumes     = 8
+	healthySegment = 4 << 20
 )
 
 // ErrWithdrawn invalidates just this signed offer, not the account.
@@ -79,16 +84,37 @@ func (s *packageStream) close() {
 	}
 }
 
-// The first request and all range continuations share a single retry budget.
+// A productive range can recover the short retry budget, never the overall
+// limit. Repeated 503s and tiny fragments still stop after two retries.
+func (s *packageStream) canRetry(limit int) bool {
+	return s.streak < limit && s.retries < maxResumes
+}
+
+func (s *packageStream) backoff(after time.Duration) bool {
+	s.retries++
+	s.streak++
+	return waitRetry(s.ctx, s.streak, after)
+}
+
 func (s *packageStream) open() error {
+	started := time.Now()
 	for {
 		err := s.request()
 		retry, ok := err.(temporary)
-		if !ok || s.attempts >= maxResumes {
+		if !ok {
 			return err
 		}
-		s.attempts++
-		if !waitRetry(s.ctx, s.attempts, retry.after) {
+		// A network change can reject connections for several seconds. Give a
+		// useful, resumable prefix time to survive it, but don't extend slow
+		// timeouts, server throttling or the total budget.
+		limit := maxConsecutive
+		if retry.error == updateUnavailable && s.resumable && s.offset >= healthySegment && time.Since(started) < 15*time.Second {
+			limit = maxHandover
+		}
+		if !s.canRetry(limit) {
+			return err
+		}
+		if !s.backoff(retry.after) {
 			return s.ctx.Err()
 		}
 	}
@@ -127,6 +153,7 @@ func (s *packageStream) request() error {
 		s.close()
 		return errors.New("安装包长度不匹配")
 	}
+	s.requestAt = s.offset
 	s.idle.Reset(packageIdle)
 	return nil
 }
@@ -137,8 +164,7 @@ func (s *packageStream) Read(dst []byte) (int, error) {
 			return 0, err
 		}
 		if s.body == nil {
-			s.attempts++
-			if !waitRetry(s.ctx, s.attempts, 0) {
+			if !s.backoff(0) {
 				return 0, s.ctx.Err()
 			}
 			if err := s.open(); err != nil {
@@ -153,7 +179,13 @@ func (s *packageStream) Read(dst []byte) (int, error) {
 			}
 			s.idle.Reset(packageIdle)
 		}
-		if err == nil || (s.offset > 0 && !s.resumable) || s.offset >= s.manifest.Size || s.attempts >= maxResumes || s.ctx.Err() != nil {
+		if err == nil || (s.offset > 0 && !s.resumable) || s.offset >= s.manifest.Size || s.ctx.Err() != nil {
+			return n, err
+		}
+		if s.offset-s.requestAt >= healthySegment {
+			s.streak = 0
+		}
+		if !s.canRetry(maxConsecutive) {
 			return n, err
 		}
 		// An EOF is premature if the signed length has not been reached.

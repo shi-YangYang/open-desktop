@@ -107,14 +107,24 @@ func (c client) available(m Manifest) (bool, error) {
 }
 
 func (c client) check(ctx context.Context, server string) (Report, error) {
-	// One retry, inside the original metadata deadline (including backoff).
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	info, err := c.lookup(ctx, server)
-	if retry, ok := err.(temporary); ok && waitRetry(ctx, 1, retry.after) {
-		return c.lookup(ctx, server)
+	// A handover can fail before any response arrives. Try at 1, 3 and 6s
+	// within the original deadline. Once a server replies, retry at most once.
+	retries := 3
+	for attempt := 1; ; attempt++ {
+		info, err := c.lookup(ctx, server)
+		retry, ok := err.(temporary)
+		if !ok {
+			return info, err
+		}
+		if retry.error != updateUnavailable {
+			retries = 1
+		}
+		if attempt > retries || !waitRetry(ctx, attempt, retry.after) {
+			return info, err
+		}
 	}
-	return info, err
 }
 
 func (c client) lookup(ctx context.Context, server string) (Report, error) {

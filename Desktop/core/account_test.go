@@ -230,7 +230,11 @@ func TestStartupCheckDoesNotBlockSharing(t *testing.T) {
 	defer task.Cancel()
 	p.update.transfer = task
 	p.update.offer = &update.Manifest{Signature: "fixture"}
-	if post("updates/cancel", `{"signature":"stale"}`) != 409 || post("updates/cancel", `{"signature":"fixture"}`) != 204 || task.Cancel() {
-		t.Fatal("cancellation must match the active offer and apply only once")
+	p.update.attempt = 2
+	if post("updates/cancel", `{"signature":"fixture"}`) != 400 ||
+		post("updates/cancel", `{"signature":"stale","attempt":2}`) != 409 ||
+		post("updates/cancel", `{"signature":"fixture","attempt":1}`) != 409 ||
+		post("updates/cancel", `{"signature":"fixture","attempt":2}`) != 204 || task.Cancel() {
+		t.Fatal("cancellation must match the active offer and download attempt and apply only once")
 	}
 }

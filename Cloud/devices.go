@@ -82,7 +82,7 @@ type directory struct {
 	root    string
 	entries map[string]*deviceEntry
 	numbers hostNumbers
-	books   map[string]accountBook
+	books   map[string]bookSnapshot
 }
 type deviceView struct {
 	devicebook.Note
@@ -121,7 +121,7 @@ func (g *gateway) loadDevices(dir string) error {
 		return err
 	}
 	d.entries = make(map[string]*deviceEntry)
-	d.books = make(map[string]accountBook)
+	d.books = make(map[string]bookSnapshot)
 	files, err := os.ReadDir(d.root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

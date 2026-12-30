@@ -9,17 +9,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
 	"spark-sharkode/internal/devicebook"
 	"spark-sharkode/internal/paircode"
 )
-
-// Each signed-in installation can hold 16 bindings. Leave room for history
-// on top of five full installations, but never evict a user's labels.
-const bookLimit = 96
 
 type bookIdentity struct{ owner, install string }
 type bookTarget struct{ id, install, name string }
@@ -31,6 +27,18 @@ type bookEntry struct {
 }
 
 type accountBook map[string]bookEntry
+
+// Immutable until a successful save. Rebuild the order only on writes or
+// cold loads; an eviction or restart just forces one full history refresh.
+type bookSnapshot struct {
+	entries accountBook
+	keys    []string
+	version string
+}
+
+func indexBook(book accountBook) bookSnapshot {
+	return bookSnapshot{entries: book, keys: slices.Sorted(maps.Keys(book)), version: secret()}
+}
 
 func bookID(namespace, value string) string {
 	sum := digest(namespace + "\x00" + value)
@@ -88,13 +96,13 @@ func (d *directory) bookFile(owner string) string {
 // directory.mu serializes snapshots and edits. No disk I/O under gateway.mu.
 // A missing file is a new account; an unreadable file must not be overwritten.
 func (d *directory) openBook(owner string) (accountBook, error) {
-	if book := d.books[owner]; book != nil {
+	if book := d.books[owner].entries; book != nil {
 		return book, nil
 	}
 	book := make(accountBook)
 	data, err := os.ReadFile(d.bookFile(owner))
 	if err == nil {
-		if len(data) > 128<<10 || json.Unmarshal(data, &book) != nil || book == nil || len(book) > bookLimit {
+		if len(data) > 128<<10 || json.Unmarshal(data, &book) != nil || book == nil || len(book) > devicebook.Limit {
 			return nil, errors.New("invalid device book")
 		}
 		for k, entry := range book {
@@ -109,7 +117,7 @@ func (d *directory) openBook(owner string) (accountBook, error) {
 	if len(d.books) >= 512 {
 		clear(d.books)
 	}
-	d.books[owner] = book
+	d.books[owner] = indexBook(book)
 	return book, nil
 }
 
@@ -125,7 +133,7 @@ func (d *directory) putNote(owner string, book accountBook, key string, item boo
 	if item == (bookEntry{}) {
 		delete(next, key)
 	} else {
-		if _, exists := book[key]; !exists && len(book) >= bookLimit {
+		if _, exists := book[key]; !exists && len(book) >= devicebook.Limit {
 			var oldest string
 			for k, entry := range book {
 				if entry.Labels == (devicebook.Labels{}) && (oldest == "" || entry.LastConnected < book[oldest].LastConnected) {
@@ -139,6 +147,10 @@ func (d *directory) putNote(owner string, book accountBook, key string, item boo
 		}
 		next[key] = item
 	}
+	return d.saveBook(owner, next)
+}
+
+func (d *directory) saveBook(owner string, next accountBook) error {
 	file := d.bookFile(owner)
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 		return err
@@ -146,11 +158,75 @@ func (d *directory) putNote(owner string, book accountBook, key string, item boo
 	if err := saveJSON(file, next); err != nil {
 		return err
 	}
-	d.books[owner] = next
+	d.books[owner] = indexBook(next)
 	return nil
 }
 
-func (d *directory) withBook(me bookIdentity, rows []deviceView) (int, any) {
+// Apply a group operation as one account snapshot, not N independent edits.
+// A note can change on another client while the dialog is open. Only compare
+// group membership, and take other fields from the latest committed entry.
+func (g *gateway) editDeviceGroup(w http.ResponseWriter, r *http.Request) {
+	var in devicebook.GroupEdit
+	if !readOne(http.MaxBytesReader(w, r.Body, 8192), &in) || !in.Normalize() {
+		w.WriteHeader(400)
+		return
+	}
+	members := make(map[string]bool, len(in.Members))
+	for _, k := range in.Members {
+		if !validProof(k) || members[k] {
+			w.WriteHeader(400)
+			return
+		}
+		members[k] = true
+	}
+	d := &g.registry
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	g.mu.Lock()
+	me := g.bookIdentity(digest(r.Header.Get("X-Spark-Session")), g.scope())
+	allowed := me.owner != "" && !g.draining
+	g.mu.Unlock()
+	if !allowed {
+		w.WriteHeader(403)
+		return
+	}
+	book, err := d.openBook(me.owner)
+	if err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	destinationExists := false
+	for k, item := range book {
+		if (item.Group == in.From) != members[k] {
+			w.WriteHeader(409)
+			return
+		}
+		if in.To != "" && item.Group == in.To {
+			destinationExists = true
+		}
+	}
+	if destinationExists != (in.Mode == "merge") {
+		w.WriteHeader(409)
+		return
+	}
+	next := maps.Clone(book)
+	for k := range members {
+		item, ok := book[k]
+		if !ok {
+			w.WriteHeader(409)
+			return
+		}
+		item.Group = in.To
+		next[k] = item
+	}
+	if err := d.saveBook(me.owner, next); err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (d *directory) withBook(me bookIdentity, rows []deviceView, historyTag string) (int, any) {
 	book, err := d.openBook(me.owner)
 	if err != nil {
 		return 500, nil
@@ -182,23 +258,54 @@ func (d *directory) withBook(me bookIdentity, rows []deviceView) (int, any) {
 		row.Note = book[row.BookKey].Note
 		seen[row.BookKey] = true
 	}
-	// Fresh installs see their account history even without a local binding.
-	// These rows have no number, role proof, rights, presence or grant.
-	first := len(rows)
-	for key, item := range book {
+	// A share starting or stopping changes which records belong in history
+	// even if the book itself has not changed. Include that in the tag.
+	snapshot := d.books[me.owner]
+	const (
+		saved = 1
+		self  = 2
+	)
+	var roles [devicebook.Limit]byte
+	count := 0
+	for i, key := range snapshot.keys {
 		if seen[key] {
 			continue
 		}
+		count++
+		roles[i] = saved
+		if book[key].Install == me.install || local[key] {
+			roles[i] = self
+		}
+	}
+	if count == 0 {
+		return 200, rows
+	}
+	page := devicebook.Presence[deviceView]{Rows: rows}
+	if historyTag != "" {
+		page.Tag = bookID(snapshot.version, string(roles[:len(snapshot.keys)]))
+		if historyTag == page.Tag {
+			return 200, page
+		}
+		page.Records = make([]devicebook.Record, 0, count)
+	}
+	for i, key := range snapshot.keys {
+		if roles[i] == 0 {
+			continue
+		}
+		item := book[key]
+		if historyTag != "" {
+			page.Records = append(page.Records, devicebook.Record{BookKey: key, Host: item.Name, Self: roles[i] == self, Note: item.Note})
+			continue
+		}
 		role := "saved"
-		if item.Install == me.install || local[key] {
-			// Keep the same history even when all labels are cleared. The
-			// client folds this into its local row, never a connection button.
+		if roles[i] == self {
 			role = "self"
 		}
 		rows = append(rows, deviceView{Role: role, Host: item.Name, BookKey: key, Note: item.Note})
 	}
-	saved := rows[first:]
-	sort.Slice(saved, func(i, j int) bool { return saved[i].BookKey < saved[j].BookKey })
+	if historyTag != "" {
+		return 200, page
+	}
 	return 200, rows
 }
 

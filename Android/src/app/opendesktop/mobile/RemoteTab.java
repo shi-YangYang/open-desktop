@@ -19,10 +19,21 @@ final class RemoteTab {
     private final Main host;
     private final ClientAccess access;
     private final ClientWorkspace workspace;
-    final String title;
+    private final String title,initialGroup,initialSuffix;
     String alias="";
-    String tabName(){return alias.isEmpty()?workspace.devices.title(binding(),title):alias;}
+    String originalName(){return DeviceList.title(workspace.devices.bound(binding()),title);}
+    String tabName(){return alias.isEmpty()?originalName():alias;}
     String tabDetail(){return alias.isEmpty()?tabName():alias+" · "+title;}
+    private static String suffix(String number){return number.length()==9?number.substring(5):"";}
+    JSONObject summary() throws JSONException {
+        JSONObject row=workspace.devices.bound(binding());
+        String group=row==null?initialGroup:row.optString("group");
+        String tail=row==null?initialSuffix:suffix(row.optString("number"));
+        JSONObject item=new JSONObject().put("id",id).put("title",tabName());
+        if(!group.isEmpty())item.put("group",group);
+        if(!tail.isEmpty())item.put("suffix",tail);
+        return item;
+    }
     final String device;
     private String pairedRow;
     boolean disconnectRequested;
@@ -44,6 +55,8 @@ final class RemoteTab {
     private volatile PictureSource target=PictureSource.MAIN;
     private volatile boolean acceptingFrames;
     private volatile int revision;
+    private int decodeFailures;
+    private boolean switchingCodec;
     private PictureStage stage;
     private final TrendPanel trend;
     final LinearLayout remote;
@@ -70,9 +83,13 @@ final class RemoteTab {
     private TextView label(String value,int size){return host.label(value,size);}
     private Button button(String value,View.OnClickListener click){return host.button(value,click);}
 
-    RemoteTab(Main host,ClientAccess access,ClientWorkspace workspace,String title,String device){
+    RemoteTab(Main host,ClientAccess access,ClientWorkspace workspace,String title,String device,String number){
         this.host=host;this.access=access;this.workspace=workspace;
-        this.title=title;this.device=device;
+        this.device=device;
+        JSONObject row=device.isEmpty()?workspace.devices.sharing(number):workspace.devices.bound(device);
+        this.title=DeviceList.title(row,title);
+        initialGroup=row==null?"":row.optString("group");
+        initialSuffix=suffix(row==null?number:row.optString("number"));
         remote=column();remote.setVisibility(View.GONE);
         trend=new TrendPanel(host);
         clipboard=new ClipboardSync(host,this::auxiliary);
@@ -359,7 +376,7 @@ final class RemoteTab {
                         if(settings.changed)send("aux",settings.encode());
                     });
                     if("tuned".equals(op))ui(epoch,()->{
-                        if(!resumeAfterList&&acceptingFrames)select(target);
+                        if(!resumeAfterList&&(acceptingFrames||switchingCodec))select(target);
                     });
                 }else if(kind.equals("targets")){
                     PictureSource[] items=PictureSource.parse(new JSONArray(body));
@@ -395,16 +412,16 @@ final class RemoteTab {
                         pending.put(stamp,next);
                         while(pending.size()>32)pending.pollFirstEntry();
                         try{
-                            if(!decoder.render(frame,payload,stamp,active))channel.send("refresh","",null);
+                            if(!decoder.render(frame,payload,stamp,active)){
+                                // Re-select, surface creation and decoder recovery already
+                                // request a keyframe. Retire old deltas without resetting
+                                // the sender's new prediction chain for each one.
+                                pending.remove(stamp);
+                                send("seen",frame.getString("id"));
+                            }
                         }catch(Exception failure){
                             decoder.close();pending.clear();
-                            ui(epoch,()->{
-                                if(version!=revision||!visible)return;
-                                clearFrame();
-                                acceptingFrames=true;
-                                status("正在恢复解码…");
-                            });
-                            channel.send("refresh","",null);
+                            ui(epoch,()->recoverDecoder(version));
                         }
                     }
                 }
@@ -419,12 +436,39 @@ final class RemoteTab {
         }
     }
 
+    private void recoverDecoder(int version){
+        if(version!=revision||!visible||!acceptingFrames)return;
+        clearFrame();
+        if(++decodeFailures<3){
+            acceptingFrames=true;
+            status("正在恢复解码…");
+            if(!send("refresh",""))pausePicture("网络繁忙，请稍后重试。");
+            return;
+        }
+        // A failed codec can otherwise request a new keyframe for every
+        // packet. Stop the old stream before negotiating a different one.
+        if(canSuspend)send("suspend","");
+        if(canTune&&settings.useCompatibleCodec()){
+            switchingCodec=true;
+            status("正在切换兼容画面…");
+            if(send("aux",settings.encode())){
+                int attempt=revision;
+                stage.postDelayed(()->{
+                    if(switchingCodec&&revision==attempt)pausePicture("切换画面超时，请重试。");
+                },5000);
+                return;
+            }
+        }
+        pausePicture("无法解码，请重试或选择其他画面。");
+    }
+
     static final class Picture{
         final JSONObject frame;final int revision;
         Picture(JSONObject f,int r){frame=f;revision=r;}
     }
     private void present(Picture next,int w,int h,Bitmap image){
         if(!acceptingFrames||next.revision!=revision||!target.id.equals(next.frame.optString("source"))||w<=0||h<=0)return;
+        decodeFailures=0;
         stage.show(image);
         trend.submitted();
         boolean resize=w!=imageWidth||h!=imageHeight;
@@ -462,7 +506,6 @@ final class RemoteTab {
         desktopLocked=false;
         problem.setVisibility(View.GONE);
         recovery.setVisibility(View.VISIBLE);
-        trend.connected();
         online=true;
         host.changed();
         if(!visible){send("list","spark-desktop/2");return;}
@@ -500,8 +543,12 @@ final class RemoteTab {
         if(!online)return;
         choices=items;
         if(sourcePicker!=null)sourcePicker.update(items);
-        if(!target.in(choices))pausePicture("原窗口已关闭或发生变化，请重新选择画面。");
-        else if(resumeAfterList)select(target);
+        if(!target.in(choices)){
+            // Clearing the surface alone leaves the peer capturing a window
+            // whose ID may now refer to something else. A new select resumes it.
+            if(canSuspend&&acceptingFrames)send("suspend","");
+            pausePicture("原窗口已关闭或发生变化，请重新选择画面。");
+        }else if(resumeAfterList)select(target);
         else if(problem.getVisibility()==View.VISIBLE)retry.setVisibility(View.VISIBLE);
     }
     private void pausePicture(String detail){
@@ -521,6 +568,7 @@ final class RemoteTab {
         }
         target=next;
         resumeAfterList=false;
+        decodeFailures=0;
         acceptingFrames=true;
         problem.setVisibility(View.GONE);
         status("正在获取画面…");
@@ -591,6 +639,7 @@ final class RemoteTab {
     private void clearFrame(){
         releaseKeyboard();
         trend.reset();
+        switchingCodec=false;
         acceptingFrames=false;
         revision++;current=null;picture.setEmpty();
         host.changed();

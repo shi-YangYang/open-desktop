@@ -145,7 +145,7 @@ final class Viewer: ObservableObject {
                         status = event.body
                     case "ended": disconnect(event.body);return
                     case "targets":
-                        updateTargets(try event.decode([WindowTarget].self))
+                        await updateTargets(try event.decode([WindowTarget].self))
                     case "receipt":
                         if let reason = try event.decode(Receipt.self).reason {error = reason}
                     case "problem": pausePicture(event.body)
@@ -161,19 +161,17 @@ final class Viewer: ObservableObject {
         }
     }
 
-    private func updateTargets(_ fresh:[WindowTarget]) {
+    private func updateTargets(_ fresh:[WindowTarget]) async {
         var ids: Set<String> = [Self.main.id]
         targets = [Self.main] + fresh.filter { !$0.id.isEmpty && ids.insert($0.id).inserted }
-        #if os(macOS)
-        // The window may have changed while the local picker was open.
+        // Stop capture too if the OS reused the selected window ID while
+        // the source picker was open. Only a fresh choice resumes video.
         if online && !canRetry {
+            let stopVideo = canSuspend && !suspended && pictureIssue.isEmpty
             pausePicture("原窗口已关闭或发生变化，请从“画面”重新选择。")
-            return
-        }
-        #endif
-        if resumeAfterList {
-            if canRetry { select(selected) }
-            else { pausePicture("原窗口已关闭或发生变化，请从“画面”重新选择。") }
+            if stopVideo { try? await socket?.send("suspend") }
+        } else if resumeAfterList {
+            select(selected)
         }
     }
 

@@ -63,7 +63,8 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 			Edit            json.RawMessage
 			Options         shareOptions
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&input) != nil {
+		// Up to 96 account record keys may be included in a group edit.
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
 			w.WriteHeader(400)
 			return
 		}
@@ -71,6 +72,8 @@ func (p *panel) deviceRoutes(mux *http.ServeMux, route string) {
 		switch input.Op {
 		case "edit":
 			err = p.account.EditDeviceNote(input.ID, string(input.Edit))
+		case "group":
+			err = p.account.EditDeviceGroup(string(input.Edit))
 		case "disconnect":
 			err = p.account.DisconnectDevice(input.ID)
 		case "code":

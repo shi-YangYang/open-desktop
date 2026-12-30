@@ -3,6 +3,7 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -70,6 +71,7 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 		req.Header.Set(devicepolicy.ShareListHeader, "1")
 		if login != "" {
 			req.Header.Set(devicebook.Header, "1")
+			req.Header.Set(devicebook.HistoryHeader, cmp.Or(presence.historyTag, "1"))
 		}
 		if presence.state != "" {
 			req.Header.Set(devicepolicy.DesktopStateHeader, presence.state)
@@ -131,7 +133,7 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 		}
 		return expired
 	case 404:
-		if op == "device-note" {
+		if op == "device-note" || op == "device-group" {
 			return errors.New("请先升级中转服务以同步设备设置")
 		}
 		if op == "share" || op == "join" || op == "join-account" || op == "share-password" {
@@ -139,8 +141,11 @@ func enrollWith(client *http.Client, ctx context.Context, endpoint, op, token, l
 		}
 		return errors.New("中转服务未找到对应功能")
 	case 409:
+		if op == "device-group" {
+			return errors.New("分组已在其他设备上变更，请核对后再保存")
+		}
 		if op == "device-note" {
-			return errors.New("另一台设备已修改此设置，请刷新后重试")
+			return errors.New("设备资料已在另一端修改，请核对后重试")
 		}
 		if op == "share" {
 			return errors.New("本机已有连接，请先结束当前会话")

@@ -33,8 +33,9 @@ type deviceIdentity struct {
 // Keep the body compatible with relays that reject unknown JSON fields.
 // A lock is metadata, not a replacement for a device or approval proof.
 type devicePresence struct {
-	Proofs []deviceProof `json:"proofs"`
-	state  string
+	Proofs     []deviceProof `json:"proofs"`
+	state      string
+	historyTag string
 }
 
 type deviceProof struct {
@@ -207,6 +208,21 @@ func (a *Account) BindDisplay(l *Link, name, display string) error {
 	return nil
 }
 
+// Only the validated, display-only part of a directory can be reused. The
+// live rows (including rights and requests) always come from the current poll.
+type savedRows struct {
+	tag  string
+	json string
+}
+
+// Both inputs are non-empty arrays encoded locally by json.Marshal.
+func (h savedRows) appendTo(live []byte) string {
+	if h.json == "" {
+		return string(live)
+	}
+	return string(live[:len(live)-1]) + "," + h.json[1:]
+}
+
 // Devices validates each binding against local proof. Unpaired shares
 // are temporary display rows; the relay verifies the selected account again on join.
 func (a *Account) Devices() (string, error) {
@@ -215,6 +231,10 @@ func (a *Account) Devices() (string, error) {
 		return "", err
 	}
 	a.mu.Lock()
+	if d.ctx.Err() != nil {
+		a.mu.Unlock()
+		return "", loginRequired
+	}
 	if len(d.devices) == 0 && d.token == "" {
 		if a.desktopState == devicepolicy.DesktopResumed {
 			a.desktopState = ""
@@ -223,7 +243,8 @@ func (a *Account) Devices() (string, error) {
 		return "[]", nil
 	}
 	cycle := a.desktopCycle
-	presence := devicePresence{state: a.desktopState, Proofs: make([]deviceProof, len(d.devices))}
+	previous := a.history
+	presence := devicePresence{state: a.desktopState, Proofs: make([]deviceProof, len(d.devices)), historyTag: previous.tag}
 	for i, v := range d.devices {
 		proof := deviceProof{ID: v.ID, Token: v.Token}
 		if v.Role == "host" && presence.state != devicepolicy.DesktopLocked {
@@ -257,18 +278,35 @@ func (a *Account) Devices() (string, error) {
 		HostOnline    bool                `json:"hostOnline"`
 		ViewerOnline  bool                `json:"viewerOnline"`
 	}
-	var rows []deviceRow
-	err = enroll(d.ctx, d.endpoint, "presence", "", d.token, presence, &rows)
+	var page devicebook.Presence[deviceRow]
+	err = enroll(d.ctx, d.endpoint, "presence", "", d.token, presence, &page)
 	if err != nil {
 		return "", err
 	}
 	// A missing body (204) or null is not an authoritative empty list.
 	// Never erase bindings on a malformed or interrupted response.
-	if rows == nil {
+	if page.Rows == nil || (page.Tag != "" && (d.token == "" || !isLoginToken(page.Tag))) {
 		return "", invalidResponse
+	}
+	var history savedRows
+	if page.Tag != "" && len(page.Records) == 0 {
+		if page.Tag != previous.tag || previous.json == "" {
+			return "", invalidResponse
+		}
+		history = previous
 	}
 	if d.ctx.Err() != nil {
 		return "", loginRequired
+	}
+	// History has no addresses, access rights or binding IDs. Its records
+	// go through the same display-only validation as a legacy full list.
+	rows := slices.Grow(page.Rows, len(page.Records))
+	for _, item := range page.Records {
+		role := "saved"
+		if item.Self {
+			role = "self"
+		}
+		rows = append(rows, deviceRow{Role: role, BookKey: item.BookKey, Host: item.Host, deviceNote: item.Note})
 	}
 	var notes map[string]deviceNote
 	if len(d.devices) != 0 {
@@ -294,6 +332,9 @@ func (a *Account) Devices() (string, error) {
 		if v.Role == "saved" || v.Role == "self" {
 			// Account history is never a local credential. Construct a
 			// display-only row rather than accepting any connection flags.
+			if page.Tag != "" && i < len(page.Rows) {
+				return "", invalidResponse
+			}
 			id := "note:" + v.BookKey
 			if v.BookKey == "" || seen[id] || v.ID != "" || v.Host == "" || v.Number != "" {
 				return "", invalidResponse
@@ -338,7 +379,18 @@ func (a *Account) Devices() (string, error) {
 			rows[i].Request, rows[i].Verified = "", false
 		}
 	}
+	if len(page.Records) > 0 {
+		raw, err := json.Marshal(rows[len(page.Rows):])
+		if err != nil {
+			return "", err
+		}
+		history = savedRows{tag: page.Tag, json: string(raw)}
+		rows = rows[:len(page.Rows)]
+	}
 	a.mu.Lock()
+	if d.ctx.Err() == nil && a.history.tag == previous.tag {
+		a.history = history
+	}
 	if cycle == a.desktopCycle && presence.state == devicepolicy.DesktopResumed && a.desktopState == presence.state {
 		// The server only returns TrustedUntil for the matching host proof.
 		// A cached device row or a poll from before the lock cannot resume it.
@@ -382,14 +434,20 @@ func (a *Account) Devices() (string, error) {
 			return "", err
 		}
 	}
-	if len(rows) == 0 {
-		return "[]", nil
-	}
 	if d.ctx.Err() != nil {
 		return "", loginRequired
 	}
+	if len(rows) == 0 {
+		if history.json != "" {
+			return history.json, nil
+		}
+		return "[]", nil
+	}
 	raw, err := json.Marshal(rows)
-	return string(raw), err
+	if err != nil {
+		return "", err
+	}
+	return history.appendTo(raw), nil
 }
 func (a *Account) ForgetDevice(id string) error {
 	d, err := a.directory()

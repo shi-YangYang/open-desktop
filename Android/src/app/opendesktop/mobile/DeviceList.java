@@ -9,6 +9,7 @@ import android.view.inputmethod.EditorInfo;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.widget.*;
+import java.util.HashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.*;
@@ -24,9 +25,13 @@ final class DeviceList {
     private final ExecutorService presence=Executors.newSingleThreadExecutor();
     private final Runnable update=this::refresh;
     private JSONArray rows=new JSONArray();
+    private HashMap<String,JSONObject> bindings=new HashMap<>();
     private int epoch;
     private boolean active, reading, refreshAgain, showing=true, stale;
+    private boolean refreshing;
     private String last;
+    private String saveId;
+    private boolean saved;
     private Account account;
     private AlertDialog confirmation;
 
@@ -36,41 +41,40 @@ final class DeviceList {
         // Statistics update throughout a session. The viewer only needs
         // tab names, not another copy of the entire directory each time.
         state.put("devices", showing ? rows : new JSONArray()).put("stale", stale);
+        if(showing&&stale&&last==null)state.put("checkingDevices",true);
+        if(showing&&refreshing)state.put("refreshingDevices",true);
+        if(showing&&saveId!=null) state.put("deviceSave",new JSONObject().put("id",saveId).put("ok",saved));
     }
 
-    String title(String id,String fallback){
-        if(id==null||id.isEmpty())return fallback;
-        for(int i=0;i<rows.length();i++){
-            JSONObject row=rows.optJSONObject(i);
-            if(!id.equals(row.optString("id"))||row.optBoolean("unbound"))continue;
-            String alias=row.optString("alias");
-            return alias.isEmpty()?row.optString("name",fallback):alias;
-        }
-        return fallback;
+    JSONObject bound(String id){return bindings.get(id);}
+    static String title(JSONObject row,String fallback){
+        if(row==null)return fallback;
+        String alias=row.optString("alias");
+        return alias.isEmpty()?row.optString("name",fallback):alias;
     }
 
     // A freshly discovered computer has no binding ID until both sides join.
     // Keep the name the user selected while video is hiding the directory.
-    String sharingTitle(String number){
-        if(!stale)for(int i=0;i<rows.length();i++){
+    JSONObject sharing(String number){
+        if(stale||number.isEmpty())return null;
+        for(int i=0;i<rows.length();i++){
             JSONObject row=rows.optJSONObject(i);
-            if(!row.optBoolean("sharing")||!number.equals(row.optString("number")))continue;
-            String alias=row.optString("alias");
-            return alias.isEmpty()?row.optString("name",number):alias;
+            if(row.optBoolean("sharing")&&number.equals(row.optString("number")))return row;
         }
-        return number;
+        return null;
     }
 
     void account(Account next){
-        epoch++;account=next;reading=false;refreshAgain=false;
+        epoch++;account=next;reading=false;refreshAgain=false;refreshing=false;
         if(confirmation!=null)confirmation.dismiss();
-        last=null;rows=new JSONArray();stale=false;refresh();
+        last=null;saveId=null;rows=new JSONArray();bindings.clear();stale=false;refresh();
     }
     void foreground(boolean on){
         active=on;
         ui.removeCallbacks(update);
         if(active)refresh();
         else{
+            invalidateSnapshot();
             if(confirmation!=null)confirmation.dismiss();
         }
     }
@@ -78,12 +82,27 @@ final class DeviceList {
         if(showing==visible)return;
         showing=visible;
         if(showing)refresh();
+        else invalidateSnapshot();
+    }
+    // While hidden, presence polls do not update the displayed directory.
+    // Keep names for open tabs but wait for a new snapshot before joining.
+    private void invalidateSnapshot(){
+        refreshing=false;
+        if(stale||rows.length()==0)return;
+        stale=true;
+        last=null; // an identical response must make the rows actionable again
     }
     void sessionEnded(){
         // Closing a link posts its stop asynchronously, including a just-paired link.
         if(!active||account==null)return;
         ui.removeCallbacks(update);
         ui.postDelayed(update,600);
+    }
+    void pullToRefresh(){
+        if(!active||!showing||account==null||refreshing)return;
+        refreshing=true;
+        host.changed();
+        refresh();
     }
     void refresh(){
         ui.removeCallbacks(update);
@@ -104,6 +123,8 @@ final class DeviceList {
                 reading=false;
                 if(!active)return;
                 if(refreshAgain){refresh();return;}
+                // Finish a user-initiated pull even if the result is identical.
+                if(refreshing){refreshing=false;host.changed();}
                 if(showing&&!data.equals(last))render(data);
                 // The directory also reports presence (35 s window). Keep that alive
                 // without rebuilding hidden rows or polling at the interactive rate.
@@ -117,13 +138,14 @@ final class DeviceList {
         try {
             JSONArray entries=new JSONArray(data);
             JSONArray fresh=new JSONArray();
+            HashMap<String,JSONObject> byID=new HashMap<>();
             for(int i=0;i<entries.length();i++) {
                 JSONObject row=entries.getJSONObject(i);
                 String role=row.optString("role");
                 boolean unbound=!"viewer".equals(role);
                 if(unbound&&!"share".equals(role)&&!"saved".equals(role)&&!"self".equals(role)) continue;
                 JSONObject rights=row.getJSONObject("rights");
-                fresh.put(new JSONObject().put("id", row.getString("id"))
+                JSONObject item=new JSONObject().put("id", row.getString("id"))
                     .put("number", row.optString("number"))
                     .put("bookKey",row.optString("bookKey")).put("saved","saved".equals(role)).put("self","self".equals(role))
                     .put("canImport",row.optBoolean("canImport"))
@@ -135,9 +157,12 @@ final class DeviceList {
                     .put("name", row.getString("host")).put("enabled", rights.getBoolean("enabled"))
                     .put("control", rights.getBoolean("control")).put("online", row.getBoolean("hostOnline"))
                     .put("connected", row.optBoolean("connected")).put("canReturn", row.optBoolean("canReturn"))
-                    .put("hostLocked", row.optBoolean("hostLocked")).put("needsCode", row.optBoolean("needsCode")));
+                    .put("hostLocked", row.optBoolean("hostLocked")).put("needsCode", row.optBoolean("needsCode"));
+                fresh.put(item);
+                if(!unbound)byID.put(item.getString("id"),item);
             }
             rows=fresh;
+            bindings=byID;
             stale=false;
         } catch(JSONException missing) { stale=true; }
         last=data;
@@ -145,14 +170,18 @@ final class DeviceList {
     }
 
     void action(String action,String id,JSONObject data) {
-        if(!active || account==null || confirmation!=null) return;
+        String request=data.optString("saveId");
+        if(!active || account==null || confirmation!=null) { receipt(request,false);return; }
+        if("group".equals(action)){
+            edit(true,"",data.toString(),request);
+            return;
+        }
         for(int i=0;i<rows.length();i++) {
             JSONObject row=rows.optJSONObject(i);
             if(!id.equals(row.optString("id"))) continue;
             if(row.optBoolean("unbound") && (!"edit".equals(action) || row.optString("bookKey").isEmpty())) continue;
-            String alias=row.optString("alias");
-            String name=alias.isEmpty()?row.optString("name"):alias;
-            if("edit".equals(action)) edit(id,data.toString());
+            String name=title(row,"");
+            if("edit".equals(action)) edit(false,id,data.toString(),request);
             else if("forget".equals(action)) remove(id,name);
             else if("disconnect".equals(action)) disconnect(id);
             else if("join".equals(action) && !stale && row.optBoolean("online")
@@ -163,16 +192,35 @@ final class DeviceList {
             }
             return;
         }
+        receipt(request,false);
     }
 
-    private void edit(String id,String changes){
+    private void receipt(String request,boolean ok){
+        if(request.isEmpty())return;
+        saveId=request;
+        saved=ok;
+        host.changed();
+    }
+
+    private void edit(boolean group,String id,String changes,String request){
         int version=epoch;
         Account current=account;
         work.execute(()->{
-            try{current.editDeviceNote(id,changes);}
-            catch(Exception error){note(version,"设备设置未保存，请刷新后重试。");}
-            // Use the merged server value, not a local copy of a stale form.
-            ui.post(()->{if(version==epoch)refresh();});
+            boolean applied=false;
+            try{
+                if(group)current.editDeviceGroup(changes);
+                else current.editDeviceNote(id,changes);
+                applied=true;
+            }catch(Exception error){
+                if(request.isEmpty())note(version,"设备设置未保存，请重试。");
+            }
+            boolean ok=applied;
+            // Never acknowledge a previous account's edit in a new workspace.
+            ui.post(()->{
+                if(version!=epoch)return;
+                receipt(request,ok);
+                refresh();
+            });
         });
     }
 

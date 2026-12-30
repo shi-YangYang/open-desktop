@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -219,6 +221,154 @@ func TestAccountDeviceBook(t *testing.T) {
 	t.Log("TLS + WebSocket: same-account discovery, pairing, fresh install, conflict, clear, isolation and logout")
 }
 
+func TestAccountGroupEdit(t *testing.T) {
+	c := newLoginTest(t)
+	c.enable()
+	f := numberedClients(t, c)
+	token, foreign := c.authorize("granted"), c.authorize("another")
+	g := f.g
+	g.mu.Lock()
+	owner := g.bookIdentity(digest(token), g.scope()).owner
+	g.mu.Unlock()
+	d := &g.registry
+	// A full book, including offline entries, must fit into one request.
+	book := accountBook{}
+	change := devicebook.GroupEdit{From: "工作", To: "机房", Mode: "rename"}
+	for i := range devicebook.Limit {
+		key := secret()
+		change.Members = append(change.Members, key)
+		book[key] = bookEntry{Name: "电脑", Note: devicebook.Note{
+			Labels:        devicebook.Labels{Alias: "同名", Group: change.From, Favorite: i%2 == 0},
+			LastConnected: int64(100 + i),
+		}}
+	}
+	if err := d.saveBook(owner, book); err != nil {
+		t.Fatal(err)
+	}
+	body := func(edit devicebook.GroupEdit) string {
+		raw, err := json.Marshal(edit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	post := func(edit devicebook.GroupEdit, login string, status int) {
+		t.Helper()
+		c.call("POST", "/v1/enroll/device-group", body(edit), "", login, nil, status)
+	}
+	post(change, "", 403)
+	post(change, foreign, 409)
+	bad := change
+	bad.Members = []string{change.Members[0], change.Members[0]}
+	post(bad, token, 400)
+	bad = change
+	bad.To = ""
+	post(bad, token, 400) // Clearing a name alone must not dissolve a group.
+	bad.To = "1234567890123"
+	post(bad, token, 400)
+	first := findNote(t, f.viewer, "saved", change.Members[0])
+	updated := first.Labels
+	updated.Group = "个人"
+	if err := changeNote(f.viewer, first, updated); err != nil {
+		t.Fatal(err)
+	}
+	post(change, token, 409) // A device moved since the group editor opened.
+	change.Members = change.Members[1:]
+	bad = change
+	bad.To = "个人"
+	post(bad, token, 409) // Never turn a rename into an implicit merge.
+	second := findNote(t, f.viewer, "saved", change.Members[0])
+	if second.Group != "工作" {
+		t.Fatal("stale group edit changed some devices")
+	}
+	updated = second.Labels
+	updated.Alias, updated.Favorite = "新备注", true
+	if err := changeNote(f.viewer, second, updated); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.host.EditDeviceGroup(body(change)); err != nil {
+		t.Fatal(err)
+	}
+	updated.Group = "机房"
+	if row := findNote(t, f.viewer, "saved", second.BookKey); row.Labels != updated || row.LastConnected != second.LastConnected {
+		t.Fatal("rename overwrote a concurrent edit or the connection time")
+	}
+	change.From, change.To, change.Mode = "机房", "个人", "merge"
+	if err := f.viewer.EditDeviceGroup(body(change)); err != nil {
+		t.Fatal(err)
+	}
+	change.From, change.To, change.Mode = "个人", "", "dissolve"
+	change.Members = append(change.Members, first.BookKey)
+	if err := f.host.EditDeviceGroup(body(change)); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	delete(d.books, owner) // Force the next read to use persisted records.
+	d.mu.Unlock()
+	rows := bookRows(t, f.viewer)
+	if len(rows) != devicebook.Limit {
+		t.Fatal("dissolving a group removed devices")
+	}
+	for _, row := range rows {
+		want := book[row.BookKey].Note
+		if row.BookKey == second.BookKey {
+			want.Labels = updated
+		}
+		want.Group = ""
+		if row.Note != want || row.Role != "saved" || row.Rights.Enabled {
+			t.Fatal("group change affected unrelated properties")
+		}
+	}
+}
+
+func TestDeviceHistoryProjection(t *testing.T) {
+	g := newGateway("test-owner")
+	if err := g.loadDevices(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	d := &g.registry
+	me := bookIdentity{owner: secret(), install: secret()}
+	key := bookID(me.owner, "computer")
+	if err := d.saveBook(me.owner, accountBook{
+		key:      {Name: "电脑"},
+		secret(): {Name: "手机", Install: me.install},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(tag string, live ...deviceView) devicebook.Presence[deviceView] {
+		t.Helper()
+		_, result := d.withBook(me, append([]deviceView{}, live...), tag)
+		page, ok := result.(devicebook.Presence[deviceView])
+		if !ok {
+			t.Fatal("missing history response")
+		}
+		return page
+	}
+	_, legacy := d.withBook(me, []deviceView{}, "")
+	if rows, ok := legacy.([]deviceView); !ok || len(rows) != 2 {
+		t.Fatal("legacy client did not receive a complete array")
+	}
+	full := read("1")
+	share := deviceView{Role: "share", Host: "电脑", Sharing: true, Number: "123456789", target: bookTarget{id: "computer"}}
+	active := read(full.Tag, share)
+	if active.Tag == full.Tag || len(active.Records) != 1 || !active.Records[0].Self || active.Rows[0].BookKey != key {
+		t.Fatal("a shared computer was duplicated or the local record was lost")
+	}
+	share.Number = "987654321"
+	next := read(active.Tag, share)
+	if next.Tag != active.Tag || len(next.Records) != 0 || len(next.Rows) != 1 || next.Rows[0].Number != share.Number {
+		t.Fatal("unchanged history hid a live code change")
+	}
+	stopped := read(next.Tag)
+	if len(stopped.Records) != 2 || len(stopped.Rows) != 0 {
+		t.Fatal("stopping a share did not restore the history row")
+	}
+	me.install = secret()
+	if other := read(stopped.Tag); other.Tag == stopped.Tag || len(other.Records) != 2 || other.Records[0].Self || other.Records[1].Self {
+		t.Fatal("a different installation inherited the local row")
+	}
+}
+
 func TestAccountBookFailedWrite(t *testing.T) {
 	g := newGateway("test-owner")
 	if err := g.loadDevices(t.TempDir()); err != nil {
@@ -273,6 +423,19 @@ func TestAccountBookFiveHours(t *testing.T) {
 		g.registry.entries[id] = &deviceEntry{deviceRecord: record}
 		owner := g.bookIdentity(digest(phone), record.Scope).owner
 		g.registry.recordConnection(owner, record.target(viewerSide), start.Unix())
+		key := bookID(owner, record.target(viewerSide).id)
+		book := maps.Clone(g.registry.books[owner].entries)
+		for i := 1; i < devicebook.Limit; i++ {
+			book[secret()] = bookEntry{Name: "办公室电脑", Note: devicebook.Note{
+				Labels:        devicebook.Labels{Group: "已归档", Favorite: i%2 == 0},
+				LastConnected: start.Unix() - int64(i),
+			}}
+		}
+		if err := g.registry.saveBook(owner, book); err != nil {
+			t.Fatal(err)
+		}
+		var responseBytes, reused int
+		caches := map[string]devicebook.History{}
 		h := g.handler()
 		post := func(op, token, bearer string, body any) []byte {
 			t.Helper()
@@ -280,6 +443,9 @@ func TestAccountBookFiveHours(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/v1/"+op, strings.NewReader(string(data)))
 			req.Header.Set("X-Spark-Session", token)
 			req.Header.Set(devicebook.Header, "1")
+			if op == "enroll/presence" {
+				req.Header.Set(devicebook.HistoryHeader, cmp.Or(caches[token].Tag, "1"))
+			}
 			if bearer != "" {
 				req.Header.Set("Authorization", "Bearer "+bearer)
 			}
@@ -295,14 +461,33 @@ func TestAccountBookFiveHours(t *testing.T) {
 			if token == phone {
 				input.Proofs = []deviceProof{{ID: id, Token: proof}}
 			}
-			var rows []deviceView
-			if json.Unmarshal(post("enroll/presence", token, "", input), &rows) != nil || len(rows) != 1 {
-				t.Fatal("missing account row")
+			data := post("enroll/presence", token, "", input)
+			responseBytes += len(data)
+			var page devicebook.Presence[deviceView]
+			if json.Unmarshal(data, &page) != nil || page.Rows == nil {
+				t.Fatal("invalid presence")
 			}
-			return rows[0]
+			if page.Tag != "" && len(page.Records) == 0 {
+				reused++
+			}
+			if !page.Restore(caches[token]) || len(page.Rows)+len(page.Records) != devicebook.Limit {
+				t.Fatal("incomplete directory")
+			}
+			caches[token] = page.History
+			for _, row := range page.Rows {
+				if row.BookKey == key {
+					return row
+				}
+			}
+			for _, item := range page.Records {
+				if item.BookKey == key && !item.Self && token == desktop {
+					return deviceView{Role: "saved", BookKey: key, Note: item.Note}
+				}
+			}
+			t.Fatal("missing account row")
+			return deviceView{}
 		}
 		want := devicebook.Note{LastConnected: start.Unix()}
-		key := read(phone).BookKey
 		for i := 1; i <= 3000; i++ {
 			time.Sleep(6 * time.Second)
 			if i == 1500 {
@@ -324,6 +509,11 @@ func TestAccountBookFiveHours(t *testing.T) {
 				post("enroll/device-note", token, auth, req)
 				want.Labels = next
 			}
+			if i%250 == 0 {
+				change := devicebook.GroupEdit{From: want.Group, To: "工作室", Members: []string{key}, Mode: "rename"}
+				post("enroll/device-group", desktop, "", change)
+				want.Group = change.To
+			}
 			for _, token := range []string{phone, desktop} {
 				got := read(token)
 				if got.Note != want || got.BookKey != key || (token == desktop && (got.Role != "saved" || got.Rights.Enabled)) {
@@ -338,7 +528,10 @@ func TestAccountBookFiveHours(t *testing.T) {
 		if err != nil || strings.Contains(string(data), proof) || strings.Contains(string(data), record.HostIndex) || strings.Contains(string(data), id) {
 			t.Fatal("book contains a binding or secret", err)
 		}
-		t.Log("5 virtual hours: 6000 presence reads, 120 heartbeats, 24 edits, 1 cold restart")
+		if reused < 5900 {
+			t.Fatalf("unchanged history sent repeatedly, only %d hits", reused)
+		}
+		t.Logf("5 virtual hours: 96 records, 6000 presence reads, %d history hits, %d response body bytes, 120 heartbeats, 24 edits, 12 group renames, 1 cold restart", reused, responseBytes)
 	})
 }
 

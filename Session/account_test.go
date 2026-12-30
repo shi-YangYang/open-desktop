@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"spark-sharkode/internal/devicebook"
 	"spark-sharkode/internal/dinglogin"
 )
 
@@ -195,6 +196,61 @@ func TestDeviceReconciliation(t *testing.T) {
 	d, err := a.directory()
 	if err != nil || len(d.devices) != 1 || d.devices[0] != late || len(a.book.notes) != 1 || a.book.notes[late.ID].LastConnected == 0 {
 		t.Fatal("only the newly paired device and its note should remain")
+	}
+}
+
+func TestDeviceHistoryNegotiation(t *testing.T) {
+	tag, key := randomDeviceToken(), randomDeviceToken()
+	legacy := `[{"role":"saved","bookKey":"` + key + `","host":"旧版"}]`
+	hit := `{"rows":[],"historyTag":"` + tag + `"}`
+	full := `{"rows":[],"historyTag":"` + tag + `","records":[{"bookKey":"` + key + `","host":"资料机","favorite":true}]}`
+	var calls atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cursor := r.Header.Get(devicebook.HistoryHeader)
+		switch calls.Add(1) {
+		case 1:
+			fmt.Fprint(w, legacy)
+		case 2, 7:
+			if cursor != "1" {
+				t.Error("old history survived a full array response")
+			}
+			fmt.Fprint(w, full)
+		case 3:
+			if cursor != tag {
+				t.Error("client did not request unchanged history")
+			}
+			fmt.Fprintf(w, `{"rows":[{"role":"share","number":"123456789","host":"新共享","sharing":true}],"historyTag":%q}`, tag)
+		case 4:
+			fmt.Fprintf(w, `{"rows":[],"historyTag":%q}`, randomDeviceToken())
+		case 5:
+			fmt.Fprintf(w, `{"historyTag":%q}`, tag)
+		case 6:
+			fmt.Fprint(w, "[]")
+		default:
+			if cursor != "1" {
+				t.Error("sent previous account's history tag")
+			}
+			fmt.Fprint(w, hit)
+		}
+	}))
+	defer srv.Close()
+	defer func(before *http.Client) { httpClient = before }(httpClient)
+	httpClient = srv.Client()
+	a := NewAccount()
+	a.SetLoginStore(loginMemory{})
+	a.server, a.phase, a.token, a.ctx, a.expires = srv.URL, "ready", "first", context.Background(), time.Now().Add(time.Hour)
+	for i, want := range []string{"旧版", "资料机", "资料机", "", "", "[]", "资料机", ""} {
+		if i == 7 {
+			a.reset("")
+			a.phase, a.token, a.ctx, a.expires = "ready", "other", context.Background(), time.Now().Add(time.Hour)
+		}
+		got, err := a.Devices()
+		if (err != nil) != (want == "") || !strings.Contains(got, want) {
+			t.Fatalf("unexpected history at step %d: %v", i+1, err)
+		}
+		if err == nil && (!json.Valid([]byte(got)) || strings.Contains(got, "新共享") != (i == 2)) {
+			t.Fatalf("live entries did not follow the latest poll at step %d", i+1)
+		}
 	}
 }
 

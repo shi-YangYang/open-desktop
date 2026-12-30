@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -19,6 +20,30 @@ func testFiles(t *testing.T, out *[]string) *FileTransfer {
 	f := &FileTransfer{folder: t.TempDir(), send: func(s string) error { *out = append(*out, s); return nil }}
 	t.Cleanup(f.Close)
 	return f
+}
+
+func TestFileWindowTracksAckSpacing(t *testing.T) {
+	w := fileWindow{limit: 2}
+	now := time.Now()
+	ack := func(count int, gap time.Duration, want int) {
+		t.Helper()
+		for range count {
+			now = now.Add(gap)
+			w.acknowledge(now)
+		}
+		if w.limit != want {
+			t.Fatalf("after %d ACKs at %v: window = %d, want %d", count, gap, w.limit, want)
+		}
+	}
+	ack(1, 500*time.Millisecond, 2) // latency alone isn't congestion
+	ack(1, 10*time.Millisecond, 4)
+	ack(4, 100*time.Millisecond, 1)
+	ack(31, 20*time.Millisecond, 1)
+	ack(1, 20*time.Millisecond, 2)
+	ack(2, 10*time.Millisecond, 4)
+	ack(4, 60*time.Millisecond, 2)
+	ack(2, 120*time.Millisecond, 1)
+	ack(1, 6*time.Second, 2) // slow link still gets a probe
 }
 
 func TestNativeFileWindow(t *testing.T) {
@@ -179,6 +204,42 @@ func TestAutoReceiveCommitsBeforeAcknowledgement(t *testing.T) {
 		var result filePacket
 		if len(packets) != 1 || json.Unmarshal([]byte(packets[0]), &result) != nil || result.Op != want || result.ID != id || dst.state.ID != "" || dst.stage != nil {
 			t.Fatal("incorrect save result", want)
+		}
+	}
+}
+
+func TestSaveProgressIsOptInAndNotAReceipt(t *testing.T) {
+	var packets []string
+	dst := testFiles(t, &packets)
+	dst.AutoReceive()
+	data := []byte("abcdef")
+	size, zero := int64(len(data)), int64(0)
+	hash := sha256.Sum256(data)
+	for _, track := range []bool{true, false} {
+		id := uuid.NewString()
+		send := func(p filePacket) {
+			p.Type, p.ID = "file", id
+			b, _ := json.Marshal(p)
+			dst.Receive(string(b))
+		}
+		send(filePacket{Op: "offer", Name: "file", Size: &size, SHA: hex.EncodeToString(hash[:])})
+		send(filePacket{Op: "chunk", Data: data, Offset: &zero})
+		send(filePacket{Op: "end", TrackSave: track})
+		if dst.nextSaveReport.IsZero() == track || dst.state.Done != 0 {
+			t.Fatal("wrong progress negotiation or initial copy position")
+		}
+		packets = nil
+		local := dst.state.ID
+		dst.Saving(local, 3)
+		dst.Saving(local, 2)
+		dst.Saving(id, 4)
+		dst.Saving(local, size)
+		if dst.state.Done != 3 || len(packets) != 0 || dst.state.State != "verified" {
+			t.Fatal("invalid progress or premature receipt")
+		}
+		dst.Saved(local)
+		if len(packets) != 1 || !strings.Contains(packets[0], `"op":"verified"`) {
+			t.Fatal("missing final receipt")
 		}
 	}
 }

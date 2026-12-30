@@ -55,7 +55,11 @@ func (a *audioHub) request(l *session.Link, on bool) {
 			a.cancel = nil
 		}
 		a.mu.Unlock()
-		_ = sendAux(l, object{"type": "sound", "enabled": false})
+		// Viewers mute locally before requesting a stop. Echoing it would
+		// silence a newer playback if the user has already switched back.
+		if on {
+			_ = sendAux(l, object{"type": "sound", "enabled": false})
+		}
 		return
 	}
 	if a.cancel != nil {

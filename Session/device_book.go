@@ -86,6 +86,26 @@ func (a *Account) EditDeviceNote(id, raw string) error {
 	return a.editDevice(id, input.Edit, input.ImportLocal)
 }
 
+// A group only exists in the signed-in account's address book. Do not
+// translate it into a series of individual edits on the device vault.
+func (a *Account) EditDeviceGroup(raw string) error {
+	var edit devicebook.GroupEdit
+	if json.Unmarshal([]byte(raw), &edit) != nil || !edit.Normalize() {
+		return errors.New("分组名限 12 个字符，请检查分组设置")
+	}
+	d, err := a.directory()
+	if err != nil {
+		return err
+	}
+	if d.token == "" {
+		return loginRequired
+	}
+	if err := enroll(d.ctx, d.endpoint, "device-group", "", d.token, edit, nil); err != nil {
+		return err
+	}
+	return d.ctx.Err()
+}
+
 func (a *Account) editDevice(id string, edit devicebook.Edit, migrate bool) error {
 	if !edit.Normalize() || (edit.Before != nil && !edit.Before.Normalize()) {
 		return errors.New("备注名限 24 个字符，分组限 12 个字符，请勿使用控制字符")

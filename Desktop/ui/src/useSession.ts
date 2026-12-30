@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Account, Action } from './Account'
 import { command, commandText } from './native'
 
+export type Download = { attempt: number; signature: string; received: number; size: number; installing: boolean }
+
 export interface Snapshot {
   account: Account
   active: boolean
@@ -21,7 +23,7 @@ export interface Snapshot {
   sound: boolean
   playing: boolean
   installed: string
-  download: { received: number; size: number; installing: boolean } | null
+  download: Download | null
   expires: number
 }
 

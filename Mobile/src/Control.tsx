@@ -5,42 +5,54 @@ import {Displays, Mark, Tide} from './Artwork';
 import {accountShare, connectable, needsPassword, openComputer, type Choose} from './Devices';
 import {blue, ink, line, mist, muted, Notice, Primary, Row, styles as ui, Tap, teal, Tile} from './ui';
 import {completeInvitation, send, type AppState} from './model';
-import {deviceCode, quickComputers} from '../../Shared/Directory';
+import {deviceCode, deviceForCode, quickComputers} from '../../Shared/Directory';
 
-export function Control({state, devices, split, choose}: {state: AppState; devices: () => void; split: boolean; choose: Choose}) {
+export type ManualRetry = {number: string; remember: (number: string) => void};
+
+export function Control({state, devices, split, choose, retry}: {
+  state: AppState; devices: () => void; split: boolean; choose: Choose; retry: ManualRetry;
+}) {
   const {width, height, fontScale} = useWindowDimensions();
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const name = useRef<React.ComponentRef<typeof TextInput>>(null);
   const pin = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [linkMode, setLinkMode] = useState(false);
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(retry.number);
   const [password, setPassword] = useState('');
   const [draft, setDraft] = useState(state.name);
   const [focus, setFocus] = useState<'target' | 'password'>();
   const [submitted, setSubmitted] = useState(false);
   const compact = height < 700;
   const narrow = width < 380 || (split && width < 860) || fontScale > 1.18;
-  const reconnecting = state.stale || state.retrying || state.offline;
+  const reconnecting = state.retrying || state.offline || (state.stale && !state.checkingDevices);
+  const unavailable = state.stale || reconnecting;
   const quick = quickComputers(state.devices,
-    row => !reconnecting && connectable(row) && !state.tabs.some(tab => tab.device === row.id),
+    row => !unavailable && connectable(row) && !state.tabs.some(tab => tab.device === row.id),
     row => row.alias || row.name);
   const number = deviceCode(value);
   const validNumber = /^[1-9][0-9]{8}$/.test(number);
-  const known = !linkMode && validNumber && !reconnecting
-    ? state.devices.find(row => row.number === number && (row.unbound || row.enabled) && row.online && !row.connected)
-    : undefined;
+  const target = linkMode || unavailable ? undefined : deviceForCode(state.devices, number,
+    row => row.online && !row.self && !row.saved && (row.unbound || row.enabled));
+  const opened = target && !target.unbound && !target.hostLocked
+    ? state.tabs.find(tab => tab.device === target.id) : undefined;
+  const known = target?.connected ? undefined : target;
   const direct = accountShare(known);
-  const hostLocked = known?.hostLocked;
+  const hostLocked = target?.hostLocked;
   const returning = known?.canReturn && !known.needsCode && !known.needsPassword && !hostLocked ? known : undefined;
+  const skipPassword = !!(linkMode || opened || direct);
+  React.useLayoutEffect(() => {
+    if (skipPassword || hostLocked) setPassword('');
+  }, [skipPassword, hostLocked]);
   const error = linkMode ? (completeInvitation(value) ? '' : '请粘贴完整配对链接。')
     : !validNumber ? '请输入 9 位设备代码。'
-    : (direct || !password && returning || /^[0-9]{4,8}$/.test(password)) ? '' : '请输入 4～8 位数字连接密码。';
+    : (skipPassword || !password && returning || /^[0-9]{4,8}$/.test(password)) ? '' : '请输入 4～8 位数字连接密码。';
   function saveName() {
     const value = draft.trim();
     setDraft(value);
     if (value !== state.name) send('name', {value});
   }
   function clearEntry() {
+    retry.remember('');
     setValue('');
     setPassword('');
     setSubmitted(false);
@@ -59,8 +71,13 @@ export function Control({state, devices, split, choose}: {state: AppState; devic
       return;
     }
     Keyboard.dismiss();
-    clearEntry();
-    if (linkMode) send('connect', {name:draft.trim(), link:value.trim()});
+    if (password && !skipPassword) {
+      retry.remember(number);
+      setPassword('');
+      setSubmitted(false);
+    } else clearEntry();
+    if (opened) send('tab', {id:opened.id});
+    else if (linkMode) send('connect', {name:draft.trim(), link:value.trim()});
     else if (direct && known) {
       if (known.unbound) send('connect', {name:draft.trim(), number, password:''});
       else send('join', {id:known.id});
@@ -104,8 +121,9 @@ export function Control({state, devices, split, choose}: {state: AppState; devic
       {quick.items.map(({row, name:label, detail, ambiguous}, index) => {
         const password = needsPassword(row);
         const hint = password ? '需密码' : row.needsCode ? '需验证码' : row.sharing ? '共享中' : '在线';
-        return <Pressable key={row.id} accessibilityRole="button" accessibilityLabel={'连接：' + label}
-          accessibilityHint={[hint, detail].filter(Boolean).join(' · ')}
+        const distinguish = ambiguous && detail;
+        return <Pressable key={row.id} accessibilityRole="button" accessibilityLabel={'连接：' + label + (distinguish ? ' · ' + detail : '')}
+          accessibilityHint={distinguish ? hint : [hint, detail].filter(Boolean).join(' · ')}
           onPress={() => {Keyboard.dismiss(); openComputer(row, draft.trim(), choose);}}
           style={({pressed}) => [s.shortcut, pressed && {backgroundColor:mist}]}>
           <Tile icon={Monitor}/>
@@ -118,7 +136,7 @@ export function Control({state, devices, split, choose}: {state: AppState; devic
               <View style={s.label}>
                 <View style={ui.dot}/>
                 <Text style={s.hint}>{hint}</Text>
-                {!!detail && <Text style={s.extra} numberOfLines={1} adjustsFontSizeToFit={ambiguous}>{detail}</Text>}
+                {!!detail && <Text style={s.extra} numberOfLines={ambiguous ? 2 : 1}>{detail}</Text>}
               </View>
             </View>
             <View style={s.arrow}>
@@ -157,9 +175,9 @@ export function Control({state, devices, split, choose}: {state: AppState; devic
               accessibilityLabel={linkMode ? '配对链接' : '设备代码'} placeholder={linkMode ? '粘贴配对链接' : '9 位设备代码'}
               placeholderTextColor="#7586A0" secureTextEntry={linkMode} autoCorrect={false} autoCapitalize="none"
               autoComplete="off" importantForAutofill="no" maxLength={linkMode ? 2048 : 16}
-              keyboardType={linkMode ? 'default' : 'number-pad'} returnKeyType={linkMode || direct || returning ? 'go' : 'next'}
+              keyboardType={linkMode ? 'default' : 'number-pad'} returnKeyType={skipPassword || returning ? 'go' : 'next'}
               onFocus={() => setFocus('target')} onBlur={() => setFocus(undefined)}
-              onSubmitEditing={() => linkMode || direct || returning ? connect() : pin.current?.focus()}
+              onSubmitEditing={() => skipPassword || returning ? connect() : pin.current?.focus()}
               onChangeText={v => {
                 setValue(v);
                 setPassword('');
@@ -171,7 +189,7 @@ export function Control({state, devices, split, choose}: {state: AppState; devic
               <Text style={s.modeLabel}>{linkMode ? '设备代码' : '配对链接'}</Text>
             </Tap>}
           </View>
-          {!linkMode && !direct && <View style={[s.entry, focus === 'password' && s.focused, submitted && !!error && validNumber && s.invalid]}>
+          {!skipPassword && <View style={[s.entry, focus === 'password' && s.focused, submitted && !!error && validNumber && s.invalid]}>
             <LockKeyhole color={muted} size={21}/>
             <TextInput ref={pin} accessibilityLabel="连接密码" editable={!hostLocked} placeholder={hostLocked ? '电脑已锁屏' : returning ? '免验证，可留空' : '4～8 位连接密码'}
               placeholderTextColor="#7586A0" secureTextEntry keyboardType="number-pad" autoComplete="off"
@@ -181,7 +199,7 @@ export function Control({state, devices, split, choose}: {state: AppState; devic
               style={[ui.textInput, s.entryText]}/>
           </View>}
           {submitted && !!error && <Text style={s.error} accessibilityLiveRegion="polite">{error}</Text>}
-          <Primary title={hostLocked ? '等待解锁' : '连接'} icon={ArrowRight} onPress={connect} disabled={!value.trim() || hostLocked}/>
+          <Primary title={opened ? '返回会话' : hostLocked ? '等待解锁' : '连接'} icon={ArrowRight} onPress={connect} disabled={!value.trim() || hostLocked}/>
         </View>
       </View>
       <View style={split && {flex:1}}>

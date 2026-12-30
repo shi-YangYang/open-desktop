@@ -21,7 +21,7 @@ final class TrendPanel {
     private final Runnable expiry=this::render;
     private AlertDialog dialog;
     private TextView headline,counts,averages,usage;
-    private long sessionStarted,previousBytes,receivedBytes=-1;
+    private long elapsedSec=-1,receivedBytes=-1;
     private Chart chart;
     private long sampleStart;
     private int submissions;
@@ -29,20 +29,15 @@ final class TrendPanel {
     TrendPanel(Main host){
         this.host=host;
     }
-    // A tab outlives its transports. Each new connection starts its byte counter at zero.
-    void connected(){
-        if(sessionStarted==0)sessionStarted=SystemClock.elapsedRealtime();
-        previousBytes+=Math.max(0,receivedBytes);
-        receivedBytes=-1;
-    }
     // Count local video/JPEG submissions, not network ACKs or display refreshes.
     void submitted(){
         if(sampleStart==0)sampleStart=SystemClock.elapsedRealtime();
         submissions++;
     }
     void record(JSONObject sample,boolean drawing){
-        receivedBytes=sample.optLong("receivedBytes",-1);
         if(!drawing)return;
+        elapsedSec=sample.optLong("elapsedSec",-1);
+        receivedBytes=sample.optLong("receivedBytes",-1);
         long now=SystemClock.elapsedRealtime();
         if(sampleStart==0||now-sampleStart<500)return;
         int fps=Math.round(submissions*1000f/(now-sampleStart));
@@ -90,8 +85,7 @@ final class TrendPanel {
         headline.setText(s==null?"等待网络数据":s.state+" · "+(s.last.rtt<0?"—":s.last.rtt+" ms"));
         headline.setTextColor(s!=null&&s.warning?WARNING:ClientStyle.INK);
         chart.data=s;chart.invalidate();
-        String total=s==null||receivedBytes<0?"":usageLabel(
-            (SystemClock.elapsedRealtime()-sessionStarted)/1000,previousBytes+receivedBytes);
+        String total=s==null?"":usageLabel(elapsedSec,receivedBytes);
         usage.setVisibility(total.isEmpty()?View.GONE:View.VISIBLE);
         usage.setText(total);
         counts.setText(s==null?"":"近 60 秒操作往返 · 0–"+s.ceiling+" ms");

@@ -31,6 +31,7 @@ type Account struct {
 	installSeed             string          // fallback when the native store is unavailable; protected by op
 	store                   LoginStore      // protected by op; credential I/O must not block status reads
 	book                    deviceBook      // local display preferences, protected by op
+	history                 savedRows       // immutable, login-scoped display records, protected by mu
 	phase, server, reason   string
 	proof, returnURL, token string
 	android                 *dinglogin.AndroidLogin
@@ -165,6 +166,7 @@ func loginServer(input string) (string, error) {
 
 func (a *Account) reset(reason string) {
 	a.arms = nil
+	a.history = savedRows{}
 	a.desktopCycle++
 	a.desktopState = ""
 	if a.cancel != nil {
@@ -340,6 +342,7 @@ func (a *Account) enter(token string, deadline time.Time) {
 		a.cancel()
 	}
 	a.phase, a.token, a.proof, a.returnURL, a.reason = "ready", token, "", "", ""
+	a.history = savedRows{}
 	a.android = nil
 	a.ctx, a.cancel = context.WithCancel(a.lifetime)
 	a.expires = deadline

@@ -162,6 +162,7 @@ func (l *Link) run(joined func(time.Time)) {
 	defer l.invite.Store(nil)
 	wait, offline := l.invite.Load() != nil, false
 	connected := false
+	var usage sessionUsage
 	backoff := time.Second
 	limit := time.Now().Add(connectWindow)
 	if p := l.invite.Load(); p != nil {
@@ -187,6 +188,10 @@ func (l *Link) run(joined func(time.Time)) {
 			if err == nil {
 				live, stop := context.WithCancel(l.ctx)
 				c := &connection{wire: w, owner: l, ctx: live, cancel: stop}
+				if !connected {
+					usage.started = time.Now()
+				}
+				c.stats.usage = usage
 				c.flow.reset()
 				l.active.Store(c)
 				if l.ctx.Err() != nil {
@@ -203,6 +208,7 @@ func (l *Link) run(joined func(time.Time)) {
 				l.emit(&Event{Kind: "connected"})
 				started := time.Now()
 				err = c.serve()
+				usage = c.stats.finish()
 				l.desktopMu.Lock()
 				l.active.Store(nil)
 				l.desktopMu.Unlock()

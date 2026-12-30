@@ -17,8 +17,10 @@ type updater struct {
 	server     string
 	offer      *update.Manifest
 	transfer   *session.DownloadTask
-	checking   bool // background metadata lookup must never block sharing
-	busy       bool // exclusive package transfer / installation
+	attempt    uint64 // distinct even for retries of the same signed release
+	checking   bool   // background metadata lookup must never block sharing
+	busy       bool   // exclusive package transfer / installation
+	stopping   bool
 	installing bool
 	installed  string
 }
@@ -125,20 +127,29 @@ func (p *panel) finishUpdate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.update.busy = false
+	p.update.stopping = false
 	p.update.installing = false
 	p.update.transfer = nil
 }
 
 func (p *panel) cancelUpdate(w http.ResponseWriter, r *http.Request) {
-	var input struct{ Signature string }
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&input) != nil || input.Signature == "" {
+	var input struct {
+		Signature string
+		Attempt   uint64
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&input) != nil || input.Signature == "" || input.Attempt == 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	p.mu.Lock()
 	task, offer := p.update.transfer, p.update.offer
+	stopped := task != nil && offer != nil && input.Attempt == p.update.attempt &&
+		input.Signature == offer.Signature && task.Cancel()
+	if stopped {
+		p.update.stopping = true
+	}
 	p.mu.Unlock()
-	if task == nil || offer == nil || input.Signature != offer.Signature || !task.Cancel() {
+	if !stopped {
 		writeUpdate(w, http.StatusConflict, object{"error": "当前没有可停止的下载，请等待操作结果。"})
 		return
 	}
@@ -232,14 +243,23 @@ func (p *panel) installUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Lock()
+	p.update.attempt++
 	p.update.transfer = task
 	p.mu.Unlock()
 	path, e := task.Start(string(manifest), directory)
 	if e != nil {
+		p.mu.Lock()
+		stopped := p.update.stopping
 		if task.Withdrawn() {
-			p.mu.Lock()
 			p.update.offer = nil
-			p.mu.Unlock()
+		}
+		p.mu.Unlock()
+		if stopped {
+			// No package was saved or handed to an installer.
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if task.Withdrawn() {
 			writeUpdate(w, http.StatusGone, object{"error": e.Error()})
 			return
 		}

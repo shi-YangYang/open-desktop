@@ -95,6 +95,8 @@ func SparkManageDevice(op, id, request *C.char) *C.char {
 	switch C.GoString(op) {
 	case "edit":
 		return message(account.EditDeviceNote(key, C.GoString(request)))
+	case "group":
+		return message(account.EditDeviceGroup(C.GoString(request)))
 	case "decline":
 		_, err := account.AnswerDevice(key, C.GoString(request), false)
 		return message(err)

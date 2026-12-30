@@ -112,7 +112,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
                     if(updates!=null)state.put("updates",updates.snapshot());
                     JSONArray sessions=new JSONArray();
                     for(RemoteTab tab:tabs){
-                        JSONObject item=new JSONObject().put("id",tab.id).put("title",tab.tabName());
+                        JSONObject item=tab.summary();
                         if(selected==null)item.put("device",tab.binding()).put("resume",tab==returnTab);
                         sessions.put(item);
                     }
@@ -167,14 +167,15 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
             return;
         }
         switch(op){
+        case "refreshDevices":workspace.devices.pullToRefresh();break;
         case "name":workspace.setName(value);break;
         case "connect":
             workspace.setName(data.optString("name"));
             String number=data.optString("number");
             if(number.isEmpty())connect(data.optString("link"));
-            else open(data.optString("password"),"",workspace.bindingName(),workspace.devices.sharingTitle(number),number);
+            else open(data.optString("password"),"",workspace.bindingName(),number,number);
             break;
-        case "join":case "disconnect":case "forget":case "edit":
+        case "join":case "disconnect":case "forget":case "edit":case "group":
             workspace.devices.action(op,id,data);break;
         case "dismiss":workspace.message="";break;
         case "keep":workspace.setKeep(on);break;
@@ -277,7 +278,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
             .hideSoftInputFromWindow(root.getWindowToken(),0);
         if(getCurrentFocus()!=null)getCurrentFocus().clearFocus();
         String label=title.isEmpty()?"桌面 "+(++serial):title;
-        RemoteTab tab=new RemoteTab(this,access,workspace,label,device);
+        RemoteTab tab=new RemoteTab(this,access,workspace,label,device,number);
         root.addView(tab.remote,0);
         tabs.add(tab);
         notice("");
@@ -309,7 +310,7 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
     private void rename(RemoteTab tab){
         if(away||tabEditor!=null||!tabs.contains(tab))return;
         if(selected!=null)selected.releaseKeyboard();
-        EditText value=input(workspace.devices.title(tab.binding(),tab.title));
+        EditText value=input(tab.originalName());
         value.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});
         value.setText(tab.alias);value.selectAll();
         LinearLayout field=column();
@@ -347,7 +348,6 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
     void ended(RemoteTab tab,String reason){
         if(!tabs.remove(tab))return;
         if(tab==returnTab)returnTab=null;
-        workspace.devices.sessionEnded();
         if(editing==tab&&tabEditor!=null)tabEditor.dismiss();
         root.removeView(tab.remote);
         if(tab==selected){
@@ -357,6 +357,9 @@ public final class Main extends Activity implements DefaultHardwareBackBtnHandle
             Toast.makeText(this,tab.tabDetail()+" · "+reason,Toast.LENGTH_SHORT).show();
         }
         renderTabs();
+        // Showing the picker refreshes immediately and clears its poll timer.
+        // Schedule the post-disconnect check after that first refresh.
+        workspace.devices.sessionEnded();
     }
     private void disconnectAll(String why){
         for(RemoteTab tab:new ArrayList<>(tabs))tab.disconnect("");

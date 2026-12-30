@@ -117,7 +117,7 @@ export class Viewer {
   onConnected?: (binding: string) => void
 
   online = false
-  syncing = false
+  private clipboard: 'off' | 'pending' | 'on' = 'off'
   closed = false
   backgrounded = false
   private canSuspend = false
@@ -145,6 +145,9 @@ export class Viewer {
   private signature?: string
   private staged?: { picture: VideoFrame; item: Frame } | null
   private watchdog?: number
+  private decoderIdle?: number
+  private afterDrain?: 'waiting' | 'requested'
+  private primer?: EncodedVideoChunk[]
   private boundary?: number | null
   private drainTimer?: number
 
@@ -179,8 +182,11 @@ export class Viewer {
     this.transport = this.find('.transport')
     this.targets.onchange = () => this.select(this.targets.value)
     this.find('.reload').onclick = () => {
-      this.send('list', 'spark-desktop/2')
-      if (this.targets.value === this.source) this.select(this.source)
+      if (!this.online || this.suspended || this.resuming) return
+      // An OS can reuse a window ID. Wait for its current app and title
+      // before asking the peer to focus or capture it again.
+      this.clear('正在确认原画面…')
+      this.requestSources()
     }
     this.find('.end').onclick = () => this.close()
     this.bindViewport()
@@ -234,21 +240,26 @@ export class Viewer {
         this.stopAudio()
         return
       }
+      let audio: AudioContext | undefined
       try {
-        const audio = (this.audio = new AudioContext({ latencyHint: 'interactive' }))
+        audio = this.audio = new AudioContext({ latencyHint: 'interactive' })
         await audio.resume()
         if (audio !== this.audio) return
+        if (!this.send('sound', JSON.stringify({ type: 'sound', enabled: true }))) {
+          this.stopAudio(false)
+          return
+        }
         this.nextSound = 0
         this.sound.textContent = '停止收听'
-        this.send('sound', JSON.stringify({ type: 'sound', enabled: true }))
       } catch {
+        if (audio && audio !== this.audio) return
         this.stopAudio(false)
         message.error('无法启动本机音频播放。')
       }
     }
     this.clip = this.find('.clip')
     this.clip.onclick = () => {
-      if (this.syncing) this.send('clip', 'off')
+      if (this.clipboard !== 'off') this.stopClipboard()
       else if (this.online && !this.backgrounded) {
         this.releaseKeys()
         confirmClipboard(this)
@@ -260,6 +271,7 @@ export class Viewer {
     this.trend = new TrendPanel(this.find, this.releaseKeys)
     const url = stream('viewer')
     const ws = (this.ws = new WebSocket(url))
+    document.addEventListener('visibilitychange', this.syncPicture)
     ws.binaryType = 'arraybuffer'
     ws.onopen = () => {
       ws.send(JSON.stringify(request))
@@ -302,6 +314,9 @@ export class Viewer {
     this.frames.clear()
     if (this.decoder && this.decoder.state !== 'closed') this.decoder.close()
     this.decoder = null
+    this.afterDrain = undefined
+    this.primer = undefined
+    clearTimeout(this.decoderIdle)
     clearTimeout(this.watchdog)
   }
   close(reason = '') {
@@ -311,6 +326,7 @@ export class Viewer {
     this.releaseKeys()
     this.stopAudio()
     window.removeEventListener('blur', this.releaseKeys)
+    document.removeEventListener('visibilitychange', this.syncPicture)
     this.closed = true
     this.files?.dispose()
     this.resize.disconnect()
@@ -327,24 +343,36 @@ export class Viewer {
       this.setFocus(false)
       this.releaseKeys()
       this.stopAudio()
-      if (this.syncing) this.send('clip', 'off')
-      this.setClipboard(false)
+      this.stopClipboard()
       if (!this.canSuspend) this.trend.reset()
-      if (this.online && this.canSuspend && !this.suspended) {
-        this.suspended = true
-        this.clear('已暂停')
-        this.send('suspend')
-      }
-    } else if (this.online && this.suspended) {
-      this.suspended = false
-      this.resuming = true
-      this.send('list', 'spark-desktop/2')
     }
     this.backgrounded = hidden
+    this.syncPicture()
+  }
+  // Minimizing the viewer pauses video, not the connection or transfers.
+  // Merely losing focus must not pause the stream. A hidden tab stays paused
+  // when the application returns to the foreground.
+  private syncPicture = () => {
+    if (this.closed || !this.online || !this.canSuspend) return
+    const pause = this.backgrounded || document.hidden
+    if (pause === this.suspended) return
+    if (pause) {
+      this.clear('已暂停')
+      this.suspended = true
+      this.send('suspend')
+    } else {
+      this.suspended = false
+      if (!this.resuming) this.requestSources()
+    }
+  }
+  private requestSources() {
+    this.targets.disabled = this.find<HTMLButtonElement>('.reload').disabled = true
+    this.resuming = true
+    this.send('list', 'spark-desktop/2')
   }
   select(id: string) {
     const option = this.targets.selectedOptions[0]
-    if (!option || option.value !== id) return
+    if (this.targets.disabled || !option || option.value !== id) return
     this.chooseRequired = false
     const identity = option.dataset.sourceKey
     if (this.source !== id || this.identity !== identity) {
@@ -352,7 +380,7 @@ export class Viewer {
       this.find<HTMLInputElement>('.type-text input').value = ''
     }
     this.identity = identity
-    if (this.backgrounded && this.canSuspend) {
+    if (this.suspended) {
       this.source = id
       return
     }
@@ -365,12 +393,11 @@ export class Viewer {
   event({ kind, body }: { kind: string; body: string }) {
     if (kind === 'pending') this.clear(body)
     else if (kind === 'connected') {
-      if (body) this.onConnected?.(body)
+      this.onConnected?.(body)
       this.online = true
       this.canSuspend = this.suspended = false
-      this.resuming = true
       this.clear('连接成功，正在获取画面列表…')
-      this.send('list', 'spark-desktop/2')
+      this.requestSources()
     } else if (kind === 'stats') {
       if (this.online && this.info && !this.backgrounded && !this.suspended) this.trend.update(JSON.parse(body))
     } else if (kind === 'aux') {
@@ -384,7 +411,7 @@ export class Viewer {
       this.stopAudio(false)
       this.sound.hidden = true
       this.clip.hidden = true
-      this.setClipboard(false)
+      this.setClipboard('off')
       this.online = false
       this.targets.disabled = this.find<HTMLButtonElement>('.reload').disabled = true
       this.picker.button.hidden = true
@@ -420,6 +447,7 @@ export class Viewer {
         !indexes.has(this.source) ||
         (this.identity && this.identity !== indexes.get(this.source)?.dataset.sourceKey)
       ) {
+        if (this.canSuspend && !this.suspended && !this.chooseRequired) this.send('suspend')
         this.chooseRequired = true
         this.find<HTMLInputElement>('.type-text input').value = ''
         this.targets.selectedIndex = -1
@@ -461,9 +489,20 @@ export class Viewer {
     source.start(when)
     this.nextSound = when + 0.04
   }
-  setClipboard(enabled: boolean) {
-    this.syncing = enabled
-    this.clip.textContent = enabled ? '停止同步剪贴板' : '开启剪贴板'
+  startClipboard() {
+    if (!this.online || this.backgrounded || this.clip.hidden || this.clipboard !== 'off') return
+    if (this.send('clip', 'on')) this.setClipboard('pending')
+  }
+  private stopClipboard() {
+    // The native hub reserves the clipboard before the host replies.
+    // Release that reservation even if we leave the tab before its ACK.
+    if (this.clipboard === 'off') return
+    this.send('clip', 'off')
+    this.setClipboard('off')
+  }
+  private setClipboard(state: 'off' | 'pending' | 'on') {
+    this.clipboard = state
+    this.clip.textContent = state === 'on' ? '停止同步剪贴板' : state === 'pending' ? '取消同步请求' : '开启剪贴板'
   }
   aux(msg: AuxMessage) {
     if (msg.type === 'hello') {
@@ -473,12 +512,13 @@ export class Viewer {
       this.updateInput()
       this.canSuspend = !!msg.suspend
       if (this.backgrounded) this.background(true)
+      else this.syncPicture()
       this.sound.hidden = !msg.sound
       this.tune.hidden = !msg.tune
       if (msg.tune && this.preferences) this.send('tune', JSON.stringify(this.preferences))
       this.physical = msg.keyboard === 'physical'
       this.clip.hidden = !msg.clipboard
-      this.setClipboard(false)
+      if (!msg.clipboard) this.setClipboard('off')
     } else if (msg.type === 'sound') {
       if (!msg.enabled) this.stopAudio(false)
       if (msg.revoked) this.sound.hidden = true
@@ -490,13 +530,14 @@ export class Viewer {
       this.tune.setAttribute('aria-expanded', 'false')
       if (this.targets.value === this.source) this.select(this.source)
     } else if (msg.type === 'share') {
-      this.files?.dispose()
+      this.files?.dispose(!msg.files)
       this.files = msg.files ? new Transfer(this.root, (msg) => this.send('file', JSON.stringify(msg))) : null
     } else if (msg.type === 'file') {
       this.files?.receive(msg)
     } else if (msg.type === 'clipState') {
-      this.setClipboard(!!msg.enabled)
       if (msg.revoked) this.clip.hidden = true
+      if (msg.revoked || !msg.enabled) this.setClipboard('off')
+      else if (this.clipboard === 'pending') this.setClipboard('on')
     }
   }
   recover() {
@@ -509,6 +550,7 @@ export class Viewer {
       }
       message.error('无法解码，请更新客户端或切换画面。')
       this.clear('画面不可用')
+      if (this.canSuspend && !this.suspended) this.send('suspend')
       return
     }
     this.clear('正在恢复画面…')
@@ -596,7 +638,27 @@ export class Viewer {
   // lack of output, not the time since the queue was last empty.
   private watchDecoder(stalled: () => void) {
     clearTimeout(this.watchdog)
-    if (this.frames.size) this.watchdog = setTimeout(stalled, this.software ? 2500 : 1200)
+    clearTimeout(this.decoderIdle)
+    if (!this.frames.size) return
+    this.watchdog = setTimeout(stalled, this.software ? 2500 : 1200)
+    // Some WebKit decoders retain four decoded pictures, exactly the
+    // sender's initial window. Return credit once, without claiming a paint.
+    this.decoderIdle = setTimeout(() => {
+      const decoder = this.decoder
+      if (!decoder || decoder.decodeQueueSize !== 0 || this.frames.size > 4 || this.afterDrain) return
+      const last = Array.from(this.frames.values()).at(-1)
+      if (!last) return
+      this.send('seen', last.meta.id)
+      // A static desktop may not produce the fifth frame. Drain only if
+      // output is still idle; leave the hard stall deadline in place.
+      this.decoderIdle = setTimeout(() => {
+        if (decoder !== this.decoder || decoder.decodeQueueSize || this.frames.size > 4) return
+        this.afterDrain = 'waiting'
+        decoder.flush().catch(() => {
+          if (decoder === this.decoder) stalled()
+        })
+      }, 300)
+    }, 140)
   }
   frame(buffer: ArrayBuffer) {
     const len = new DataView(buffer).getUint32(0)
@@ -622,6 +684,7 @@ export class Viewer {
       this.recover()
     }
     if (meta.codec === 'jpeg') {
+      this.primer = undefined
       createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }))
         .then((bitmap) => {
           try {
@@ -634,8 +697,36 @@ export class Viewer {
       return
     }
     const headers = meta.avcParameterSets || []
+    // After a flush, re-prime the decoder locally if we have the entire short
+    // chain starting at a keyframe. Past timestamps no longer have entries in
+    // frames, so these pictures cannot be drawn or acknowledged a second time.
+    if (
+      !headers.length &&
+      this.decoder &&
+      this.afterDrain === 'waiting' &&
+      !this.frames.size &&
+      this.primer?.length &&
+      this.info?.instance === meta.instance
+    ) {
+      this.afterDrain = undefined
+      for (const chunk of this.primer) this.decoder.decode(chunk)
+    }
+    // A reset already requested a keyframe. Deltas still in transit belong
+    // to the old decoder and must not consume the remaining recovery attempts.
+    if (!headers.length && (!this.decoder || this.afterDrain)) {
+      this.send('seen', meta.id)
+      // flush() requires a sync frame. Request it only when motion resumes,
+      // not on every idle desktop or for each in-flight delta.
+      if (this.afterDrain === 'waiting') {
+        this.afterDrain = 'requested'
+        this.send('refresh')
+      }
+      return
+    }
     const sets = headers.map((b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0)))
     if (sets.length) {
+      this.afterDrain = undefined
+      this.primer = []
       const codec = 'avc1.' + Array.from(sets[0]!.slice(1, 4), (n) => n.toString(16).padStart(2, '0')).join('')
       const signature = headers.join(',')
       if (!this.decoder || this.signature !== signature) {
@@ -650,6 +741,7 @@ export class Viewer {
             try {
               const pending = this.frames.get(picture.timestamp)
               if (!pending) return
+              if (!this.afterDrain) this.primer = undefined
               this.frames.delete(picture.timestamp)
               this.watchDecoder(bad)
               this.present(picture, pending)
@@ -671,9 +763,18 @@ export class Viewer {
     if (!this.decoder || this.frames.size >= 16) throw Error()
     this.frames.set(item.id, item)
     if (this.frames.size === 1) this.watchDecoder(bad)
-    this.decoder.decode(
-      new EncodedVideoChunk({ type: sets.length ? 'key' : 'delta', timestamp: item.id, data: annexB(bytes, sets) }),
-    )
+    const chunk = new EncodedVideoChunk({
+      type: sets.length ? 'key' : 'delta',
+      timestamp: item.id,
+      data: annexB(bytes, sets),
+    })
+    if (this.primer) {
+      // At most the four retained frames, never a full video history.
+      const size = this.primer.reduce((sum, part) => sum + part.byteLength, chunk.byteLength)
+      if (this.primer.length < 4 && size <= 1_500_000) this.primer.push(chunk)
+      else this.primer = undefined
+    }
+    this.decoder.decode(chunk)
   }
   setFocus(enabled: boolean) {
     if (this.focused === enabled || (enabled && (!this.online || this.backgrounded || this.root.hidden))) return

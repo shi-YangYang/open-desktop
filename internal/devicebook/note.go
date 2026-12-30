@@ -11,6 +11,9 @@ import (
 // Opt in because older clients reject unbound history rows.
 const Header = "X-Open-Desktop-Device-Book"
 
+// Five installations with up to 16 bindings each, plus account history.
+const Limit = 96
+
 type Labels struct {
 	Alias    string `json:"alias,omitempty"`
 	Group    string `json:"group,omitempty"`
@@ -35,6 +38,27 @@ type Request struct {
 	Number string `json:"number,omitempty"` // currently visible account share
 	// Only a confirmed migration of an old binding can carry a local time.
 	ImportAt *int64 `json:"importAt,omitempty"`
+}
+
+// GroupEdit addresses an entire account group, including offline computers.
+// Members is the set shown when the editor opened, not a list of grants.
+type GroupEdit struct {
+	From    string   `json:"from"`
+	To      string   `json:"to"`
+	Mode    string   `json:"mode"`
+	Members []string `json:"members"`
+}
+
+func (e *GroupEdit) Normalize() bool {
+	e.From, e.To = strings.TrimSpace(e.From), strings.TrimSpace(e.To)
+	if len(e.Members) == 0 || len(e.Members) > Limit || e.From == "" || e.From == e.To ||
+		!valid(e.From, 12) || !valid(e.To, 12) {
+		return false
+	}
+	if e.To == "" {
+		return e.Mode == "dissolve"
+	}
+	return e.Mode == "rename" || e.Mode == "merge"
 }
 
 func valid(s string, limit int) bool {

@@ -310,6 +310,96 @@ func TestStartAndResumeShareRetryBudget(t *testing.T) {
 	}
 }
 
+type networkGap struct {
+	http.RoundTripper
+	remaining int
+	initial   bool
+}
+
+func (g *networkGap) RoundTrip(req *http.Request) (*http.Response, error) {
+	if g.remaining > 0 && (g.initial || req.Header.Get("Range") != "") {
+		g.remaining--
+		return nil, io.ErrUnexpectedEOF
+	}
+	return g.RoundTripper.RoundTrip(req)
+}
+
+func TestCheckDuringNetworkChange(t *testing.T) {
+	c, m := transferFixture(t, []byte("update"))
+	raw, _ := json.Marshal(m)
+	synctest.Test(t, func(t *testing.T) {
+		c.transport = &networkGap{initial: true, remaining: 3, RoundTripper: transferStub(func(r *http.Request) *http.Response {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(raw))}
+		})}
+		started := time.Now()
+		info, err := c.check(t.Context(), "https://relay.example.invalid")
+		if err != nil || info.Release == nil || *info.Release != m || time.Since(started) != 6*time.Second {
+			t.Fatalf("metadata after network change: %v, elapsed=%s", err, time.Since(started))
+		}
+	})
+}
+
+func TestNetworkChangeDuringResume(t *testing.T) {
+	data := make([]byte, healthySegment+1)
+	data[healthySegment] = 1
+	c, m := transferFixture(t, data)
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		// The first three attempts to resume fail before receiving headers.
+		c.transport = &networkGap{remaining: 3, RoundTripper: transferStub(func(r *http.Request) *http.Response {
+			w := httptest.NewRecorder()
+			w.Header().Set("ETag", strconv.Quote(m.SHA256))
+			if r.Header.Get("Range") == "" {
+				w.Header().Set("Accept-Ranges", "bytes")
+				w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+				w.Write(data[:healthySegment])
+			} else {
+				http.ServeContent(w, r, m.Filename(), time.Time{}, bytes.NewReader(data))
+			}
+			return w.Result()
+		})}
+		if _, err := c.download(t.Context(), "https://relay.example.invalid", m, dir); err != nil {
+			t.Fatalf("resume after network change: %v", err)
+		}
+	})
+}
+
+func TestProductiveRangesRespectOverallResumeLimit(t *testing.T) {
+	// Every response makes enough progress to reset the short backoff.
+	// The last missing byte must not cause a ninth retry or publish a partial.
+	data := make([]byte, (maxResumes+1)*healthySegment+1)
+	c, m := transferFixture(t, data)
+	dir := t.TempDir()
+	requests := 0
+	c.transport = transferStub(func(r *http.Request) *http.Response {
+		offset := requests * healthySegment
+		requests++
+		if offset >= len(data)-1 {
+			t.Fatal("exceeded the overall resume limit")
+		}
+		h := http.Header{}
+		h.Set("ETag", strconv.Quote(m.SHA256))
+		h.Set("Accept-Ranges", "bytes")
+		status := http.StatusOK
+		if offset > 0 {
+			status = http.StatusPartialContent
+			h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, len(data)-1, len(data)))
+			if r.Header.Get("Range") != fmt.Sprintf("bytes=%d-", offset) {
+				t.Fatal("lost download progress")
+			}
+		}
+		return &http.Response{Header: h, StatusCode: status, ContentLength: -1,
+			Body: io.NopCloser(bytes.NewReader(data[offset : offset+healthySegment]))}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		_, err := c.download(t.Context(), "https://relay.example.invalid", m, dir)
+		files, readErr := os.ReadDir(dir)
+		if err == nil || requests != maxResumes+1 || readErr != nil || len(files) != 0 {
+			t.Fatalf("requests=%d files=%d err=%v", requests, len(files), err)
+		}
+	})
+}
+
 func TestCheckRetriesInterruptedMetadataOnly(t *testing.T) {
 	c, m := transferFixture(t, []byte("update"))
 	raw, _ := json.Marshal(m)

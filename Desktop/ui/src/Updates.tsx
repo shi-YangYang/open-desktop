@@ -1,10 +1,10 @@
 import { desktop } from './native'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Button, Confirmation, message, Message, PolicySwitch } from '@ui'
+import type { Download } from './useSession'
 
 type Release = { version: string; target: string; size: number; signature: string; notes: string }
 type Preference = { current: string; automatic: boolean }
-type Download = { received: number; size: number; installing: boolean }
 class Withdrawn extends Error {}
 
 export interface UpdateProps {
@@ -32,7 +32,8 @@ function Progress({ download, stopping, cancel }: {
     <div id="transfer">
       <p role="status">{stopping ? '正在停止下载…' : label}</p>
       <progress id="download-bar" aria-label="安装包下载进度" value={percent} max={100} />
-      {!download?.installing && <Button id="stop-download" busy={stopping} onClick={cancel}>停止下载</Button>}
+      {download && !download.installing && download.received < download.size &&
+        <Button id="stop-download" busy={stopping} onClick={cancel}>停止下载</Button>}
     </div>
   )
 }
@@ -46,7 +47,7 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
   const missedStartup = useRef(false)
   const [release, setRelease] = useState<Release | null>(null)
   const [confirm, setConfirm] = useState(false)
-  const [stopping, setStopping] = useState(false)
+  const [stopping, setStopping] = useState(0)
   const blocked = viewers > 0
   const portable = release?.target === 'windows-amd64'
 
@@ -93,7 +94,7 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
       if (!response.ok) throw new Error()
       const pref: Preference = await response.json()
       setConfig(pref)
-      if (pref.automatic) void check(true)
+      if (pref.automatic && !downloading) void check(true)
     } catch {
       setLoadError(true)
     }
@@ -129,12 +130,13 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
   }
 
   async function cancel() {
-    if (!release) return
-    setStopping(true)
+    if (!download) return
+    const { signature, attempt } = download
+    setStopping(attempt)
     try {
-      await request('cancel', { signature: release.signature })
+      await request('cancel', { signature, attempt })
     } catch (e) {
-      setStopping(false)
+      setStopping(current => current === attempt ? 0 : current)
       if (!session.signal.aborted) message.error(failure(e))
     }
   }
@@ -146,11 +148,13 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
     try {
       const { version, signature } = release
       const response = await request('install', { version, signature, action })
+      if (response.status === 204) {
+        message.info('已停止下载。')
+        return
+      }
       if (action === 'save') {
         const { saved } = await response.json()
         message.success(`已校验并保存至下载目录：${saved}`)
-      } else {
-        await refresh()
       }
     } catch (e) {
       if (session.signal.aborted) return
@@ -158,8 +162,11 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
       if (e instanceof Withdrawn) void check(false, release.signature)
       else message.error(failure(e))
     } finally {
-      setStopping(false)
-      if (!session.signal.aborted) setDownloading(false)
+      if (!session.signal.aborted) {
+        await refresh()
+        setStopping(0)
+        setDownloading(false)
+      }
     }
   }
 
@@ -181,7 +188,7 @@ export function Updates({ visible, viewers, download, downloading, setDownloadin
           disabled={checking || saving || downloading} onChange={savePreference} />
         <Button id="check" busy={checking} disabled={downloading || saving} onClick={() => check()}>{checking ? '正在检查…' : '检查更新'}</Button>
       </>}
-      {downloading && <Progress download={download} stopping={stopping} cancel={cancel} />}
+      {downloading && <Progress download={download} stopping={stopping === download?.attempt} cancel={cancel} />}
       {release && !downloading && <div id="offer">
         <p>可更新至 v{release.version} · {mib(release.size)} MiB</p>
         {release.notes && <p id="newnotes">{release.notes}</p>}

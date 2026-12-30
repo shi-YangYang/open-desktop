@@ -61,7 +61,7 @@ function usageLabel(usage?: Usage) {
     bytes /= 1000
     index++
   }
-  return '本次连接 ' + time + ' · 已接收 ' + bytes.toFixed(index ? 2 : 0) + ' ' + units[index]
+  return '本次会话 ' + time + ' · 已接收 ' + bytes.toFixed(index ? 2 : 0) + ' ' + units[index]
 }
 
 export class TrendPanel {

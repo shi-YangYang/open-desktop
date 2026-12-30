@@ -4,21 +4,69 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { $, elements } from './dom'
 import { FileSpool } from './fileSpool'
+import { fileSize } from '../../../Shared/fileSize'
 
 const blockSize = 24 * 1024,
-  windowSize = 4
+  windowSize = 4,
+  readSize = blockSize * 8
+
+// Native codecs avoid allocating a string and iterating over every byte on
+// the drawing thread. Older system WebViews still use the same wire format.
+function encodeBlock(bytes: Uint8Array): string {
+  if ('toBase64' in bytes && typeof bytes.toBase64 === 'function') return bytes.toBase64()
+  return btoa(Reflect.apply(String.fromCharCode, null, bytes))
+}
+
+function decodeBlock(text: string): Uint8Array {
+  if ('fromBase64' in Uint8Array && typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(text)
+  const raw = atob(text)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+  return bytes
+}
+
+// Match Session/files.go. ACK spacing reflects congestion without penalizing
+// a fast link just because the computer is far away.
+class FileWindow {
+  limit = 2
+  private acks = 0
+  private start = 0
+
+  acknowledge() {
+    const now = performance.now()
+    this.acks++
+    if (this.limit === 1) {
+      if (this.acks >= 32 || now - this.start >= 6000) {
+        this.limit = 2
+        this.acks = 0
+      }
+      return
+    }
+    if (this.acks === 1) this.start = now
+    if (this.acks < this.limit) return
+    const gap = (now - this.start) / (this.acks - 1)
+    this.acks = 0
+    this.limit = gap >= 80 ? 1 : gap <= 40 ? windowSize : 2
+    if (this.limit === 1) this.start = now
+  }
+}
+
 type FileMeta = { name: string; size: number; sha: string }
 export type FilePacket = { type: 'file'; id: string } & FileMessage
 type FileMessage =
   | ({ op: 'offer' } & FileMeta)
   | { op: 'chunk'; offset: number; data: string }
-  | { op: 'ack'; offset: number }
-  | { op: 'accept' | 'end' | 'verified' | 'cancel' }
+  | { op: 'ack' | 'saving'; offset: number }
+  | { op: 'end'; trackSave?: boolean }
+  | { op: 'accept' | 'verified' | 'cancel' }
 type Job = { id: string; name: string; size: number; pos: number }
 type Outgoing = Job & {
   file: File
+  buffered: Uint8Array
   state: 'reading' | 'offered' | 'sending' | 'sent'
   acked: number
+  saved?: number
+  window: FileWindow
   pumping?: boolean
 }
 type Invitation = Job & FileMeta & { state: 'opening' }
@@ -54,6 +102,8 @@ export class Transfer {
   private readonly send: (packet: FilePacket) => void
   private readonly info: HTMLElement
   private readonly progress: HTMLProgressElement
+  private readonly percent: HTMLElement
+  private nextPaint = 0
   private readonly picker: HTMLInputElement
   private readonly pick: HTMLButtonElement
   private readonly cancel: HTMLButtonElement
@@ -65,6 +115,7 @@ export class Transfer {
     const find = elements(this.root)
     this.info = find('p')
     this.progress = find('progress')
+    this.percent = find('.file-percent')
     this.picker = find('input')
     this.pick = find('.choose')
     this.cancel = find('.reject')
@@ -74,7 +125,10 @@ export class Transfer {
       this.picker.value = ''
       if (file) this.offer(file)
     }
-    this.cancel.onclick = () => this.abort('传输已取消', 'info')
+    this.cancel.onclick = () => {
+      if (this.job?.state === 'sent') this.reset('已停止等待，请在对方设备确认保存结果。', 'info')
+      else this.abort('传输已取消', 'info')
+    }
   }
   reset(text = '', type: 'success' | 'error' | 'info' = 'error') {
     clearTimeout(this.timer)
@@ -86,7 +140,8 @@ export class Transfer {
     this.cancel.hidden = this.progress.hidden = true
     this.progress.value = 0
   }
-  dispose() {
+  dispose(interrupted = false) {
+    if (interrupted && this.job) message.warning('文件传输中断，请确认接收结果。')
     this.reset()
     this.root.remove()
     this.disposed = true
@@ -100,15 +155,32 @@ export class Transfer {
   }
   touch() {
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.abort('文件传输已超时'), 60000)
+    this.timer = setTimeout(() => {
+      if (this.job?.state === 'sent') this.reset('未收到保存结果，请在对方设备确认。', 'info')
+      else this.abort('文件传输已超时')
+    }, 60000)
   }
   show(job: TransferJob, message: string) {
     this.job = job
-    this.touch()
-    this.info.textContent = message + ' · ' + job.name + ' · ' + job.size.toLocaleString() + ' B'
+    if (job.state === 'checking') clearTimeout(this.timer)
+    else this.touch()
+    this.info.textContent = message + ' · ' + job.name + ' · ' + fileSize(job.size)
+    this.progress.hidden = !['reading', 'sending', 'receiving'].includes(job.state)
+    this.nextPaint = 0
+    this.progress.value = 0
+    this.percent.textContent = '0%'
     this.pick.disabled = true
-    this.cancel.hidden = false
-    this.cancel.textContent = '取消'
+    this.cancel.hidden = job.state === 'checking'
+    this.cancel.textContent = job.state === 'sent' ? '停止等待' : '取消'
+  }
+  // Keep acknowledgements immediate. Only repaint the visible percentage
+  // when it changes, at most five times per second while streaming.
+  private advance(done: number, size: number) {
+    const value = Math.floor(100 * done / size)
+    if (value === this.progress.value || (value < 100 && performance.now() < this.nextPaint)) return
+    this.nextPaint = performance.now() + 200
+    this.progress.value = value
+    this.percent.textContent = value + '%'
   }
   async offer(file: File) {
     if (this.job || this.disposed) return
@@ -120,13 +192,14 @@ export class Transfer {
       id: crypto.randomUUID(),
       name: file.name,
       file,
+      buffered: new Uint8Array(),
       size: file.size,
       state: 'reading',
       pos: 0,
       acked: 0,
+      window: new FileWindow(),
     }
     this.show(job, '正在读取')
-    this.progress.hidden = false
     try {
       const hash = sha256.create()
       const step = 1024 * 1024
@@ -134,12 +207,10 @@ export class Transfer {
         const chunk = await file.slice(pos, pos + step).arrayBuffer()
         if (this.job !== job) return
         hash.update(new Uint8Array(chunk))
-        this.progress.value = (pos + chunk.byteLength) / file.size
+        this.advance(pos + chunk.byteLength, file.size)
         this.touch()
       }
       job.state = 'offered'
-      this.progress.hidden = true
-      this.progress.value = 0
       this.show(job, '正在准备传输')
       this.packet({ op: 'offer', name: job.name, size: job.size, sha: bytesToHex(hash.digest()) })
     } catch {
@@ -154,7 +225,6 @@ export class Transfer {
         spool.discard()
         return
       }
-      this.progress.hidden = false
       this.show({ ...j, state: 'receiving', spool, hash: sha256.create(), pending: 0 }, '正在接收')
       this.packet({ op: 'accept' })
     } catch {
@@ -165,17 +235,26 @@ export class Transfer {
     if (j.pumping) return
     j.pumping = true
     try {
-      while (j.pos < j.size && j.pos - j.acked < windowSize * blockSize) {
+      while (j.pos < j.size && j.pos - j.acked < j.window.limit * blockSize) {
         const start = j.pos
-        const bytes = new Uint8Array(await j.file.slice(start, start + blockSize).arrayBuffer())
-        if (this.job !== j) return
-        if (bytes.length !== Math.min(blockSize, j.size - start)) throw Error()
+        if (!j.buffered.length) {
+          // Read ahead locally, never enlarge the network window.
+          const data = await j.file.slice(start, start + readSize).arrayBuffer()
+          if (this.job !== j) return
+          if (data.byteLength !== Math.min(readSize, j.size - start)) throw Error()
+          j.buffered = new Uint8Array(data)
+          // An ACK can shrink the window while a disk read is in progress.
+          if (j.pos - j.acked >= j.window.limit * blockSize) break
+        }
+        const bytes = j.buffered.subarray(0, blockSize)
+        j.buffered = j.buffered.subarray(bytes.length)
         j.pos += bytes.length
-        this.packet({ op: 'chunk', offset: start, data: btoa(String.fromCharCode(...bytes)) })
+        this.packet({ op: 'chunk', offset: start, data: encodeBlock(bytes) })
       }
       if (j.acked === j.size) {
         j.state = 'sent'
-        this.packet({ op: 'end' })
+        this.show(j, '等待接收确认')
+        this.packet({ op: 'end', trackSave: true })
       }
     } catch {
       if (this.job === j) this.abort('文件读取中断，请重新选择')
@@ -206,11 +285,22 @@ export class Transfer {
       this.reset('对方已取消传输', 'info')
       return
     }
+    if (m.op === 'saving') {
+      // The payload has arrived, but publication may still fail. Ignore
+      // duplicates: a stalled copy must still time out.
+      if (j.state !== 'sent' || !Number.isSafeInteger(m.offset) || m.offset <= (j.saved ?? 0) || m.offset >= j.size) return
+      if (!j.saved) {
+        this.show(j, '对方正在保存')
+        this.progress.hidden = false
+      } else this.touch()
+      j.saved = m.offset
+      this.advance(m.offset, j.size)
+      return
+    }
     this.touch()
     if (m.op === 'accept' && j.state === 'offered') {
       j.state = 'sending'
       this.show(j, '正在发送')
-      this.progress.hidden = false
       this.pump(j)
     } else if (
       m.op === 'ack' &&
@@ -220,7 +310,8 @@ export class Transfer {
       m.offset === Math.min(j.acked + blockSize, j.size)
     ) {
       j.acked = m.offset
-      this.progress.value = j.acked / (j.size || 1)
+      j.window.acknowledge()
+      this.advance(j.acked, j.size)
       this.pump(j)
     } else if (
       m.op === 'chunk' &&
@@ -231,7 +322,7 @@ export class Transfer {
       m.data.length <= 32768
     ) {
       try {
-        const block = Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0))
+        const block = decodeBlock(m.data)
         if (!block.length || block.length !== Math.min(blockSize, j.size - j.pos)) throw Error()
         this.writeBlock(j, block)
       } catch {
@@ -254,7 +345,7 @@ export class Transfer {
       await j.spool.writer.write(block)
       if (this.job !== j) return
       j.pending--
-      this.progress.value = end / j.size
+      this.advance(end, j.size)
       this.packet({ op: 'ack', offset: end })
     } catch {
       if (this.job === j) this.abort('写入临时文件失败，请检查可用空间')
@@ -265,8 +356,7 @@ export class Transfer {
       this.abort('文件校验失败，已丢弃')
       return
     }
-    clearTimeout(this.timer)
-    this.cancel.hidden = true
+    this.show(j, '正在保存')
     try {
       const name = await j.spool.finish(j.name)
       if (this.job !== j) return
@@ -281,20 +371,16 @@ export class Transfer {
 export function setupHostTools() {
   let id = ''
   let ws: WebSocket | null = null
+  let retry: number | undefined
+  let attempts = 0
   let transfer: Transfer | null = null
   const root = $('host-tools')
-  function clear() {
-    transfer?.dispose()
+  function clear(interrupted = false) {
+    transfer?.dispose(interrupted)
     transfer = null
     root.hidden = true
   }
-  const hostTools = (next?: string) => {
-    next = next || ''
-    if (id === next) return
-    id = next
-    ws?.close()
-    ws = null
-    clear()
+  function connect() {
     if (!id) return
     const url = stream('side/' + encodeURIComponent(id))
     const socket = (ws = new WebSocket(url))
@@ -302,6 +388,7 @@ export function setupHostTools() {
       if (ws !== socket) return
       const msg = JSON.parse(event.data)
       if (msg.type === 'share' && msg.files) {
+        attempts = 0
         root.hidden = false
         transfer = new Transfer(root, (m) => {
           if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(m))
@@ -309,11 +396,22 @@ export function setupHostTools() {
       } else if (msg.type === 'file') transfer?.receive(msg)
     }
     socket.onclose = () => {
-      if (socket === ws) {
-        id = ''
-        clear()
-      }
+      if (socket !== ws) return
+      ws = null
+      clear(true)
+      // A dropped local socket need not end the remote session. Reopen
+      // only its file panel, never replay a document or an interrupted job.
+      if (attempts < 3) retry = setTimeout(connect, 500 * 3 ** attempts++)
     }
   }
-  return hostTools
+  return (next = '') => {
+    if (next === id) return
+    clearTimeout(retry)
+    attempts = 0
+    id = next
+    ws?.close()
+    ws = null
+    clear()
+    connect()
+  }
 }

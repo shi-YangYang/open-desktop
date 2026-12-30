@@ -30,6 +30,13 @@ final class PictureSettings {
         }
     }
 
+    // A fallback belongs to the current tab, not the user's other computers.
+    boolean useCompatibleCodec(){
+        if(c==1)return false;
+        c=1;
+        changed=true;
+        return true;
+    }
     String encode(){
         try{
             return new JSONObject().put("type","tune").put("quality",QUALITY[q]).put("fps",FPS[f])

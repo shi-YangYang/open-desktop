@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import Spark from '../specs/NativeSparkMobile';
 import type {DeviceEdit, DeviceNote} from '../../Shared/Directory';
+import type {GroupEdit} from '../../Shared/Directory/editor';
 
 export type Page = 'control' | 'devices' | 'settings';
 export type Device = DeviceNote & {
@@ -69,12 +70,15 @@ export type AppState = {
   message?: string;
   canScan: boolean;
   devices: Device[];
+  deviceSave?: {id: string; ok: boolean};
   stale: boolean;
+  checkingDevices?: boolean;
+  refreshingDevices?: boolean;
   name: string;
   keep?: boolean;
   version: string;
   updates?: {auto: boolean; checking: boolean; available: boolean; message: string};
-  tabs: {id: string; title: string; device?: string; resume?: boolean}[];
+  tabs: {id: string; title: string; group?: string; suffix?: string; device?: string; resume?: boolean}[];
   session?: Session;
 };
 
@@ -91,9 +95,11 @@ type Intent = {
   autoUpdate: {enabled: boolean};
   notifications: void;
   update: void;
+  refreshDevices: void;
   dismiss: void;
   join: {id: string; password?: string};
-  edit: DeviceEdit & {id: string};
+  edit: DeviceEdit & {id: string; saveId?: string};
+  group: GroupEdit & {saveId: string};
   disconnect: {id: string};
   forget: {id: string};
   tab: {id: string};
