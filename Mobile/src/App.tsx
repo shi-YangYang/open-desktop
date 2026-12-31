@@ -3,7 +3,8 @@ import {BackHandler, type FlatList, Keyboard, Platform, ScrollView, StyleSheet, 
 import {MD3LightTheme, PaperProvider} from 'react-native-paper';
 import {Laptop, MonitorSmartphone, Settings2} from 'lucide-react-native';
 import {useMobileState, send, type AppState, type Device, type Page} from './model';
-import {Access, Loading} from './Access';
+import {Access} from './Access';
+import {Opening} from './Opening';
 import {Control, type ManualRetry} from './Control';
 import {allDevices, DevicePassword, Devices, type DeviceFilters} from './Devices';
 import {Settings} from './Settings';
@@ -111,11 +112,14 @@ function Workspace({state, page, setPage, filters, setFilters, anchor, retry}: D
 
 export default function App() {
   const state = useMobileState();
+  const [entered, setEntered] = useState(false);
+  const starting = !state || (state.phase === 'server' && state.fixed && state.busy);
   return <PaperProvider theme={theme}>
     {/* Native hosts own the system bars and safe area, including on rotation. */}
     <View style={[s.root, state?.session?.landscape && {backgroundColor:'transparent'}]}>
-      {!state ? <Loading/> : state.phase !== 'ready' ? <Access key={state.phase} state={state}/> :
-        <SignedIn state={state}/>}
+      {state && (!starting || entered) && (state.phase !== 'ready' ?
+        <Access key={state.phase} state={state}/> : <SignedIn state={state}/>)}
+      {!entered && <Opening ready={!starting} finish={setEntered}/>}
     </View>
   </PaperProvider>;
 }

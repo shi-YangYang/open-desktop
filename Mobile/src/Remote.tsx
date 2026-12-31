@@ -9,6 +9,7 @@ import {blue, ink, line, mist, muted, Notice, red, styles as ui, Tap} from './ui
 import {send, type Session, type AppState, type Tool, type Transfer} from './model';
 import {sessionLabels} from '../../Shared/Directory';
 import {fileSize} from '../../Shared/fileSize';
+import {DataFlow} from './DataFlow';
 
 const shortcuts = [
   'Esc', 'Tab', '←', '↑', '↓', '→', '⌫', '↩', 'space', '⌘|c', '⌘|v', '⌘|z', '⌘|a', '⌘|x', '⌘|s', '⌘|f',
@@ -256,10 +257,12 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
       </ScrollView>
     </View>;
   }
+  const showFlow = !short && !a.focused && !a.locked && a.online && a.frame && !a.paused &&
+    !keys && !a.transfer?.state && !a.message;
   return <View style={s.root} onLayout={e => setShort(e.nativeEvent.layout.height < 242)}>
     {showTabs && <SessionTabs state={state}>{rotate}</SessionTabs>}
     {header}
-    <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+    <ScrollView style={showFlow && {flexGrow:0}} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
       showsVerticalScrollIndicator={false} contentContainerStyle={[s.dock, short && {paddingTop:1}]}>
       <Notice text={a.message}/>
       {!a.focused && !a.locked && <>
@@ -270,6 +273,7 @@ export function Remote({state, active:a}: {state:AppState; active:Session}) {
         </ScrollView> : <View style={s.grid}>{toolbar}</View>}
       </>}
     </ScrollView>
+    {showFlow && <DataFlow/>}
   </View>;
 }
 

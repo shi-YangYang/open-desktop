@@ -5,13 +5,6 @@ import {Mark} from './Artwork';
 import {send, type AppState} from './model';
 import {blue, ink, line, muted, Notice, Primary, styles as ui, Tap} from './ui';
 
-export function Loading() {
-  return <View style={s.loading}>
-    <Mark size={66}/>
-    <ActivityIndicator color={blue} style={{marginTop:21}}/>
-  </View>;
-}
-
 export function Access({state}: {state: AppState}) {
   const [value, set] = useState('');
   const server = state.phase === 'server';
@@ -26,7 +19,6 @@ export function Access({state}: {state: AppState}) {
     send('login', {value:value.trim()});
     if (value.startsWith('spark-sharkode://')) set('');
   };
-  if (server && state.fixed && state.busy) return <Loading/>;
   return <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
     <View style={s.box}>
       <Mark size={55}/>
@@ -64,7 +56,6 @@ export function Access({state}: {state: AppState}) {
 }
 
 const s = StyleSheet.create({
-  loading:{flex:1, justifyContent:'center', alignItems:'center'},
   scroll:{flexGrow:1, justifyContent:'center', alignItems:'center', padding:24},
   box:{width:'100%', maxWidth:455},
   hint:{fontSize:15, lineHeight:23, color:muted, marginBottom:10},

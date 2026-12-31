@@ -1,0 +1,99 @@
+/* Paint with the HTML, before the native bridge or account has replied.
+   Once React has a destination the light can finish over a live page. */
+.opening {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+}
+.opening-surface {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center, white 8%, var(--canvas) 75%);
+}
+.opening-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(#4271bc0c 1px, transparent 1px) center / 100% 14px,
+    linear-gradient(90deg, #4271bc0c 1px, transparent 1px) center / 14px 100%;
+  mask-image: radial-gradient(ellipse, transparent 12%, black 40%, transparent 72%);
+}
+.opening .brand {
+  --brand-font: 28px;
+  position: relative;
+  flex-direction: column;
+  gap: 6px;
+  color: #12223f;
+}
+.opening .brand::before { content: none; }
+.opening-mark { overflow: visible; }
+.opening-screen { animation: screen-trace .19s ease-out backwards; }
+.opening-stand { animation: stand-in .12s .04s ease-out backwards; }
+.opening-pointer {
+  transform-origin: 55% 43%;
+  animation: pointer-land .19s .07s ease-out backwards;
+}
+.opening .brand::after {
+  content: "";
+  position: absolute;
+  top: 37px;
+  left: calc(50% + 4px);
+  width: 90px;
+  height: 90px;
+  border-radius: 50%;
+  border: 1px solid #29a6d0;
+  opacity: 0;
+  animation: cursor-ripple 1.55s .24s ease-out infinite;
+}
+.opening::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(ellipse closest-side, transparent 59%, #69e5de47 74%,
+    #7abbff80 81%, #9f8aff63 86%, #ffadcf31 90%, transparent 100%);
+}
+/* Never cover the application in older system WebViews. */
+@supports not selector(:has(*)) {
+  #root:not(:empty) + .opening { display: none; }
+}
+#root:has(> #startup[role="alert"]) + .opening { display: none; }
+#root:has(> #gate, > #desktop) + .opening {
+  visibility: hidden;
+  animation: opening-end .76s;
+}
+#root:has(> #gate, > #desktop) + .opening .brand {
+  animation: surface-out .12s .26s ease-in both;
+}
+#root:has(> #gate, > #desktop) + .opening .opening-surface {
+  animation: surface-out .21s .38s ease-in-out both;
+}
+#root:has(> #gate, > #desktop) + .opening .brand::after { animation: none; }
+#root:has(> #gate, > #desktop) + .opening::after {
+  animation: prism .56s .2s cubic-bezier(.17,.63,.32,1) both;
+}
+@keyframes screen-trace {
+  from { stroke-dasharray: 1; stroke-dashoffset: 1; }
+  to { stroke-dasharray: 1; stroke-dashoffset: 0; }
+}
+@keyframes stand-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes pointer-land {
+  from { opacity: 0; transform: translate(26px,-30px) scale(1.14); }
+  72% { opacity: 1; transform: scale(.91); }
+  to { transform: scale(1); }
+}
+@keyframes cursor-ripple {
+  from { transform: translate(-50%,-50%) scale(.4); opacity: .5; }
+  85%, to { transform: translate(-50%,-50%) scale(2.15); opacity: 0; }
+}
+@keyframes opening-end { from { visibility: visible; } }
+@keyframes surface-out { to { opacity: 0; } }
+@keyframes prism {
+  from { transform: scale(.32); opacity: 0; }
+  34% { opacity: .94; }
+  to { transform: scale(1.7); opacity: 0; }
+}
